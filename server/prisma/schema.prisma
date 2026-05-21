@@ -1,0 +1,139 @@
+generator client {
+  provider      = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum MessageRole {
+  user
+  assistant
+  system
+}
+
+model User {
+  id           String   @id @default(uuid())
+  username     String   @unique
+  passwordHash String
+  nickname     String
+  avatar       String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  experts Expert[]
+
+  @@map("users")
+}
+
+model Conversation {
+  id            String   @id @default(uuid())
+  userId        String
+  expertId      String?
+  modelConfigId String?
+  difyConversationId String?
+  title         String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([userId, updatedAt])
+  @@map("conversations")
+}
+
+model Message {
+  id             String      @id @default(uuid())
+  conversationId String
+  role           MessageRole
+  content        String      @db.Text
+  reasoningContent String?   @db.Text
+  attachments    Json?
+  /// Dify 引用详情（如 array2string 节点 aggregated_results）
+  citations      Json?
+  createdAt      DateTime    @default(now())
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model Expert {
+  id           String   @id @default(uuid())
+  name         String
+  avatar       String?
+  description  String
+  systemPrompt String   @db.Text
+  category     String
+  isPublic     Boolean  @default(false)
+  viewCount    Int      @default(0)
+  creatorId    String?
+  creator      User?    @relation(fields: [creatorId], references: [id])
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([isPublic, category])
+  @@index([creatorId])
+  @@map("experts")
+}
+
+// ========== RBAC 权限模型 ==========
+
+model Role {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("roles")
+}
+
+model Permission {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  name      String
+  group     String
+  createdAt DateTime @default(now())
+
+  @@index([group])
+  @@map("permissions")
+}
+
+model UserRole {
+  id        String   @id @default(uuid())
+  userId    String
+  roleId    String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  id           String   @id @default(uuid())
+  roleId       String
+  permissionId String
+  createdAt    DateTime @default(now())
+
+  @@unique([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model ModelConfig {
+  id        String   @id @default(uuid())
+  userId    String
+  provider  String
+  name      String
+  baseUrl   String?
+  model     String
+  apiKey    String?  @db.Text
+  extra     Json?
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, name])
+  @@index([userId, isDefault])
+  @@map("model_configs")
+}

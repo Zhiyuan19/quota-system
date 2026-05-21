@@ -1,0 +1,279 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+@layer base {
+  :root {
+    /* Brand colors - 冷峻克制 */
+    --brand-primary: 212 100% 48%;
+    --brand-secondary: 212 100% 48%;
+    --brand-accent: 212 100% 48%;
+
+    /* Light theme - 冷灰白 */
+    --background: 210 20% 98%;
+    --background-secondary: 210 16% 95%;
+    --foreground: 220 14% 10%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 220 14% 10%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 14% 10%;
+
+    --primary: 212 100% 48%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 210 14% 95%;
+    --secondary-foreground: 220 14% 10%;
+
+    --muted: 210 14% 95%;
+    --muted-foreground: 215 14% 45%;
+
+    --accent: 210 14% 95%;
+    --accent-foreground: 220 14% 10%;
+
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 214 14% 89%;
+    --input: 214 14% 89%;
+    --ring: 212 100% 48%;
+
+    /* Chart colors */
+    --chart-1: 212 100% 48%;
+    --chart-2: 173 58% 39%;
+    --chart-3: 43 74% 49%;
+    --chart-4: 27 87% 54%;
+    --chart-5: 0 72% 51%;
+
+    --radius: 0.5rem;
+
+    /* No gradients - solid colors */
+    --gradient-primary: hsl(212 100% 48%);
+    --gradient-subtle: hsl(210 20% 98%);
+    --gradient-glow: transparent;
+
+    /* Subtle shadows - no glow */
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+    --shadow-md: 0 1px 3px 0 rgb(0 0 0 / 0.06), 0 1px 2px -1px rgb(0 0 0 / 0.06);
+    --shadow-lg: 0 4px 6px -1px rgb(0 0 0 / 0.07), 0 2px 4px -2px rgb(0 0 0 / 0.07);
+    --shadow-glow: 0 0 0 1px hsl(212 100% 48% / 0.2);
+
+    /* Glass effect - minimal */
+    --glass-bg: hsl(0 0% 100% / 0.8);
+    --glass-border: hsl(214 14% 89%);
+  }
+
+  .dark {
+    /* Dark theme - GitHub/Vercel 风格 */
+    --background: 220 13% 8%;
+    --background-secondary: 220 13% 11%;
+    --foreground: 210 20% 96%;
+
+    --card: 220 13% 11%;
+    --card-foreground: 210 20% 96%;
+
+    --popover: 220 13% 13%;
+    --popover-foreground: 210 20% 96%;
+
+    --primary: 212 100% 55%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 220 13% 16%;
+    --secondary-foreground: 210 20% 96%;
+
+    --muted: 220 13% 16%;
+    --muted-foreground: 215 14% 55%;
+
+    --accent: 220 13% 16%;
+    --accent-foreground: 210 20% 96%;
+
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 220 13% 18%;
+    --input: 220 13% 18%;
+    --ring: 212 100% 55%;
+
+    /* Chart colors */
+    --chart-1: 212 100% 60%;
+    --chart-2: 173 58% 45%;
+    --chart-3: 43 74% 55%;
+    --chart-4: 27 87% 60%;
+    --chart-5: 0 72% 55%;
+
+    /* No gradients - solid colors */
+    --gradient-primary: hsl(212 100% 55%);
+    --gradient-subtle: hsl(220 13% 8%);
+    --gradient-glow: transparent;
+
+    /* Subtle shadows */
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+    --shadow-md: 0 1px 3px 0 rgb(0 0 0 / 0.5), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+    --shadow-lg: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.4);
+    --shadow-glow: 0 0 0 1px hsl(212 100% 55% / 0.3);
+
+    /* Glass effect - dark */
+    --glass-bg: hsl(220 13% 11% / 0.9);
+    --glass-border: hsl(220 13% 20%);
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+
+  /* Smooth theme transition */
+  html {
+    transition: background-color 0.3s ease, color 0.3s ease;
+  }
+}
+
+@layer utilities {
+  /* Gradient text */
+  .text-gradient {
+    @apply bg-clip-text text-transparent;
+    background-image: var(--gradient-primary);
+  }
+
+  /* Glass morphism */
+  .glass {
+    background: var(--glass-bg);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--glass-border);
+  }
+
+  /* Glow effects */
+  .glow-sm {
+    box-shadow: var(--shadow-glow);
+  }
+
+  .glow-border {
+    @apply relative;
+  }
+
+  .glow-border::before {
+    content: "";
+    @apply absolute inset-0 rounded-[inherit] opacity-0 transition-opacity duration-300;
+    background: var(--gradient-primary);
+    padding: 1px;
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+  }
+
+  .glow-border:hover::before,
+  .glow-border:focus-within::before {
+    @apply opacity-100;
+  }
+
+  /* Noise texture overlay */
+  .noise {
+    @apply pointer-events-none fixed inset-0 z-50 opacity-[0.015];
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
+  }
+
+  .dark .noise {
+    @apply opacity-[0.03];
+  }
+
+  /* Ambient glow background */
+  .ambient-glow {
+    @apply pointer-events-none fixed inset-0 -z-10;
+    background: var(--gradient-glow);
+  }
+
+  /* Grid pattern for dark mode */
+  .grid-pattern {
+    @apply pointer-events-none fixed inset-0 -z-10 opacity-0;
+    background-image: linear-gradient(hsl(var(--border)) 1px, transparent 1px),
+      linear-gradient(90deg, hsl(var(--border)) 1px, transparent 1px);
+    background-size: 64px 64px;
+  }
+
+  .dark .grid-pattern {
+    @apply opacity-30;
+  }
+
+  /* Animated gradient background */
+  .animated-gradient {
+    background: linear-gradient(
+      -45deg,
+      hsl(217 91% 60% / 0.1),
+      hsl(263 70% 58% / 0.1),
+      hsl(187 85% 53% / 0.1),
+      hsl(217 91% 60% / 0.1)
+    );
+    background-size: 400% 400%;
+    animation: gradient-shift 15s ease infinite;
+  }
+
+  @keyframes gradient-shift {
+    0% {
+      background-position: 0% 50%;
+    }
+    50% {
+      background-position: 100% 50%;
+    }
+    100% {
+      background-position: 0% 50%;
+    }
+  }
+
+  /* Focus ring enhancement */
+  .focus-ring {
+    @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
+  }
+
+  /* Subtle hover lift */
+  .hover-lift {
+    @apply transition-transform duration-200 ease-out;
+  }
+
+  .hover-lift:hover {
+    @apply -translate-y-0.5;
+  }
+}
+
+/* Scrollbar styling */
+@layer base {
+  ::-webkit-scrollbar {
+    @apply w-2 h-2;
+  }
+
+  ::-webkit-scrollbar-track {
+    @apply bg-transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-border;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-muted-foreground/30;
+  }
+
+  .dark ::-webkit-scrollbar-thumb {
+    @apply bg-muted;
+  }
+}
+
+/* Chat sidebar conversation title truncation */
+.chat-conversations-list .ant-conversations-label {
+  width: 15em;
+  max-width: 15em;
+}

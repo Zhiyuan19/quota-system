@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+images/
+
+# Build
+dist/
+
+# Environment (local overrides contain secrets)
+.env
+.env.local
+.env.*.local
+.env.production
+.env.development
+.env.test
+
+AGENTS.md
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Coverage
+coverage/
+
+# Prisma
+prisma/*.db
+prisma/*.db-journal
