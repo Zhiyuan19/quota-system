@@ -280,7 +280,8 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
     resultsFiles: number;
   }>({ myTasks: 0, todosPending: 0, todosProcessing: 0, todosCompleted: 0, todosCancelled: 0, todosNearTimeout: 0, sharedFiles: 0, resultsFiles: 0 });
 
-  const currentUserRole = members.find((m) => m.username === username)?.role || "viewer";
+  const isProjectCreator = project?.created_by === username;
+  const currentUserRole = members.find((m) => m.username === username)?.role || (isProjectCreator ? "owner" : "viewer");
   const isOwner = currentUserRole === "owner";
   const canEditProject = currentUserRole === "owner" || currentUserRole === "editor";
   const ownerUsername = members.find((m) => m.role === "owner")?.username || project?.created_by || "";
@@ -938,7 +939,7 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                           size="sm"
                           className="h-auto p-0"
                           onClick={() =>
-                            router.push(`/consult/new?outline_id=${outlineId}&project_id=${projectId}`)
+                            router.push(`/consult/editor-tiptap?outlineId=${outlineId}`)
                           }
                         >
                           查看
@@ -1048,7 +1049,7 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                           size="sm"
                           className="h-auto p-0"
                           onClick={() =>
-                            router.push(`/consult/new?outline_id=${outlineId}&project_id=${projectId}`)
+                            router.push(`/consult/editor-tiptap?outlineId=${outlineId}`)
                           }
                         >
                           查看

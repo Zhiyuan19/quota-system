@@ -70,7 +70,7 @@ export default function Step3ReferenceData({
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={onOpenRefModal}>
             <FileText className="mr-2 h-4 w-4" />
-            我的文件收藏
+            文件收藏
           </Button>
           <Button variant="outline" onClick={onTriggerLocalUpload}>
             <Upload className="mr-2 h-4 w-4" />

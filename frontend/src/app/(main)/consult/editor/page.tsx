@@ -187,12 +187,10 @@ export default function EditorPage() {
       setAiResponse("");
       try {
         const result = await callModel.mutateAsync({
-          question,
-          max_tokens: 1024,
-          timeout: 120,
+          message: question,
         });
-        if (result.success && result.data?.answer) {
-          setAiResponse(result.data.answer);
+        if (result.success && result.answer) {
+          setAiResponse(result.answer);
         } else {
           setAiResponse("抱歉，AI暂时无法回答您的问题。");
         }

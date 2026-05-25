@@ -3,7 +3,7 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronLeft, ChevronRight, Send } from "lucide-react";
+import { ChevronLeft, ChevronRight, Send, Trash2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
@@ -22,6 +22,11 @@ import {
   getOutlineIdFromParams,
   extractOutlineId,
 } from "@/lib/consult-utils";
+import {
+  generate_section,
+  get_document_outline,
+  update_document_section,
+} from "@/lib/api/consult";
 import Step1BasicInfo from "@/components/consult/steps/Step1BasicInfo";
 import Step2SupplementInfo from "@/components/consult/steps/Step2SupplementInfo";
 import Step3ReferenceData from "@/components/consult/steps/Step3ReferenceData";
@@ -34,6 +39,7 @@ import type {
   KeywordItem,
   RefItemData,
   NormalizedToc,
+  TocNode,
   ArticleTypeOption,
   WebSearchResult,
 } from "@/types/consult";
@@ -41,12 +47,10 @@ import type {
 // ==================== Constants ====================
 
 const ARTICLE_TYPE_OPTIONS: ArticleTypeOption[] = [
-  { label: "通用公文", value: "通用公文" },
-  { label: "调研报告", value: "调研报告" },
-  { label: "政策研究", value: "政策研究" },
-  { label: "行业分析", value: "行业分析" },
-  { label: "企业研究", value: "企业研究" },
-  { label: "其他", value: "其他" },
+  { label: "规划咨询", value: "规划咨询" },
+  { label: "数字化转型", value: "数字化转型", disabled: true },
+  { label: "十五五规划", value: "十五五规划", disabled: true },
+  { label: "滚动规划", value: "滚动规划", disabled: true },
 ];
 
 const STEPS = [
@@ -66,21 +70,191 @@ function generateRefId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 8)}-${Date.now()}`;
 }
 
-function normalizeToc(raw: unknown): NormalizedToc | null {
-  if (!raw) return null;
-  const r = raw as Record<string, unknown>;
-  if (r.article_title && Array.isArray(r.catalog)) {
-    return r as unknown as NormalizedToc;
-  }
-  if (typeof raw === "string") {
-    try {
-      const parsed = JSON.parse(raw);
-      return normalizeToc(parsed);
-    } catch {
-      return null;
+function parseMarkdownToc(markdown: string): NormalizedToc | null {
+  if (!markdown || typeof markdown !== "string") return null;
+
+  // 1. Extract title: **标题**
+  const titleMatch = markdown.match(/^\*\*(.+?)\*\*/);
+  const articleTitle = titleMatch ? titleMatch[1].trim() : "";
+
+  // 2. Remove title and separators
+  let content = markdown
+    .replace(/^\*\*(.+?)\*\*\s*\n*/m, "")
+    .replace(/^---\s*\n*/gm, "");
+
+  // 3. Parse lines into hierarchical structure
+  const lines = content
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l);
+  const catalog: TocNode[] = [];
+  const stack: { item: TocNode; level: number }[] = [];
+
+  for (const line of lines) {
+    // Match h3: ### 1. Title
+    const h3Match = line.match(/^###\s+(\d+)\.\s+(.+)$/);
+    if (h3Match) {
+      const level = `${h3Match[1]}.`;
+      const title = h3Match[2].trim();
+      const item: TocNode = {
+        title,
+        level,
+        id: "",
+        assignee: "",
+        subheadings: [],
+      };
+      catalog.push(item);
+      stack.length = 0;
+      stack.push({ item, level: 1 });
+      continue;
+    }
+
+    // Match level 2: 1.1. Title
+    const l2Match = line.match(/^(\d+)\.(\d+)\.\s+(.+)$/);
+    if (l2Match) {
+      const level = `${l2Match[1]}.${l2Match[2]}`;
+      const title = l2Match[3].trim();
+      const item: TocNode = {
+        title,
+        level,
+        id: "",
+        assignee: "",
+        subheadings: [],
+      };
+      while (stack.length > 0 && stack[stack.length - 1].level >= 2) {
+        stack.pop();
+      }
+      if (stack.length > 0 && stack[stack.length - 1].level === 1) {
+        stack[stack.length - 1].item.subheadings.push(item);
+        stack.push({ item, level: 2 });
+      }
+      continue;
+    }
+
+    // Match level 3: 1.1.1. Title
+    const l3Match = line.match(/^(\d+)\.(\d+)\.(\d+)\.\s+(.+)$/);
+    if (l3Match) {
+      const level = `${l3Match[1]}.${l3Match[2]}.${l3Match[3]}`;
+      const title = l3Match[4].trim();
+      const item: TocNode = {
+        title,
+        level,
+        id: "",
+        assignee: "",
+        subheadings: [],
+      };
+      while (stack.length > 0 && stack[stack.length - 1].level >= 3) {
+        stack.pop();
+      }
+      if (stack.length > 0 && stack[stack.length - 1].level === 2) {
+        stack[stack.length - 1].item.subheadings.push(item);
+        stack.push({ item, level: 3 });
+      }
+      continue;
     }
   }
-  return null;
+
+  return { article_title: articleTitle, catalog };
+}
+
+function generateSectionId(): string {
+  return `sec-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function enhanceTocNodes(
+  nodes: TocNode[],
+  username: string,
+  parentId = ""
+): TocNode[] {
+  return nodes.map((node) => {
+    const sub = Array.isArray(node.subheadings)
+      ? enhanceTocNodes(node.subheadings, username, `${parentId}${node.level || ""}`)
+      : [];
+    const assignee =
+      typeof node.assignee === "string" && node.assignee.trim()
+        ? node.assignee
+        : username || "";
+    const content = typeof node.content === "string" ? node.content : "";
+    const id =
+      node.id ||
+      `${parentId}${node.level || ""}`
+        .replace(/[^0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") ||
+      generateSectionId();
+    const level = node.level;
+    let sortOrder = node.sort_order;
+    if (sortOrder === undefined || sortOrder === null) {
+      if (typeof level === "string") {
+        const parts = level.split(".").filter((p) => p);
+        if (parts.length > 0) {
+          sortOrder = parseInt(parts[parts.length - 1], 10) || 0;
+        }
+      }
+    }
+
+    return {
+      ...node,
+      assignee,
+      content,
+      id,
+      sort_order: sortOrder,
+      subheadings: sub,
+    };
+  });
+}
+
+/**
+ * Recursively renumber all TOC nodes based on their array position.
+ * Mirrors van's _build_catalog_tree() — ignores stored level/sort_order
+ * and computes fresh numbering. After any add/delete, call this to renumber.
+ */
+function renumberTocNodes(nodes: TocNode[], parentLevel: number[] = []): TocNode[] {
+  return nodes.map((node, idx) => {
+    const currentLevel = [...parentLevel, idx + 1];
+    const levelStr = currentLevel.join(".") + ".";
+    return {
+      ...node,
+      level: levelStr,
+      sort_order: idx,
+      subheadings: node.subheadings?.length
+        ? renumberTocNodes(node.subheadings, currentLevel)
+        : [],
+    };
+  });
+}
+
+function normalizeToc(
+  raw: unknown,
+  username?: string
+): NormalizedToc | null {
+  if (!raw) return null;
+
+  let result: NormalizedToc | null = null;
+
+  // Already structured
+  const r = raw as Record<string, unknown>;
+  if (r.article_title && Array.isArray(r.catalog)) {
+    result = raw as NormalizedToc;
+  } else if (typeof raw === "string") {
+    // Try JSON first, fallback to markdown
+    try {
+      const parsed = JSON.parse(raw);
+      return normalizeToc(parsed, username);
+    } catch {
+      result = parseMarkdownToc(raw);
+    }
+  } else if (Array.isArray(r.catalog)) {
+    result = raw as NormalizedToc;
+  } else if (Array.isArray(raw)) {
+    result = { article_title: "", catalog: raw as unknown as TocNode[] };
+  }
+
+  if (!result || !Array.isArray(result.catalog)) return result;
+
+  return {
+    ...result,
+    catalog: enhanceTocNodes(result.catalog, username || ""),
+  };
 }
 
 // ==================== Component ====================
@@ -104,19 +278,20 @@ export default function NewConsultPage() {
   const [currentStep, setCurrentStep] = useState(0);
 
   // Step 1
-  const [selectedCardType] = useState<string | null>(cardType || null);
+  const selectedCardType: string | null = cardType || null;
   const [basicType, setBasicType] = useState("");
   const [basicTitle, setBasicTitle] = useState("");
 
   // Auto-select first enabled article type when cardType changes (matches van-nav)
   useEffect(() => {
-    const options = ARTICLE_TYPE_OPTIONS;
+    const options = getArticleTypeOptions();
     if (!options.length) return;
     const defaultOption = options.find((o) => !o.disabled);
     if (!defaultOption) return;
     if (!basicType || !options.some((o) => o.value === basicType)) {
       setBasicType(defaultOption.value);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCardType]);
 
@@ -147,7 +322,7 @@ export default function NewConsultPage() {
   const [articleTitle, setArticleTitle] = useState("");
   const [assignModalVisible, setAssignModalVisible] = useState(false);
   const [assignSelectedUser, setAssignSelectedUser] = useState("");
-  const [currentAssignPath] = useState<number[]>([]);
+  const [currentAssignPath, setCurrentAssignPath] = useState<number[]>([]);
 
   // Submit
   const [submitResultVisible, setSubmitResultVisible] = useState(false);
@@ -169,13 +344,20 @@ export default function NewConsultPage() {
   const saveOutline = useSaveOutline();
   const searchEngine = useSearchEngine();
 
-  const { data: projectMembersData } = useProjectMembers(
+  const { data: projectMembersData, isLoading: assignLoading } = useProjectMembers(
     projectId ? Number(projectId) : undefined
   );
   const projectMembers: string[] = useMemo(() => {
     const members = projectMembersData as Record<string, unknown> | undefined;
-    return Array.isArray(members?.members) ? members.members : [];
-  }, [projectMembersData]);
+    const apiMembers: string[] = Array.isArray(members?.members)
+      ? (members.members as Array<Record<string, unknown>>)
+          .map((m) => (typeof m?.username === "string" ? m.username : ""))
+          .filter((u) => u)
+      : [];
+    // 将当前登录用户置于首位，并去重（匹配 van 行为）
+    const merged = [username, ...apiMembers].filter((v, i, arr) => v && arr.indexOf(v) === i);
+    return merged;
+  }, [projectMembersData, username]);
 
   const { data: favData, isLoading: favLoading } = useUserFavorites(username);
   const favorites = useMemo(() => {
@@ -184,13 +366,20 @@ export default function NewConsultPage() {
   }, [favData]);
 
   const { data: filesData } = useListUploadedFiles(
-    projectId ? { project_id: Number(projectId) } : undefined
+    projectId
+      ? { project_id: Number(projectId) }
+      : username
+        ? { uploader: username }
+        : undefined
   );
   const { transList, kbList } = useMemo(() => {
     const body = filesData as Record<string, unknown> | undefined;
-    const files: Array<Record<string, unknown>> = Array.isArray(body?.data)
-      ? body.data
-      : [];
+    const files: Array<Record<string, unknown>> =
+      (Array.isArray((body as Record<string, unknown>)?.files)
+        ? (body as Record<string, unknown>)?.files
+        : Array.isArray(body?.data)
+          ? body?.data
+          : []) as Array<Record<string, unknown>>;
     return {
       transList: files.filter((f) => f.file_type === "audio"),
       kbList: files.filter((f) => f.file_type !== "audio"),
@@ -199,8 +388,17 @@ export default function NewConsultPage() {
 
   // --------------- Step 1: Article type options ---------------
   const getArticleTypeOptions = useCallback((): ArticleTypeOption[] => {
-    return ARTICLE_TYPE_OPTIONS;
-  }, []);
+    if (selectedCardType === "调研写作") {
+      return [
+        { label: "调研提纲", value: "调研提纲" },
+        { label: "调研函", value: "调研函" },
+      ];
+    }
+    if (selectedCardType === "规划咨询") {
+      return ARTICLE_TYPE_OPTIONS;
+    }
+    return [];
+  }, [selectedCardType]);
 
   // --------------- Step 2: Keyword operations ---------------
   const handleAddKeyword = useCallback(() => {
@@ -305,12 +503,19 @@ export default function NewConsultPage() {
         refCheckedIds.has(`trans-${f.id}`)
       )
       .map(
-        (f: Record<string, unknown>): RefItemData => ({
-          id: `trans-${f.id}`,
-          title: (f.original_name as string) || "未命名",
-          type: "trans",
-          ext: (f.file_type as string) || "docx",
-        })
+        (f: Record<string, unknown>): RefItemData => {
+          const name = (f.original_name as string) || "未命名";
+          const isTranscribed = Number(f.is_transcribed) === 1;
+          const displayTitle = isTranscribed
+            ? `${name} / ${name}_转写文件.docx`
+            : `${name} / 未转写`;
+          return {
+            id: `trans-${f.id}`,
+            title: displayTitle,
+            type: "trans",
+            ext: "docx",
+          };
+        }
       );
 
     const kbItems = kbList
@@ -318,12 +523,18 @@ export default function NewConsultPage() {
         refCheckedIds.has(`kb-${f.id}`)
       )
       .map(
-        (f: Record<string, unknown>): RefItemData => ({
-          id: `kb-${f.id}`,
-          title: (f.original_name as string) || "未命名",
-          type: "kb",
-          ext: (f.file_type as string) || "docx",
-        })
+        (f: Record<string, unknown>): RefItemData => {
+          const name = (f.original_name as string) || "未命名";
+          const ext = name.includes(".")
+            ? name.split(".").pop() || ""
+            : (f.file_type as string) || "";
+          return {
+            id: `kb-${f.id}`,
+            title: name,
+            type: "kb",
+            ext,
+          };
+        }
       );
 
     const favItems = (favorites as Array<Record<string, unknown>>)
@@ -451,21 +662,35 @@ export default function NewConsultPage() {
     if (!assignSelectedUser) return;
     setTocData((prev) => {
       if (!prev) return prev;
-      const update = (nodes: typeof prev.catalog): typeof prev.catalog => {
-        return nodes.map((node, idx) => {
-          if (idx === currentAssignPath[0]) {
-            if (currentAssignPath.length === 1) {
-              return { ...node, assignee: assignSelectedUser };
+
+      // 递归设置节点及其所有子节点的 assignee
+      const setAssigneeRecursive = (node: TocNode): TocNode => ({
+        ...node,
+        assignee: assignSelectedUser,
+        subheadings: node.subheadings?.map(setAssigneeRecursive) ?? [],
+      });
+
+      const updateAtPath = (nodes: TocNode[], path: number[]): TocNode[] => {
+        if (path.length === 0) return nodes;
+        const [current, ...rest] = path;
+        return nodes.map((node, i) => {
+          if (i === current) {
+            if (rest.length === 0) {
+              return setAssigneeRecursive(node);
             }
             return {
               ...node,
-              subheadings: update(node.subheadings),
+              subheadings: updateAtPath(node.subheadings, rest),
             };
           }
           return node;
         });
       };
-      return { ...prev, catalog: update(prev.catalog) };
+
+      return {
+        ...prev,
+        catalog: updateAtPath(prev.catalog, currentAssignPath),
+      };
     });
     setAssignModalVisible(false);
   }, [assignSelectedUser, currentAssignPath]);
@@ -473,19 +698,81 @@ export default function NewConsultPage() {
   const handleAddChapter = useCallback(() => {
     setTocData((prev) => {
       if (!prev) return prev;
-      const idx = prev.catalog.length + 1;
+      const newNode: TocNode = {
+        title: "新章节",
+        level: "",
+        id: `section-${Date.now()}`,
+        assignee: "",
+        subheadings: [],
+      };
       return {
         ...prev,
-        catalog: [
-          ...prev.catalog,
-          {
-            title: `新章节 ${idx}`,
-            level: `${idx}.`,
-            id: `section-${Date.now()}`,
-            assignee: "",
-            subheadings: [],
-          },
-        ],
+        catalog: renumberTocNodes([...prev.catalog, newNode]),
+      };
+    });
+  }, []);
+
+  const handleAddSubChapter = useCallback((path: number[]) => {
+    // 最多三级：path.length >= 3 表示已在第三级，不允许再添加子章节
+    if (path.length >= 3) return;
+    setTocData((prev) => {
+      if (!prev) return prev;
+
+      const newNode: TocNode = {
+        title: "新章节",
+        level: "",
+        id: `section-${Date.now()}`,
+        assignee: "",
+        subheadings: [],
+      };
+
+      const addAtPath = (nodes: TocNode[], indices: number[]): TocNode[] => {
+        if (indices.length === 0) return [...nodes, newNode];
+        const [current, ...rest] = indices;
+        return nodes.map((node, i) => {
+          if (i === current) {
+            return {
+              ...node,
+              subheadings: addAtPath(node.subheadings, rest),
+            };
+          }
+          return node;
+        });
+      };
+
+      const newCatalog = addAtPath(prev.catalog, path);
+      return {
+        ...prev,
+        catalog: renumberTocNodes(newCatalog),
+      };
+    });
+  }, []);
+
+  const handleDeleteChapter = useCallback((path: number[]) => {
+    setTocData((prev) => {
+      if (!prev) return prev;
+
+      const removeAtPath = (nodes: TocNode[], indices: number[]): TocNode[] => {
+        if (indices.length === 0) return nodes;
+        const [current, ...rest] = indices;
+        if (rest.length === 0) {
+          return nodes.filter((_, i) => i !== current);
+        }
+        return nodes.map((node, i) => {
+          if (i === current) {
+            return {
+              ...node,
+              subheadings: removeAtPath(node.subheadings, rest),
+            };
+          }
+          return node;
+        });
+      };
+
+      const newCatalog = removeAtPath(prev.catalog, path);
+      return {
+        ...prev,
+        catalog: renumberTocNodes(newCatalog),
       };
     });
   }, []);
@@ -493,7 +780,17 @@ export default function NewConsultPage() {
   // --------------- Navigation ---------------
   const handleNext = useCallback(async () => {
     if (currentStep === 0) {
-      if (!basicType || !basicTitle.trim()) {
+      // If card type is already set and only one article type is enabled, auto-select it
+      let effectiveType = basicType;
+      if (!effectiveType && selectedCardType) {
+        const options = getArticleTypeOptions();
+        const enabledOptions = options.filter((o) => !o.disabled);
+        if (enabledOptions.length === 1) {
+          effectiveType = enabledOptions[0].value;
+          setBasicType(effectiveType);
+        }
+      }
+      if (!effectiveType || !basicTitle.trim()) {
         toast.warning("请选择文章类型并填写标题");
         return;
       }
@@ -530,7 +827,7 @@ export default function NewConsultPage() {
           urls,
         });
 
-        const toc = normalizeToc(rawToc);
+        const toc = normalizeToc(rawToc, username);
         setTocData(toc);
         if (toc) {
           setArticleTitle(toc.article_title || basicTitle);
@@ -558,12 +855,98 @@ export default function NewConsultPage() {
   }, [currentStep]);
 
   // --------------- Submit ---------------
+
+  // 统一的文章生成流程（有项目点击"开始文档生成"、或无项目一键生成）
+  const handleStartGeneration = useCallback(
+    async (outlineId: number) => {
+      setIsGeneratingContent(true);
+      setSubmitResultVisible(true);
+      setSubmitStatus(null);
+      setSubmitError("");
+
+      try {
+        // 1. 获取大纲详情（拿到所有章节的 DB id）
+        const detail = await get_document_outline(outlineId);
+        const body = detail as Record<string, unknown>;
+        const outline = body.outline as Record<string, unknown>;
+        const step4 = outline?.step4 as Record<string, unknown>;
+        const toc = step4?.toc as Record<string, unknown>;
+        const catalog = (toc?.catalog as TocNode[]) || [];
+        const genArticleTitle =
+          (toc?.article_title as string) || articleTitle || basicTitle;
+
+        // 2. 计算总章节数（递归）
+        const countNodes = (nodes: TocNode[]): number => {
+          let c = 0;
+          for (const n of nodes) {
+            c++;
+            if (n.subheadings?.length) c += countNodes(n.subheadings);
+          }
+          return c;
+        };
+        const total = countNodes(catalog);
+        let completed = 0;
+
+        // 3. 递归生成（深度优先，父章节内容作为子章节的 parent_summary）
+        const generateRecursive = async (
+          nodes: TocNode[],
+          parentSummary?: string
+        ): Promise<void> => {
+          for (const node of nodes) {
+            const headingLevel = node.level.split(".").filter(Boolean).length;
+
+            setGenerationProgress({
+              completed,
+              total,
+              currentTitle: node.title,
+            });
+
+            try {
+              const result = await generate_section({
+                heading_level: headingLevel,
+                title: node.title,
+                article_title: genArticleTitle,
+                parent_summary: parentSummary,
+              });
+
+              if (result.success && result.content) {
+                const sectionId = parseInt(String(node.id), 10);
+                if (!isNaN(sectionId)) {
+                  await update_document_section(sectionId, result.content);
+                }
+                if (node.subheadings?.length) {
+                  await generateRecursive(node.subheadings, result.content);
+                }
+              }
+            } catch {
+              // 单章节失败不中断整体流程
+            }
+
+            completed++;
+          }
+        };
+
+        await generateRecursive(catalog);
+
+        // 4. 跳转编辑器
+        setSubmitResultVisible(false);
+        setIsGeneratingContent(false);
+        const params = new URLSearchParams();
+        params.set("outlineId", String(outlineId));
+        params.set("articleTitle", genArticleTitle || basicTitle);
+        if (projectId) params.set("projectId", projectId);
+        router.push(`/consult/editor-tiptap?${params.toString()}`);
+      } catch (err: unknown) {
+        setSubmitStatus("error");
+        setSubmitError((err as Error)?.message || "生成失败");
+        setIsGeneratingContent(false);
+      }
+    },
+    [articleTitle, basicTitle, projectId, router]
+  );
+
   const handleSubmit = useCallback(async () => {
     if (!tocData) return;
-    setIsGeneratingContent(true);
-    setSubmitResultVisible(true);
-    setSubmitStatus(null);
-    setSubmitError("");
 
     try {
       const saveResult = await saveOutline.mutateAsync({
@@ -587,24 +970,22 @@ export default function NewConsultPage() {
       const outlineId = extractOutlineId(saveResult as Record<string, unknown>);
       setSavedOutlineId(outlineId);
 
-      // Simulate progress
-      const catalog = tocData.catalog || [];
-      const total = catalog.length;
-      for (let i = 0; i < total; i++) {
-        setGenerationProgress({
-          completed: i + 1,
-          total,
-          currentTitle: catalog[i]?.title || "",
-        });
-        await new Promise((r) => setTimeout(r, 500));
+      if (projectId) {
+        // 有项目：仅保存大纲，弹窗提示成功
+        setSubmitStatus("success");
+        setSubmitResultVisible(true);
+      } else {
+        // 无项目：直接开始生成文章
+        if (outlineId) await handleStartGeneration(outlineId);
       }
-
-      setSubmitStatus("success");
     } catch (err: unknown) {
-      setSubmitStatus("error");
-      setSubmitError((err as Error)?.message || "提交失败");
-    } finally {
-      setIsGeneratingContent(false);
+      if (projectId) {
+        setSubmitStatus("error");
+        setSubmitError((err as Error)?.message || "提交失败");
+        setSubmitResultVisible(true);
+      } else {
+        toast.error("提交失败，请重试");
+      }
     }
   }, [
     tocData,
@@ -617,6 +998,7 @@ export default function NewConsultPage() {
     projectId,
     username,
     saveOutline,
+    handleStartGeneration,
   ]);
 
   // --------------- Step content ---------------
@@ -662,7 +1044,7 @@ export default function NewConsultPage() {
         return (
           <Step4OutlineConfirm
             assignModalVisible={assignModalVisible}
-            assignLoading={false}
+            assignLoading={assignLoading}
             projectMembers={projectMembers}
             assignSelectedUser={assignSelectedUser}
             onAssignUserChange={setAssignSelectedUser}
@@ -678,33 +1060,74 @@ export default function NewConsultPage() {
             tocDataExists={!!tocData}
             onAddChapter={handleAddChapter}
           >
-            {tocData?.catalog?.map((node, idx) => (
-              <div key={node.id || idx} className="space-y-1">
-                <div className="flex items-center gap-2 rounded-lg border bg-card p-2">
-                  <span className="shrink-0 text-xs font-medium text-muted-foreground">
-                    {node.level}
-                  </span>
-                  <span className="flex-1 text-sm">{node.title}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {node.assignee || "未分配"}
-                  </span>
-                </div>
-                {node.subheadings?.map((sub) => (
+            {(() => {
+              const renderNode = (node: TocNode, path: number[], depth: number): React.ReactNode => (
+                <div key={node.id || path.join("-")} className="space-y-1">
                   <div
-                    key={sub.id}
-                    className="ml-6 flex items-center gap-2 rounded-lg border bg-card/50 p-2"
+                    className={`flex items-center gap-2 rounded-lg border bg-card p-2 transition-colors ${
+                      projectId
+                        ? "cursor-pointer hover:border-primary/50"
+                        : "cursor-default"
+                    } ${depth === 1 ? "ml-6" : depth >= 2 ? "ml-12" : ""}`}
+                    onClick={() => {
+                      if (!projectId) return;
+                      setCurrentAssignPath(path);
+                      const currentAssignee =
+                        typeof node.assignee === "string" && node.assignee.trim()
+                          ? node.assignee
+                          : "";
+                      setAssignSelectedUser(
+                        currentAssignee && currentAssignee !== username
+                          ? currentAssignee
+                          : username
+                      );
+                      setAssignModalVisible(true);
+                    }}
+                    title={projectId ? "点击分配章节负责人" : undefined}
                   >
-                    <span className="shrink-0 text-xs font-medium text-muted-foreground">
-                      {sub.level}
+                    <span className="shrink-0 text-xs font-medium text-muted-foreground min-w-[2.5em]">
+                      {node.level}
                     </span>
-                    <span className="flex-1 text-sm">{sub.title}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {sub.assignee || "未分配"}
+                    <span className="flex-1 text-sm truncate">{node.title}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground max-w-[5em] truncate">
+                      {!node.assignee || node.assignee === username
+                        ? "我"
+                        : node.assignee}
                     </span>
+                    {depth < 2 && (
+                      <button
+                        type="button"
+                        className="shrink-0 p-0.5 text-muted-foreground hover:text-primary rounded transition-colors"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleAddSubChapter(path);
+                        }}
+                        title="添加子章节"
+                      >
+                        <Plus className="h-3 w-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="shrink-0 p-0.5 text-muted-foreground hover:text-destructive rounded transition-colors"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteChapter(path);
+                      }}
+                      title="删除章节"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
                   </div>
-                ))}
-              </div>
-            ))}
+                  {node.subheadings?.map((sub, i) =>
+                    renderNode(sub, [...path, i], depth + 1)
+                  )}
+                </div>
+              );
+              return tocData?.catalog?.map((node, idx) =>
+                renderNode(node, [idx], 0)
+              );
+            })()}
           </Step4OutlineConfirm>
         );
       default:
@@ -731,6 +1154,7 @@ export default function NewConsultPage() {
     handleOpenWebSearchModal,
     handleRemoveRefItem,
     assignModalVisible,
+    assignLoading,
     projectMembers,
     assignSelectedUser,
     handleAssignOk,
@@ -739,6 +1163,8 @@ export default function NewConsultPage() {
     handleArticleTitleChange,
     tocData,
     handleAddChapter,
+    handleDeleteChapter,
+    handleAddSubChapter,
   ]);
 
   if (!isWizard) {
@@ -822,9 +1248,13 @@ export default function NewConsultPage() {
           ) : (
             <Button
               onClick={handleSubmit}
-              disabled={!tocData || isGeneratingContent}
+              disabled={!tocData || isGeneratingContent || saveOutline.isPending}
             >
-              {isGeneratingContent ? "提交中..." : "提交大纲"}
+              {isGeneratingContent || saveOutline.isPending
+                ? "提交中..."
+                : projectId
+                  ? "提交大纲"
+                  : "生成文章"}
               <Send className="ml-2 h-4 w-4" />
             </Button>
           )}
@@ -848,16 +1278,27 @@ export default function NewConsultPage() {
         onOk={handleConfirmRefSelection}
         checkedIds={refCheckedIds}
         onToggleChecked={handleToggleRefChecked}
-        transList={transList.map((f: Record<string, unknown>) => ({
-          id: `trans-${f.id}`,
-          title: (f.original_name as string) || "",
-          ext: (f.file_type as string) || "",
-        }))}
-        kbList={kbList.map((f: Record<string, unknown>) => ({
-          id: `kb-${f.id}`,
-          title: (f.original_name as string) || "",
-          ext: (f.file_type as string) || "",
-        }))}
+        transList={transList.map((f: Record<string, unknown>) => {
+          const name = (f.original_name as string) || "";
+          const isTranscribed = Number(f.is_transcribed) === 1;
+          const displayTitle = isTranscribed
+            ? `${name} / ${name}_转写文件.docx`
+            : `${name} / 未转写`;
+          return {
+            id: `trans-${f.id}`,
+            title: displayTitle,
+            ext: "docx",
+          };
+        })}
+        kbList={kbList.map((f: Record<string, unknown>) => {
+          const name = (f.original_name as string) || "";
+          const ext = name.includes(".") ? name.split(".").pop() || "" : (f.file_type as string) || "";
+          return {
+            id: `kb-${f.id}`,
+            title: name,
+            ext,
+          };
+        })}
         favList={(favorites as Array<Record<string, unknown>>).map(
           (f: Record<string, unknown>) => ({
             id: `fav-${f.id}`,
@@ -891,12 +1332,9 @@ export default function NewConsultPage() {
         submitStatus={submitStatus}
         submitError={submitError}
         onStartDoc={() => {
-          setSubmitResultVisible(false);
-          const params = new URLSearchParams();
-          if (savedOutlineId) params.set("outlineId", String(savedOutlineId));
-          params.set("articleTitle", articleTitle || basicTitle);
-          if (projectId) params.set("projectId", projectId);
-          router.push(`/consult/editor?${params.toString()}`);
+          if (savedOutlineId) {
+            handleStartGeneration(savedOutlineId);
+          }
         }}
         onBackToConsole={() => {
           setSubmitResultVisible(false);

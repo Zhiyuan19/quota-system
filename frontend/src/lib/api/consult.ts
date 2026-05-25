@@ -22,54 +22,59 @@ consultClient.interceptors.request.use((config) => {
 // Generic API response type (backend returns arbitrary JSON)
 type ApiData = Record<string, unknown>;
 
-// ==================== Generic call_model (LLM) ====================
+// ==================== LLM 接口（统一走后端） ====================
 
-export async function call_model(
-  question: string,
-  max_tokens: number = 512,
-  timeout: number = 300
-): Promise<{ success: boolean; data?: { answer: string }; error?: string }> {
-  if (!question?.trim()) throw new Error("question 不能为空");
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeout * 1000);
-    const llmUrl = process.env.NEXT_PUBLIC_LLM_URL || "http://:8001";
-    const res = await fetch(`${llmUrl}/v1/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "Qwen3.6-35B-A3B",
-        messages: [
-          {
-            role: "system",
-            content: "你是一个专业的AI助手，请根据用户的问题给出专业的回答。",
-          },
-          { role: "user", content: question },
-        ],
-        temperature: 0.7,
-        top_p: 0.8,
-        max_tokens,
-        stream: false,
-        repetition_penalty: 1.05,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
-    if (!res.ok) return { success: false, error: `HTTP ${res.status}` };
-    const json: Record<string, unknown> = await res.json();
-    const choices = json?.choices as Array<Record<string, unknown>> | undefined;
-    const choice = Array.isArray(choices) ? choices[0] : undefined;
-    const message = choice?.message as Record<string, unknown> | undefined;
-    const answer = message?.content as string | undefined;
-    if (!answer) return { success: false, error: "No answer in response" };
-    return { success: true, data: { answer } };
-  } catch (err: unknown) {
-    const error = err as { name?: string; message?: string };
-    if (error?.name === "AbortError") {
-      return { success: false, error: "请求超时" };
-    }
-    return { success: false, error: error?.message || "Unknown error" };
-  }
+export async function generate_section(params: {
+  heading_level: number;
+  title: string;
+  article_title: string;
+  parent_summary?: string;
+}): Promise<{ success: boolean; content?: string; error?: string }> {
+  const { data } = await consultClient.post("/generate_section", params);
+  const body = data as ApiData;
+  return {
+    success: !!body.success,
+    content: body.content as string | undefined,
+    error: body.error as string | undefined,
+  };
+}
+
+export async function ai_write(params: {
+  text: string;
+  mode: string;
+  knowledge_ref?: string;
+}): Promise<{ success: boolean; content?: string; error?: string }> {
+  const { data } = await consultClient.post("/ai_write", params);
+  const body = data as ApiData;
+  return {
+    success: !!body.success,
+    content: body.content as string | undefined,
+    error: body.error as string | undefined,
+  };
+}
+
+export async function ai_chat(params: {
+  message: string;
+}): Promise<{ success: boolean; answer?: string; error?: string }> {
+  const { data } = await consultClient.post("/ai_chat", params);
+  const body = data as ApiData;
+  return {
+    success: !!body.success,
+    answer: body.answer as string | undefined,
+    error: body.error as string | undefined,
+  };
+}
+
+export async function clean_transcript(params: {
+  text: string;
+}): Promise<{ success: boolean; cleaned_text?: string; error?: string }> {
+  const { data } = await consultClient.post("/clean_transcript", params);
+  const body = data as ApiData;
+  return {
+    success: !!body.success,
+    cleaned_text: body.cleaned_text as string | undefined,
+    error: body.error as string | undefined,
+  };
 }
 
 // ==================== User & Membership ====================
@@ -199,6 +204,13 @@ export async function delete_document_section(
   section_id: string | number
 ): Promise<ApiData> {
   const res = await consultClient.delete(`/document_sections/${section_id}`);
+  return res.data as ApiData;
+}
+
+export async function delete_document_outline(
+  outline_id: string | number
+): Promise<ApiData> {
+  const res = await consultClient.delete(`/document_outlines/${outline_id}`);
   return res.data as ApiData;
 }
 

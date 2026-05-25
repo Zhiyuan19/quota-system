@@ -3,7 +3,7 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import type { OutlineRecord } from "@/types/consult";
 import {
-  call_model,
+  ai_chat,
   fetchNormalUserUsernames,
   get_user_memberships,
   get_project_members,
@@ -136,11 +136,8 @@ export function useSearchKnowledge(
 export function useCallModel() {
   return useMutation({
     mutationFn: (params: {
-      question: string;
-      max_tokens?: number;
-      timeout?: number;
-    }) =>
-      call_model(params.question, params.max_tokens, params.timeout),
+      message: string;
+    }) => ai_chat(params),
   });
 }
 

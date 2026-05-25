@@ -128,7 +128,7 @@ export default function ConsultDashboard() {
   };
 
   const handleView = (record: RecordItem) => {
-    router.push(`/consult/new?outline_id=${record.key}`);
+    router.push(`/consult/editor-tiptap?outlineId=${record.key}`);
   };
 
   return (

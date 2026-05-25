@@ -18,6 +18,7 @@ import {
   update_todo_member_status,
   get_user_memberships,
   get_project_assignee_sections,
+  delete_document_outline,
 } from "@/lib/api/consult";
 
 // ==================== Types ====================
@@ -92,6 +93,7 @@ export default function TasksPage() {
   const [taskData, setTaskData] = useState<TaskSectionItem[]>([]);
   const [taskLoading, setTaskLoading] = useState(false);
   const [taskPage, setTaskPage] = useState(1);
+  const [deletingTaskId, setDeletingTaskId] = useState<number | null>(null);
   const taskPageSize = 10;
 
   // Detail dialog
@@ -141,7 +143,8 @@ export default function TasksPage() {
       setTodoPage(1);
       fetchTodos(1);
     }
-  }, [activeTab, fetchTodos]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
   // ==================== Fetch Tasks ====================
 
@@ -225,6 +228,25 @@ export default function TasksPage() {
       }
     },
     [fetchTodos, todoPage, username]
+  );
+
+  // ==================== Task Delete ====================
+
+  const handleDeleteTask = useCallback(
+    async (outlineId: number) => {
+      if (!confirm("确定要删除这篇文章吗？此操作不可撤销。")) return;
+      setDeletingTaskId(outlineId);
+      try {
+        await delete_document_outline(outlineId);
+        toast.success("文章已删除");
+        fetchTasks();
+      } catch {
+        toast.error("删除失败");
+      } finally {
+        setDeletingTaskId(null);
+      }
+    },
+    [fetchTasks]
   );
 
   // ==================== Pagination ====================
@@ -492,20 +514,34 @@ export default function TasksPage() {
                         {formatDate(item.updated_at)}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        <Button
-                          variant="link"
-                          size="sm"
-                          className="h-auto p-0"
-                          disabled={!item.outline_id && !item.id}
-                          onClick={() => {
-                            const outlineId = item.outline_id || item.id;
-                            if (outlineId) {
-                              router.push(`/consult/new?outline_id=${outlineId}`);
-                            }
-                          }}
-                        >
-                          查看
-                        </Button>
+                        <div className="flex items-center justify-center gap-2">
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="h-auto p-0"
+                            disabled={!item.outline_id && !item.id}
+                            onClick={() => {
+                              const outlineId = item.outline_id || item.id;
+                              if (outlineId) {
+                                router.push(`/consult/editor-tiptap?outlineId=${outlineId}`);
+                              }
+                            }}
+                          >
+                            查看
+                          </Button>
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="h-auto p-0 text-red-500"
+                            disabled={deletingTaskId === (item.outline_id || item.id)}
+                            onClick={() => {
+                              const oid = item.outline_id || item.id;
+                              if (oid) handleDeleteTask(Number(oid));
+                            }}
+                          >
+                            {deletingTaskId === (item.outline_id || item.id) ? "删除中..." : "删除"}
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))

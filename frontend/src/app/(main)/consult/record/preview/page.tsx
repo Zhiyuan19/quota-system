@@ -7,7 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { preview_transcribed_text, generate_content, call_model } from "@/lib/api/consult";
+import { preview_transcribed_text, generate_content, clean_transcript } from "@/lib/api/consult";
 import { sendChatMessage } from "@/lib/api/chat";
 import { conversationsApi } from "@/lib/api/conversations";
 import { modelConfigsApi } from "@/lib/api/model-configs";
@@ -246,11 +246,9 @@ function PreviewInner() {
         return;
       }
 
-      const cleaningPrompt = `${originalText}\n\n现在，请你对一段由语音转换而来的文字稿进行专业的"文本清洗"。该文本中包含了发言人的标识,按照以下要求处理：\n\n**处理要求：**\n\n1. **句子整合**：通过上下文逻辑，将同一个说话人被拆散的句子整合成完整的句子\n\n2. **语气词清理**：移除所有语气词和没有实际意义的词汇，例如：\n   - 语气词："呃"、"嗯"、"啊"、"那个"、"这个"、"就是"、"然后"、"所以"等\n   - 填充词："好像"、"可能"、"基本上"、"实际上"、"就是说"等\n   - 重复的词语和口头禅\n   - 无意义的感叹词\n\n3. **说话人识别**：根据说话内容和上下文逻辑，识别出哪些话属于同一个说话人\n\n4. **对话格式保持**：\n   - 保持多人对话的形式，不能整合成单段段落\n   - 使用简洁的对话格式输出，格式如下：\n     说话人1：XXX\n     说话人2：XXX\n\n5. **内容保留原则**：保留所有有实际意义的信息和关键词`;
-
-      const res = await call_model(cleaningPrompt, 4096, 300);
-      if (res?.success && res.data?.answer) {
-        setCleanedText(res.data.answer);
+      const res = await clean_transcript({ text: originalText });
+      if (res?.success && res.cleaned_text) {
+        setCleanedText(res.cleaned_text);
         setShowCleaned(true);
         toast.success("AI 清洗完成");
       } else {

@@ -277,3 +277,27 @@
   width: 15em;
   max-width: 15em;
 }
+
+/* ==================== Doc Editor Content Styles ==================== */
+
+.doc-content h1 {
+  font-weight: 700 !important;
+  font-size: 24px !important;
+}
+
+.doc-content h2 {
+  font-weight: 700 !important;
+  font-size: 20px !important;
+}
+
+.doc-content h3,
+.doc-content h4,
+.doc-content h5,
+.doc-content h6 {
+  font-weight: 700 !important;
+  font-size: 18px !important;
+}
+
+.doc-content p {
+  text-indent: 2em;
+}

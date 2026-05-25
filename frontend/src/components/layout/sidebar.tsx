@@ -209,7 +209,7 @@ export function Sidebar() {
               label="AI写作"
               isActive={
                 pathname.startsWith("/consult/new") ||
-                pathname.startsWith("/consult/editor")
+                pathname.startsWith("/consult/editor-tiptap")
               }
               collapsed={collapsed}
             />
