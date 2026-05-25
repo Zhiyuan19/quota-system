@@ -1,0 +1,39 @@
+import React from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import LoginPage from './pages/LoginPage';
+import AppLayout from './pages/AppLayout';
+import EquipmentMappingsPage from './pages/EquipmentMappingsPage';
+import AgentChatPage from './pages/AgentChatPage';
+import MaterialMappingsPage from './pages/MaterialMappingsPage';
+
+const PrivateRoute = ({ children }) => {
+  const token = localStorage.getItem('token');
+  const isInIframe = window.self !== window.top;
+  if (!token) {
+    if (isInIframe) {
+      return <div style={{ padding: 40, textAlign: 'center', color: '#999' }}>登录已过期，请刷新页面</div>;
+    }
+    return <Navigate to="/login" replace />;
+  }
+  return children;
+};
+
+function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/" element={
+          <PrivateRoute><AppLayout /></PrivateRoute>
+        }>
+          <Route index element={<Navigate to="/agent" replace />} />
+          <Route path="agent" element={<AgentChatPage />} />
+          <Route path="equipment-mappings" element={<EquipmentMappingsPage />} />
+          <Route path="material-mappings" element={<MaterialMappingsPage />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
+}
+
+export default App;

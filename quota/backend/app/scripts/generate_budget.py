@@ -1,0 +1,1638 @@
+#!/usr/bin/env python3
+"""
+装架图 → 表三甲/表三丙 自动生成工具
+
+从装架图 Excel 中提取设备清单和耗材表，
+基于预算文件表三甲中学习的映射规律，自动匹配定额，
+输出表三甲（工日预算）和表三丙（仪表使用费预算）。
+
+用法:
+    python -m app.scripts.generate_budget \\
+        --rack "装架图.xlsx" \\
+        --output-dir ./output \\
+        [--project-name "项目名称"] \\
+        [--db data/quota.db] \\
+        [--update-rules]
+"""
+import argparse
+import datetime
+import json
+import re
+import sqlite3
+import sys
+from pathlib import Path
+
+import pandas as pd
+from openpyxl import Workbook
+from openpyxl.styles import Font, Alignment, Border, Side
+
+
+# ═══════════════════════════════════════════════════════════════
+# 第一部分：映射知识库
+# ═══════════════════════════════════════════════════════════════
+
+# 设备类型识别（分类器定义在 app.agent.classifier）
+from app.agent.classifier import EQUIPMENT_CLASSIFIERS, initial_classify
+
+
+def extract_project_name(filename: str) -> str:
+    """从文件名中智能提取项目名称
+
+    去除扩展名和常见的文件名词缀（装架图、附表、图纸、版本号等），
+    尽可能保留纯粹的项目名称。
+    """
+    name = Path(filename).stem  # 去掉扩展名
+
+    noise_words = {
+        "装架图", "施工图", "设计图", "电气图", "系统图", "布线图", "平面图",
+        "组网图", "拓扑图", "结构图", "示意图",
+        "附表", "附件", "附录",
+        "图纸", "草图", "底图",
+        "新建设备", "搬迁设备", "拆除设备",
+        "最终版", "终稿", "终版", "定稿", "定版",
+        "确认版", "提交版", "修订版", "修改版", "调整版", "审核版",
+        "初稿", "草案", "送审稿",
+        "参考", "备份", "副本",
+    }
+
+    # 1. 先去版本号标记（同时也处理装架图20260320v1 中的 v1）
+    name = re.sub(r'[_\-\s]*[Vv][\d.]+$', '', name)
+    name = re.sub(r'[_\-\s]*版本[\d.]+$', '', name)
+
+    # 2. 循环去尾部噪音词（可能多个叠加：项目_装架图_附表）
+    #    也处理噪音词后直接跟日期/数字的情况（装架图20260320 → 装架图去掉）
+    prev = None
+    while prev != name:
+        prev = name
+        for w in noise_words:
+            # 标准分隔符结尾
+            m = re.search(rf'[_\-\s]*{re.escape(w)}\s*$', name)
+            if m:
+                name = name[:m.start()]
+                break
+            # 噪音词后紧跟数字（无分隔符，如 装架图20260320）
+            m = re.search(rf'[_\-\s]*{re.escape(w)}(?=\d)', name)
+            if m:
+                name = name[:m.start()]
+                break
+
+    # 3. 去开头噪音词（装架图_XX项目 → XX项目）
+    prev = None
+    while prev != name:
+        prev = name
+        for w in noise_words:
+            m = re.search(rf'^{re.escape(w)}[_\-\s]*', name)
+            if m:
+                name = name[m.end():]
+                break
+        else:
+            break
+
+    # 4. 切分为 token，过滤掉中间残留的噪音词
+    parts = re.split(r'[_\-\s]+', name)
+    parts = [p for p in parts if p and p not in noise_words and not re.match(r'^[Vv][\d.]+$', p)]
+    name = '_'.join(parts) if any('_' in name for part in parts for _ in [1]) else ' '.join(parts)
+    # simpler: join with whatever separator was most common
+    # Actually just join with space
+    name = ' '.join(parts).strip()
+
+    # 5. 清理残留
+    name = name.rstrip('-_ \t.').lstrip('-_ \t.')
+    name = re.sub(r'\s+', ' ', name).strip()
+
+    return name if name else "未命名项目"
+
+
+# ─── 1.2 工序链仅从 DB 加载（无硬编码 fallback）────────────
+# 由 app.seed.seed_equipment_mappings() 在启动时自动填充 equipment_mappings 表。
+
+# ─── 1.3 耗材 → 定额映射 ────────────────────────────────────
+# (关键词列表, 定额搜索关键词, source_name后缀, 单位)
+# 关键词列表为 None 时需动态判断定额
+MATERIAL_MAPPINGS = [
+    (["多模光纤", "单模光纤"], None, "光纤跳纤布放", "条"),
+    (["ROCE", "MPO"], None, "ROCE线缆布放", "条"),
+    (["网线", "六类", "RJ45", "管理网线"], "数据电缆 10 芯以下", "数据电缆布放", "百米条"),
+    (["理线器"], "安装调测集线器", "理线器安装调测", "台"),
+    (["电力电缆", "ZA-RVV"], None, "电力电缆布放", "十米条"),
+    # 标签、扎带等小耗材无独立定额，按材料费处理、不生成工日
+    (["水晶头", "RJ45头"], "数据电缆 10 芯以下", "网络接头制作", "个"),
+    (["铜耳", "铜鼻子", "铜接线端子"], "布放电力电缆.*16mm2以下", "铜接线端子", "个"),
+]
+
+
+# ═══════════════════════════════════════════════════════════════
+# 第二部分：定额库查询引擎
+# ═══════════════════════════════════════════════════════════════
+
+class QuotaDB:
+    """查询定额数据库"""
+
+    def __init__(self, db_path: str):
+        self.conn = sqlite3.connect(db_path)
+        self.conn.row_factory = sqlite3.Row
+
+    @staticmethod
+    def _norm(s: str) -> str:
+        """去除名称中的空格和换行（数据库中可能存在印刷换行空格）"""
+        return s.replace(" ", "").replace("　", "").replace("\n", "").replace("\r", "")
+
+    def search(self, keyword: str, limit: int = 10) -> list[dict]:
+        """模糊搜索定额条目（忽略名称中的空格和换行）
+
+        支持 .* 作为通配符（零或多个任意字符），用于放绑光纤/电力电缆等动态定额名。
+        """
+        norm_kw = self._norm(keyword)
+        has_wildcard = ".*" in norm_kw
+        if has_wildcard:
+            parts = [p for p in norm_kw.split(".*") if p]
+        cursor = self.conn.execute(
+            "SELECT id, quota_no, name, unit, skilled_labor_days, unskilled_labor_days "
+            "FROM quota_entries ORDER BY quota_no"
+        )
+        results = []
+        for r in cursor.fetchall():
+            name_clean = self._norm(r["name"])
+            if has_wildcard:
+                pos = 0
+                match = True
+                for p in parts:
+                    idx = name_clean.find(p, pos)
+                    if idx == -1:
+                        match = False
+                        break
+                    pos = idx + len(p)
+                if match:
+                    results.append(dict(r))
+            elif norm_kw in name_clean or norm_kw in r["quota_no"]:
+                results.append(dict(r))
+            if len(results) >= limit:
+                break
+        return results
+
+    def get_by_no(self, quota_no: str) -> dict | None:
+        cursor = self.conn.execute(
+            "SELECT id, quota_no, name, unit, skilled_labor_days, unskilled_labor_days "
+            "FROM quota_entries WHERE quota_no = ?", (quota_no,))
+        r = cursor.fetchone()
+        return dict(r) if r else None
+
+    def get_machines(self, quota_id: int) -> list[dict]:
+        """查定额的机械仪表费"""
+        cursor = self.conn.execute(
+            "SELECT machine_name, unit_price, quantity, unit, fee_type "
+            "FROM quota_machines WHERE quota_id = ?", (quota_id,))
+        return [dict(r) for r in cursor.fetchall()]
+
+    def close(self):
+        self.conn.close()
+
+    def find_best_quota(self, keyword: str) -> dict | None:
+        """搜索最佳匹配定额（按关键词在名称中位置排序）"""
+        results = self.search(keyword, limit=10)
+        if not results:
+            return None
+        norm_kw = self._norm(keyword)
+        has_wildcard = ".*" in norm_kw
+        if has_wildcard:
+            parts = [p for p in norm_kw.split(".*") if p]
+            first_part = parts[0] if parts else ""
+
+        def sort_key(r):
+            norm_name = self._norm(r["name"])
+            if has_wildcard:
+                pos = norm_name.find(first_part) if first_part else 0
+                return (pos if pos >= 0 else 999, -len(norm_name))
+            pos = norm_name.find(norm_kw)
+            # 名称相同位置优先选择 TSY 系列定额（传输工程优先于通信设备）
+            series_priority = 0 if r["quota_no"].startswith("TSY") else 1
+            return (pos if pos >= 0 else 999, series_priority, len(r["name"]))
+        results.sort(key=sort_key)
+        return results[0]
+
+    def load_process_chains(self) -> tuple[dict, dict] | None:
+        """从 equipment_mappings 表加载工序链，返回 (install_chains, demolition_chains)
+
+        install_chains: {eq_type: [{"conditions": str, "steps": [step]}, ...]}
+        demolition_chains: 同上
+        """
+        try:
+            cursor = self.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='equipment_mappings'"
+            )
+            if not cursor.fetchone():
+                return None
+            # 确保 conditions 列存在
+            try:
+                rows = self.conn.execute(
+                    "SELECT equipment_type, grade, conditions, process_name, quota_no, unit, "
+                    "per_device, factor, sort_order, is_demolition, step_type "
+                    "FROM equipment_mappings ORDER BY equipment_type, sort_order"
+                ).fetchall()
+            except Exception:
+                # 兼容旧表（无 conditions 列）
+                rows = self.conn.execute(
+                    "SELECT equipment_type, grade, process_name, quota_no, unit, "
+                    "per_device, factor, sort_order, is_demolition, step_type "
+                    "FROM equipment_mappings ORDER BY equipment_type, sort_order"
+                ).fetchall()
+            if not rows:
+                return None
+
+            # 按 (equipment_type, conditions) 分组
+            groups = {}
+            for r in rows:
+                r = dict(r)
+                cond_str = (r.get("conditions") or "").strip()
+                # 旧数据兼容：conditions 为空时从 grade 推导
+                if not cond_str or cond_str == "{}":
+                    grade = (r["grade"] or "").strip()
+                    cond_str = json.dumps({"grade": grade}) if grade else "{}"
+                key = (r["equipment_type"], cond_str, r["is_demolition"])
+                step = {
+                    "quota_no": r["quota_no"],
+                    "suffix": r["process_name"],
+                    "unit": r["unit"],
+                    "per_device": r["per_device"],
+                    "step_type": r.get("step_type", "") or "",
+                }
+                if r["factor"] != 1.0:
+                    step["factor"] = r["factor"]
+                groups.setdefault(key, []).append(step)
+
+            install_chains = {}
+            demolition_chains = {}
+            for (eq_type, cond_str, is_demo_raw), steps in groups.items():
+                entry = {"conditions": cond_str, "steps": steps}
+                if is_demo_raw:
+                    demolition_chains.setdefault(eq_type, []).append(entry)
+                else:
+                    install_chains.setdefault(eq_type, []).append(entry)
+
+            total = sum(len(v) for v in install_chains.values()) + sum(len(v) for v in demolition_chains.values())
+            print(f"  [设备映射] 已从数据库加载 {total} 条工序链")
+            return install_chains, demolition_chains
+        except Exception as e:
+            print(f"  [设备映射] 数据库加载失败: {e}")
+            return None
+
+    def load_material_mappings(self) -> list[dict] | None:
+        """从 material_mappings 表加载耗材映射规则（直接 quota_no 映射）"""
+        try:
+            cursor = self.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='material_mappings'"
+            )
+            if not cursor.fetchone():
+                return None
+            # 检查新 schema（有 material_type 列）
+            cols = [row[1] for row in self.conn.execute(
+                "PRAGMA table_info(material_mappings)"
+            ).fetchall()]
+            if "material_type" in cols:
+                # 兼容有/无 length_condition 列的 schema
+                has_odf = "odf" in cols
+                select_cols = "material_type, spec_condition, length_condition, process_name, quota_no, unit, sort_order"
+                if has_odf:
+                    select_cols += ", odf"
+                else:
+                    select_cols += ", 'no' as odf"
+                if "length_condition" in cols:
+                    rows = self.conn.execute(
+                        f"SELECT {select_cols} FROM material_mappings ORDER BY material_type, sort_order"
+                    ).fetchall()
+                else:
+                    rows = self.conn.execute(
+                        f"SELECT {select_cols}, '' as length_condition FROM material_mappings ORDER BY material_type, sort_order"
+                    ).fetchall()
+            else:
+                # 旧 schema 兼容
+                return None
+            if not rows:
+                return None
+            print(f"  [耗材映射] 已从数据库加载 {len(rows)} 条映射规则")
+            return [dict(r) for r in rows]
+        except Exception as e:
+            print(f"  [耗材映射] 加载失败: {e}")
+            return None
+
+
+# ═══════════════════════════════════════════════════════════════
+# 第三部分：装架图解析器
+# ═══════════════════════════════════════════════════════════════
+
+# ── 机房/楼层位置关键词（用于从sheet名/备注推断机房）──
+FLOOR_KEYWORDS = ["一楼", "二楼", "三楼", "四楼", "五楼",
+                   "一层", "二层", "三层", "四层", "五层",
+                   "1F", "2F", "3F", "4F", "5F",
+                   "1层", "2层", "3层", "4层", "5层"]
+BUILDING_KEYWORDS = ["A1栋", "A2栋", "A3栋"]
+
+
+def _extract_room_name(header: str) -> str:
+    """从'xxx本期耗材表'或'xxx耗材表'提取机房完整名称"""
+    name = re.sub(r'本期耗材表.*$', '', header).strip()
+    name = re.sub(r'耗材表.*$', '', name).strip()
+    return name
+
+
+def _find_floor_keyword(text: str) -> str:
+    """从文本中提取楼层/位置关键词"""
+    for kw in FLOOR_KEYWORDS:
+        if kw in text:
+            return kw
+    return ""
+
+
+def _find_building_keyword(text: str) -> str:
+    """从文本中提取楼栋关键词"""
+    for kw in BUILDING_KEYWORDS:
+        if kw in text:
+            return kw
+    return ""
+
+
+class RackParser:
+    """解析装架图 Excel 文件"""
+
+    def __init__(self, filepath: str):
+        self.filepath = filepath
+        self.xls = pd.ExcelFile(filepath)
+        self._wb = None  # lazy load for hidden row detection
+        self._known_rooms: dict[str, str] = {}  # floor_kw → full_room_name
+        self._device_room_map: dict[str, dict] = {}  # device_name → {room, status, rack}
+        self._discover_rooms()
+        self._parse_power_table()
+
+    def _get_hidden_rows(self, sheet_name: str) -> set[int]:
+        """返回 sheet 中被隐藏/折叠的行号集合（0-based）"""
+        if self._wb is None:
+            from openpyxl import load_workbook
+            self._wb = load_workbook(self.filepath, read_only=False, data_only=True)
+        ws = self._wb[sheet_name]
+        hidden = set()
+        for row_num, dim in ws.row_dimensions.items():
+            if dim.hidden:
+                hidden.add(row_num - 1)  # openpyxl 1-based → 0-based
+        return hidden
+
+    def _discover_rooms(self):
+        """从耗材表区域标题自动发现所有机房名称"""
+        if "耗材表" not in self.xls.sheet_names:
+            return
+        df = pd.read_excel(self.filepath, sheet_name="耗材表", header=None)
+        for _, row in df.iterrows():
+            col0 = str(row.iloc[0]) if pd.notna(row.iloc[0]) else ""
+            if "耗材表" in col0:
+                room = _extract_room_name(col0)
+                if room:
+                    kw = _find_floor_keyword(col0)
+                    if kw:
+                        self._known_rooms[kw] = room
+                    # 也存一份完整的房间名→自身
+                    self._known_rooms[room] = room
+
+    def _parse_power_table(self):
+        """解析功耗表，建立 设备名称→(机房, 状态) 映射"""
+        if "功耗表" not in self.xls.sheet_names:
+            return
+        df = pd.read_excel(self.filepath, sheet_name="功耗表", header=None)
+        current_room = ""
+        in_data = False
+
+        for _, row in df.iterrows():
+            col0 = str(row.iloc[0]) if pd.notna(row.iloc[0]) else ""
+            col1 = str(row.iloc[1]) if len(row) > 1 and pd.notna(row.iloc[1]) else ""
+
+            # 机房标题行
+            if ("机房" in col0 or ("层" in col0 and "栋" in col0)) and len(col0) > 5:
+                current_room = col0.strip()
+                continue
+
+            # 列头行 → 开始数据区
+            if "机柜编号" in col0:
+                in_data = True
+                continue
+
+            if not in_data or not col1:
+                continue
+            if col1 in ("设备", "厂家型号", "数量", "单位", ""):
+                continue
+
+            # 备注列：检查最后几列中的状态关键词
+            status = ""
+            for ci in range(max(10, len(row) - 5), len(row)):
+                v = str(row.iloc[ci]) if pd.notna(row.iloc[ci]) else ""
+                for s in ["新增设备", "原有设备", "搬迁设备", "相关设备"]:
+                    if s in v:
+                        status = s
+                        break
+
+            self._device_room_map[col1.strip()] = {
+                "room": current_room,
+                "status": status,
+                "rack": col0.strip() if col0.strip() else "",
+            }
+
+    def _lookup_device_room(self, device_name: str) -> str:
+        """从功耗表查询设备所在机房"""
+        if not device_name:
+            return ""
+
+        # 1. 精确匹配
+        if device_name in self._device_room_map:
+            return self._device_room_map[device_name]["room"]
+
+        # 2. 子串匹配：设备名出现在功耗表条目中
+        for name, info in self._device_room_map.items():
+            if device_name in name:
+                return info["room"]
+
+        # 3. 设备名含功耗表中的条目
+        for name, info in self._device_room_map.items():
+            if name in device_name:
+                return info["room"]
+
+        # 4. 去掉末尾序号再试（-1, -2 等）
+        base = re.sub(r'[-–—/\\][\d]+.*$', '', device_name).strip()
+        if base != device_name:
+            for name, info in self._device_room_map.items():
+                if base in name or name in base:
+                    return info["room"]
+
+        return ""
+
+    @staticmethod
+    def _floors_match(a: str, b: str) -> bool:
+        mapping = {
+            "二楼": ["二楼", "二层", "2楼", "2层", "2F"],
+            "三楼": ["三楼", "三层", "3楼", "3层", "3F"],
+            "四楼": ["四楼", "四层", "4楼", "4层", "4F"],
+            "五楼": ["五楼", "五层", "5楼", "5层", "5F"],
+        }
+        for equivalents in mapping.values():
+            if a in equivalents and b in equivalents:
+                return True
+        # 也处理 a/b 直接一样
+        return a == b
+
+    def _match_room(self, hint: str) -> str:
+        """用位置关键词匹配已发现的机房名；无匹配返回空"""
+        if not hint:
+            return ""
+        # 1. 完全匹配
+        if hint in self._known_rooms:
+            return self._known_rooms[hint]
+        # 2. 已知房间关键词出现在hint中（如 "二层" in "二楼交换机"）
+        for kw, room in self._known_rooms.items():
+            if kw and len(kw) > 1 and kw in hint:
+                return room
+        # 3. 同楼层不同写法匹配（"二楼" ↔ "二层"）
+        hint_floor = _find_floor_keyword(hint)
+        if hint_floor:
+            for kw, room in self._known_rooms.items():
+                kw_floor = _find_floor_keyword(kw)
+                if kw_floor and self._floors_match(hint_floor, kw_floor):
+                    return room
+        # 4. 楼栋匹配
+        hint_building = _find_building_keyword(hint)
+        if hint_building:
+            for kw, room in self._known_rooms.items():
+                if hint_building in kw:
+                    return room
+        return ""
+
+    def _infer_room(self, source: str, device_name: str = "", fallback: str = "通用") -> str:
+        """从来源文本（sheet名/备注）推断机房，优先查功耗表"""
+        # 1. 优先从功耗表查询设备位置
+        if device_name:
+            room = self._lookup_device_room(device_name)
+            if room:
+                return room
+
+        if not source:
+            return fallback
+
+        # 2. sheet名/备注中的楼层关键词匹配
+        kw = _find_floor_keyword(source)
+        if kw:
+            matched = self._match_room(kw)
+            if matched:
+                return matched
+        bk = _find_building_keyword(source)
+        if bk:
+            matched = self._match_room(bk)
+            if matched:
+                return matched
+        return fallback
+
+    def get_equipment(self) -> list[dict]:
+        """解析设备清单"""
+        if "设备清单" not in self.xls.sheet_names:
+            print("  [警告] 未找到 '设备清单' sheet")
+            return []
+
+        df = pd.read_excel(self.filepath, sheet_name="设备清单", header=None)
+        hidden_rows = self._get_hidden_rows("设备清单")
+        equipments = []
+        current_category = ""
+
+        for idx, row in df.iterrows():
+            if idx in hidden_rows:
+                continue
+            vals = [str(v).strip() for v in row if pd.notna(v)]
+            row_text = " ".join(vals)
+
+            if not row_text.strip() or "序号" in row_text[:10]:
+                continue
+
+            cat_match = re.match(r"(\d+)\.(.+)", row_text)
+            if cat_match:
+                current_category = cat_match.group(2).strip()
+                continue
+
+            col0 = str(row.iloc[0]) if pd.notna(row.iloc[0]) else ""
+            col1 = str(row.iloc[1]) if len(row) > 1 and pd.notna(row.iloc[1]) else ""
+            col2 = str(row.iloc[2]) if len(row) > 2 and pd.notna(row.iloc[2]) else ""
+            col3 = str(row.iloc[3]) if len(row) > 3 and pd.notna(row.iloc[3]) else ""
+
+            if re.match(r"^\d+$", col0):
+                # 检查备注列（col6+）是否含机房信息
+                remarks = ""
+                for ci in range(6, min(len(row), 10)):
+                    if pd.notna(row.iloc[ci]):
+                        remarks += str(row.iloc[ci])
+                room = self._infer_room(remarks, device_name=col1) if remarks.strip() else ""
+
+                equipments.append({
+                    "name": col1,
+                    "spec": row_text,
+                    "category": current_category,
+                    "unit": col2,
+                    "quantity": self._parse_qty(col3),
+                    "room": room,
+                })
+
+        print(f"  [设备清单] {len(equipments)} 项")
+        return equipments
+
+    def get_materials(self) -> list[dict]:
+        """解析耗材表所有区域，每条耗材带room字段"""
+        if "耗材表" not in self.xls.sheet_names:
+            print("  [警告] 未找到 '耗材表' sheet")
+            return []
+
+        df = pd.read_excel(self.filepath, sheet_name="耗材表", header=None)
+        hidden_rows = self._get_hidden_rows("耗材表")
+        materials = []
+        in_header = True
+        current_room = ""
+
+        for idx, row in df.iterrows():
+            if idx in hidden_rows:
+                continue
+            col0 = str(row.iloc[0]) if pd.notna(row.iloc[0]) else ""
+            col1 = str(row.iloc[1]) if len(row) > 1 and pd.notna(row.iloc[1]) else ""
+            col2 = str(row.iloc[2]) if len(row) > 2 and pd.notna(row.iloc[2]) else ""
+            col3 = str(row.iloc[3]) if len(row) > 3 and pd.notna(row.iloc[3]) else ""
+
+            # 空行跳过
+            if not col0.strip():
+                continue
+
+            # 区域标题行（如"xxx耗材表"）→ 记录机房名
+            if "耗材表" in col0:
+                current_room = _extract_room_name(col0)
+                in_header = True
+                continue
+
+            # 表头行 → 结束表头状态
+            if "序号" in col0 and "类型" in col1:
+                in_header = False
+                continue
+
+            if in_header:
+                continue
+
+            # 跳过小计行（序号=0）
+            if col0 == "0" or not re.match(r"^\d+$", col0):
+                continue
+
+            qty = 0
+            for ci in range(4, min(len(row), 6)):
+                v = row.iloc[ci]
+                if pd.notna(v):
+                    try:
+                        qty = float(v)
+                        if qty > 0:
+                            break
+                    except (ValueError, TypeError):
+                        pass
+
+            if qty <= 0:
+                continue
+
+            materials.append({
+                "type": col1.strip(),
+                "spec": col2.strip(),
+                "unit": col3.strip(),
+                "quantity": qty,
+                "room": current_room,
+            })
+
+        print(f"  [耗材表] {len(materials)} 项")
+        return materials
+
+    # ── 已知的设备专用sheet（不在设备清单中的设备）──────────
+    # sheet名 → (设备分类, 设备行号)
+    DEVICE_SHEETS = {
+        "IPS": ("security", 1),
+        "抗D": ("security", 1),
+        "EU": ("optical_protector", 1),
+        "存储阵列": ("storage", 1),
+    }
+
+    @staticmethod
+    def _is_device_name(name: str) -> bool:
+        """判断一个值是否为设备名（而非规格参数/型号/单位）"""
+        raw = name.strip()
+        device_kws = ["交换机", "路由", "服务器", "IPS", "抗D", "存储",
+                      "保护器", "磁盘阵列", "板卡", "防火墙", "理线器",
+                      "配电", "PDU", "机架", "Roce", "ROCE"]
+        if any(kw in raw for kw in device_kws):
+            return True
+        # 纯规格值 (尺寸/重量/功率等) 排除
+        if re.search(r'(mm|Kg|kg|w|W|A$|V$|℃)', raw):
+            return False
+        # 厂商名+型号（无设备关键词）→ 非设备名（需在 name-≠pattern 前检查）
+        manufacturers = ["华为", "新华三", "H3C", "迪普", "光隆", "中兴", "Cisco"]
+        if any(raw.startswith(m) for m in manufacturers) and not any(kw in raw for kw in device_kws + ["机架"]):
+            return False
+        # 模式: 名称-序号 (如 Border-Leaf交换机-1, 25G交换机-1)
+        if re.match(r'^[一-龥A-Za-z][^ ]*-[\d]+', raw):
+            return True
+        # 单字/单属性排除 (是/否/无/交流/国标/前后通风 等)
+        generic_words = {"是", "否", "无", "交流", "国标", "直流", "前", "后",
+                         "前后", "有", "支架", "托盘", "不支持"}
+        if raw in generic_words:
+            return False
+        if len(raw) <= 2:
+            return False
+        return False
+
+    def scan_all_sheets(self, existing_names: set | None = None) -> list[dict]:
+        """扫描所有sheet的标题行，提取设备清单中未列出的设备"""
+        extra_equip = []
+        existing = existing_names or set()
+        seen_devices = set()
+
+        for sn in self.xls.sheet_names:
+            if sn in ("设备清单", "耗材表", "修改说明", "组网", "机房平面图",
+                       "功耗表", "引用表", "布线表", "服务器端口", "长度底表",
+                       "风冷舱功耗表", "机柜正视图", "机柜正视图（搬迁拆除）",
+                       "网管名称", "2台Spine交换机搬迁前后对照表",
+                       "设备规格"):
+                continue
+
+            try:
+                df = pd.read_excel(self.filepath, sheet_name=sn, header=None)
+            except Exception:
+                continue
+
+            # 确定标题行
+            cat, title_row = self.DEVICE_SHEETS.get(sn, ("switch", 1))
+
+            for try_row in range(min(title_row, 3), min(title_row + 2, 6)):
+                if try_row >= len(df):
+                    continue
+                device_vals = [str(v).strip() for v in df.iloc[try_row] if pd.notna(v)]
+                if not device_vals:
+                    continue
+                # 检查是否为设备标题行（含设备关键词）
+                if not any(kw in " ".join(device_vals) for kw in
+                          ["交换机", "路由", "IPS", "抗D", "存储", "机架", "保护器", "服务器"]):
+                    continue
+
+                # 按 3-4 个值一组拆分（name, model, location, [status]）
+                groups = []
+                i = 0
+                while i < len(device_vals):
+                    v = device_vals[i]
+                    # 机架号单独成组时作为前一设备的location
+                    if "机架" in v and groups:
+                        groups[-1]["location"] = v
+                        i += 1
+                        continue
+                    # 楼层/机房/建筑位置
+                    if re.search(r'栋|号楼|层$|机房|室$|位$|列$|列头柜', v) and groups:
+                        groups[-1]["location"] = v
+                        i += 1
+                        continue
+                    # "本期利旧"/"利旧搬迁"/"本期新增" 等状态标记
+                    if "利旧" in v or "新增" in v or "搬迁" in v:
+                        if groups:
+                            groups[-1]["status"] = v
+                        i += 1
+                        continue
+                    # 非设备名（型号/规格/纯厂商名）
+                    if not self._is_device_name(v):
+                        if groups:
+                            # 已有设备 → 作为model
+                            groups[-1]["model"] = v
+                        # 无设备 → 纯model行，跳过整行
+                        i += 1
+                        continue
+                    # 新设备条目
+                    groups.append({"name": v, "model": "", "location": "", "status": ""})
+                    i += 1
+
+                for g in groups:
+                    name = g["name"].split("\n")[0].strip()
+                    if not name:
+                        continue
+                    # 跳过已在设备清单中的设备
+                    if any(existing_name in name or name in existing_name for existing_name in existing):
+                        continue
+                    dedup_key = re.sub(r'\s+', ' ', name).strip()
+                    if dedup_key in seen_devices:
+                        continue
+                    # 跳过 利旧 设备（不需要新安装）
+                    if "利旧" in g.get("status", "") and "搬迁" not in g.get("status", ""):
+                        continue
+
+                    seen_devices.add(dedup_key)
+                    category = cat
+                    # 从sheet名推断分类（仅为元数据标记，实际分类由 classify_equipment 完成）
+                    if category == "switch" and "路由" in name:
+                        category = "router"
+                    elif category == "switch" and "Spine" in name:
+                        category = "switch"
+
+                    extra_equip.append({
+                        "name": name,
+                        "spec": f"来源Sheet: {sn}",
+                        "category": category,
+                        "unit": "台",
+                        "quantity": 1,
+                        "room": self._infer_room(sn, device_name=name),
+                        "_from_sheet": sn,
+                    })
+
+        if extra_equip:
+            print(f"  [额外设备] 从 {len(set(e['_from_sheet'] for e in extra_equip))} 个sheet中提取 {len(extra_equip)} 项")
+
+        return extra_equip
+
+    def get_relocation_equipment(self) -> list[dict]:
+        """解析搬迁/拆除信息，返回需拆除的设备列表"""
+        demo_items = []
+
+        # 来源A: 2台Spine交换机搬迁前后对照表
+        if "2台Spine交换机搬迁前后对照表" in self.xls.sheet_names:
+            df = pd.read_excel(self.filepath, sheet_name="2台Spine交换机搬迁前后对照表", header=None)
+            for _, row in df.iterrows():
+                col0 = str(row.iloc[0]) if len(row) > 0 and pd.notna(row.iloc[0]) else ""
+                if col0.isdigit() and int(col0) > 0:
+                    name_before = str(row.iloc[4]) if len(row) > 4 and pd.notna(row.iloc[4]) else ""
+                    if name_before:
+                        loc = str(row.iloc[2]) if len(row) > 2 else ""
+                        demo_items.append({
+                            "name": name_before.strip().split("\n")[0],
+                            "quantity": 1,
+                            "location": loc,
+                            "room": self._infer_room(str(row.iloc[1]) + loc, device_name=name_before) if len(row) > 1 else "",
+                        })
+
+        # 来源B: 各设备sheet中的"利旧搬迁"标记
+        for sn in self.xls.sheet_names:
+            if sn in ("设备清单", "耗材表", "机柜正视图（搬迁拆除）", "2台Spine交换机搬迁前后对照表",
+                       "修改说明", "组网", "机房平面图", "布线表"):
+                continue
+            try:
+                df = pd.read_excel(self.filepath, sheet_name=sn, header=None)
+            except Exception:
+                continue
+            for try_row in range(1, 4):
+                if try_row >= len(df):
+                    continue
+                vals = [str(v).strip() for v in df.iloc[try_row] if pd.notna(v)]
+                if not vals:
+                    continue
+                if any("利旧搬迁" in v for v in vals):
+                    for v in vals:
+                        if any(kw in v for kw in ["交换机", "路由"]) and "利旧" not in v and "搬迁" not in v:
+                            name = v.split("\n")[0].strip()
+                            demo_items.append({"name": name, "quantity": 1, "location": "", "room": self._infer_room(sn, device_name=name)})
+                break
+
+        # 来源C: 机柜正视图（搬迁拆除）- 扫描"搬迁至"标记
+        if "机柜正视图（搬迁拆除）" in self.xls.sheet_names:
+            df = pd.read_excel(self.filepath, sheet_name="机柜正视图（搬迁拆除）", header=None)
+            for _, row in df.iterrows():
+                vals = [str(v).strip() for v in row if pd.notna(v)]
+                for v in vals:
+                    if "搬迁至" in v:
+                        break  # 标记找到，但具体设备在上一行（complex parsing skipped for now）
+
+        # 去重合并相同设备
+        from collections import Counter
+        name_counts = Counter(d["name"] for d in demo_items)
+        seen = set()
+        unique = []
+        for d in demo_items:
+            if d["name"] not in seen:
+                seen.add(d["name"])
+                d["quantity"] = name_counts[d["name"]]
+                unique.append(d)
+
+        if unique:
+            print(f"  [拆除设备] {len(unique)} 种设备，共 {sum(d['quantity'] for d in unique)} 台")
+            for d in unique:
+                print(f"    {d['name']} x {d['quantity']}")
+
+        return unique
+
+    @staticmethod
+    def _parse_qty(val) -> float:
+        try:
+            v = float(val)
+            return v if v > 0 else 0
+        except (ValueError, TypeError):
+            return 0
+
+
+# ═══════════════════════════════════════════════════════════════
+# 第四部分：分类与映射生成器
+# ═══════════════════════════════════════════════════════════════
+
+# 接口板/接口母板安装定额步骤（工程量直接从用户填的板卡总数取）
+BOARD_TOTAL_STEPS = {"TSY3-033", "TSY3-023"}
+
+
+class MappingGenerator:
+    """设备和材料的分类、定额匹配、映射生成"""
+
+    def __init__(self, db: QuotaDB):
+        self.db = db
+        self.mappings: list[dict] = []  # 最终映射结果（含定额信息）
+        self.unmatched: list[str] = []  # 未匹配项记录
+        # 从数据库加载工序链
+        db_chains = db.load_process_chains()
+        self.install_chains: dict[str, list[dict]] = {}
+        self.demolition_chains: dict[str, list[dict]] = {}
+        if db_chains is not None:
+            self.install_chains, self.demolition_chains = db_chains
+        if not self.install_chains:
+            print("  [错误] equipment_mappings 表为空或加载失败，无法生成预算")
+            sys.exit(1)
+
+        # 从数据库加载耗材映射规则
+        self.material_mappings = db.load_material_mappings()
+
+    @staticmethod
+    def _matches_conditions(conditions_str: str, equipment: dict) -> bool:
+        """检查设备确认数据是否满足映射条件的全部约束"""
+        if not conditions_str or conditions_str == "{}":
+            return True
+        try:
+            conditions = json.loads(conditions_str)
+        except (json.JSONDecodeError, TypeError):
+            return True
+        for key, expected_value in conditions.items():
+            actual_value = equipment.get(key, "")
+            if str(actual_value).strip() != str(expected_value).strip():
+                return False
+        return True
+
+    # ── 规格解析工具 ──
+
+    @staticmethod
+    def extract_length_from_spec(spec: str) -> int | None:
+        """从耗材规格中提取长度（米）"""
+        m = re.search(r'(\d+)\s*m(?!m)', spec.strip())
+        if m:
+            return int(m.group(1))
+        return None
+
+    @staticmethod
+    def extract_cable_section(spec: str) -> str | None:
+        """从电力电缆规格提取截面积 '3×16mm²' → '16mm²'"""
+        m = re.search(r'(\d+)\s*mm', spec)
+        if m:
+            return m.group(0)
+        return None
+
+    # ── 设备映射 ──
+
+    def process_equipment(self, equipments: list[dict]):
+        for eq in equipments:
+            if not eq.get("include_in_budget", True):
+                print(f"    ⏭️ 跳过不计工程量: {eq['name']}")
+                continue
+
+            # 优先使用用户确认的 equipment_type，没有则自动分类
+            eq_type = eq.get("equipment_type")
+            grade = eq.get("grade", "")
+            if not eq_type:
+                result = initial_classify(eq["name"])
+                if not result:
+                    self.unmatched.append(f"设备无法分类: {eq['name']}")
+                    continue
+                eq_type, grade = result
+
+            # 安装和调测独立因子
+            install_method = eq.get("install_method", "工程队安装")
+            cm = eq.get("commissioning_method") or ""
+            commission_factor = 0.3 if cm in ("厂家调测", "厂家直装") else 1.0
+            # 服务器/路由器调测定额已是配合调测的完整工日，不额外打折
+            if eq_type in ("server", "router"):
+                commission_factor = 1.0
+            install_factor = 0.3 if install_method == "厂家直装" else 1.0
+            if install_method == "厂家直装":
+                print(f"    ⏭️ 厂家安装，安装工日×{int(install_factor*100)}%: {eq['name']}")
+            if cm in ("厂家调测", "厂家直装"):
+                print(f"    ⏭️ 厂家调测，调测工日×{int(commission_factor*100)}%: {eq['name']}")
+
+            # 遍历该设备类型的工序链，按 conditions 匹配
+            chain = None
+            for candidate in self.install_chains.get(eq_type, []):
+                if self._matches_conditions(candidate["conditions"], eq):
+                    chain = candidate["steps"]
+                    break
+            if not chain:
+                self.unmatched.append(f"设备无工序链: {eq['name']} (type={eq_type})")
+                continue
+
+            for step in chain:
+                quota = self.db.get_by_no(step["quota_no"])
+                if not quota:
+                    self.unmatched.append(f"定额编号不存在: {step['quota_no']} (来自 {eq['name']})")
+                    continue
+
+                qty = eq["quantity"]
+                if step.get("quota_no") in BOARD_TOTAL_STEPS and eq.get("board_total"):
+                    qty = eq["board_total"]
+                elif "per_device" in step:
+                    qty = eq["quantity"] * step["per_device"]
+
+                # 根据 step_type 判断步骤类型，应用对应因子
+                st = step.get("step_type", "")
+                if not st:
+                    # 兼容旧数据（无 step_type 时通过名称判断）
+                    suffix = step.get("suffix") or quota["name"]
+                    st = "commission" if "调测" in suffix else "install"
+                if st == "commission":
+                    factor = commission_factor
+                else:
+                    factor = install_factor
+
+                self.mappings.append({
+                    "source_name": eq["name"],
+                    "source_category": eq_type,
+                    "quota_no": quota["quota_no"],
+                    "quota_name": quota["name"],
+                    "_install_factor": factor if factor < 1 else None,
+                    "unit": step["unit"],
+                    "quantity": qty,
+                    "skilled_days": round((quota["skilled_labor_days"] or 0) * factor, 4),
+                    "unskilled_days": round((quota["unskilled_labor_days"] or 0) * factor, 4),
+                    "room": eq.get("room", ""),
+                })
+
+    # ── 拆除设备映射 ──
+
+    def process_demolition(self, items: list[dict]):
+        """生成拆除定额映射"""
+        for item in items:
+            eq_type = item.get("equipment_type")
+            if not eq_type:
+                result = initial_classify(item["name"])
+                if not result:
+                    self.unmatched.append(f"拆除设备无法分类: {item['name']}")
+                    continue
+                eq_type = result[0]
+
+            # 优先从拆除链匹配，回退到安装链
+            chain = None
+            use_install_chain = False
+            for candidate in self.demolition_chains.get(eq_type, []):
+                if self._matches_conditions(candidate["conditions"], item):
+                    chain = candidate["steps"]
+                    break
+            if not chain:
+                for candidate in self.install_chains.get(eq_type, []):
+                    if self._matches_conditions(candidate["conditions"], item):
+                        chain = candidate["steps"]
+                        use_install_chain = True
+                        break
+            if not chain:
+                self.unmatched.append(f"拆除设备无工序链: {item['name']} (type={eq_type})")
+                continue
+
+            for step in chain:
+                quota = self.db.get_by_no(step["quota_no"])
+                if not quota:
+                    self.unmatched.append(f"拆除定额编号不存在: {step['quota_no']} (来自 {item['name']})")
+                    continue
+
+                qty = item["quantity"]
+                if "per_device" in step:
+                    qty = item["quantity"] * step["per_device"]
+
+                factor = step.get("factor", 0.3) if not use_install_chain else 0.3
+                self.mappings.append({
+                    "source_name": item["name"],
+                    "source_category": f"拆除_{eq_type}",
+                    "quota_no": quota["quota_no"],
+                    "quota_name": f"拆除{quota['name']} (拆除按照*{int(factor*100)}%)",
+                    "unit": step["unit"],
+                    "quantity": qty,
+                    "skilled_days": (quota["skilled_labor_days"] or 0) * factor,
+                    "unskilled_days": (quota["unskilled_labor_days"] or 0) * factor,
+                    "room": item.get("room", ""),
+                })
+
+    # ── 耗材映射 ──
+
+    @staticmethod
+    def _match_length_condition(condition: str, spec: str) -> bool:
+        """检查耗材规格是否满足长度/截面积条件
+
+        支持 "15m以下/以上"（长度比较）、"16mm²以下/以上"（截面积比较）
+        """
+        if not condition:
+            return True
+        spec_lower = spec.lower()
+        m = re.match(r'(\d+)m(以[下上])', condition)
+        if m:
+            threshold = int(m.group(1))
+            direction = m.group(2)
+            length = MappingGenerator.extract_length_from_spec(spec)
+            if length is not None:
+                return length <= threshold if direction == "以下" else length > threshold
+            return condition.lower() in spec_lower
+        m = re.match(r'(\d+)mm²?(以[下上])', condition)
+        if m:
+            threshold = int(m.group(1))
+            direction = m.group(2)
+            section = MappingGenerator.extract_cable_section(spec)
+            if section:
+                nums = re.findall(r'(\d+)', section.replace('mm²', '').replace('mm', ''))
+                if nums:
+                    max_section = max(int(n) for n in nums)
+                    return max_section <= threshold if direction == "以下" else max_section > threshold
+            return condition.lower() in spec_lower
+        return condition.lower() in spec_lower
+
+    def process_materials(self, materials: list[dict]):
+        """用 material_type + spec_condition(型号) + length_condition 匹配耗材→定额"""
+        mat_mappings = self.material_mappings
+        if not mat_mappings:
+            print("  [警告] material_mappings 表为空，无耗材映射")
+            return
+
+        for mat in materials:
+            mat_type = mat["type"].lower()
+            mat_spec = mat.get("spec", "").lower()
+            candidates = []
+
+            for mm in mat_mappings:
+                if mm["material_type"].lower() not in mat_type:
+                    continue
+                # 规格型号匹配：非空时检查是否为 spec 子串
+                sc = mm.get("spec_condition") or ""
+                if sc and sc.lower() not in mat_spec:
+                    continue
+                # 长度条件匹配
+                lc = mm.get("length_condition") or ""
+                if lc and not self._match_length_condition(lc, mat_spec):
+                    continue
+                candidates.append(mm)
+
+            if not candidates:
+                self.unmatched.append(f"耗材未匹配: {mat['type']} {mat.get('spec', '')}")
+                continue
+
+            # odf=是的规则仅在用户确认该物料接ODF时生效
+            mat_odf = mat.get("odf", False)
+            if not mat_odf:
+                candidates = [c for c in candidates if c.get("odf") != "yes"]
+
+            if not candidates:
+                self.unmatched.append(f"耗材未匹配: {mat['type']} {mat.get('spec', '')}")
+                continue
+
+            def specificity(mm):
+                return (
+                    0 if mm.get("spec_condition") else 1,
+                    0 if mm.get("length_condition") else 1,
+                    mm.get("sort_order", 0),
+                )
+            candidates.sort(key=specificity)
+
+            matched = False
+            used_quotas = set()
+
+            for mm in candidates:
+                qn = mm["quota_no"]
+                if qn in used_quotas:
+                    continue
+                used_quotas.add(qn)
+                unit = mm["unit"]
+                qty = mat["quantity"]
+                if unit == "百米条":
+                    length = self.extract_length_from_spec(mat["spec"])
+                    if length:
+                        qty = round(qty * length / 100, 4)
+                quota = self.db.get_by_no(qn)
+                if quota:
+                    self.mappings.append({
+                        "source_name": mat["spec"] if mat["spec"] else mat["type"],
+                        "source_category": mat["type"],
+                        "quota_no": quota["quota_no"],
+                        "quota_name": quota["name"],
+                        "unit": unit,
+                        "quantity": qty,
+                        "skilled_days": quota["skilled_labor_days"] or 0,
+                        "unskilled_days": quota["unskilled_labor_days"] or 0,
+                        "room": mat.get("room", ""),
+                    })
+                    matched = True
+
+            if not matched:
+                self.unmatched.append(f"耗材未匹配: {mat['type']} {mat.get('spec', '')}")
+
+    # ── 打印摘要 ──
+
+    def print_summary(self):
+        print(f"\n{'='*60}")
+        print(f"映射规则生成完成")
+        print(f"{'='*60}")
+        print(f"  生成映射: {len(self.mappings)} 条")
+        print(f"  未匹配项: {len(self.unmatched)} 条")
+        if self.unmatched:
+            print(f"\n未匹配详情:")
+            for u in self.unmatched:
+                print(f"  ⚠ {u}")
+
+
+# ═══════════════════════════════════════════════════════════════
+# 第五部分：mapping_rules 同步
+# ═══════════════════════════════════════════════════════════════
+
+def sync_mapping_rules(db: QuotaDB, mappings: list[dict], user_id: int = 1):
+    """将新映射写入 mapping_rules 表，已存在的跳过"""
+    conn = db.conn
+    inserted = 0
+    skipped = 0
+    for m in mappings:
+        quota = db.get_by_no(m["quota_no"])
+        if not quota:
+            skipped += 1
+            continue
+
+        # 检查是否已存在 (source_name + quota_id)
+        cur = conn.execute(
+            "SELECT id FROM mapping_rules WHERE source_name = ? AND quota_id = ?",
+            (m["source_name"], quota["id"]))
+        if cur.fetchone():
+            skipped += 1
+            continue
+
+        notes = f"自动生成: {m.get('source_category', '')} → {m['quota_no']} {m['quota_name'][:60]}"
+        conn.execute(
+            "INSERT INTO mapping_rules "
+            "(source_name, source_category, quota_id, unit_ratio, confidence, notes, created_by, is_auto, created_at) "
+            "VALUES (?, ?, ?, 1.0, 1.0, ?, ?, 1, ?)",
+            (m["source_name"], m.get("source_category", ""),
+             quota["id"], notes, user_id,
+             datetime.datetime.utcnow().isoformat()))
+        inserted += 1
+
+    conn.commit()
+    print(f"  mapping_rules: 新增 {inserted} 条, 跳过 {skipped} 条")
+
+
+# ═══════════════════════════════════════════════════════════════
+# 第六部分：Excel 输出
+# ═══════════════════════════════════════════════════════════════
+
+THIN_BORDER = Border(bottom=Side(style="thin"))
+BOLD_FONT = Font(bold=True)
+CENTER_ALIGN = Alignment(horizontal="center", vertical="center")
+
+
+def _aggregate_per_room(mappings: list[dict]) -> dict[str, list[dict]]:
+    """按机房分组聚合映射（每机房内按定额编号+拆除标志合并）"""
+    from collections import OrderedDict
+    room_groups: dict[str, OrderedDict] = {}
+    for m in mappings:
+        room = m.get("room", "") or ""
+        if room not in room_groups:
+            room_groups[room] = OrderedDict()
+        groups = room_groups[room]
+
+        is_demo = m.get("source_category", "").startswith("拆除_")
+        key = (m["quota_no"], is_demo)
+        if key in groups:
+            g = groups[key]
+            g["quantity"] += m["quantity"]
+        else:
+            groups[key] = dict(m)
+            groups[key]["quantity"] = m["quantity"]
+
+    # 计算合计值
+    result = {}
+    for room, groups in room_groups.items():
+        merged = list(groups.values())
+        for g in merged:
+            g["skilled_total"] = round((g["skilled_days"] or 0) * g["quantity"], 4)
+            g["unskilled_total"] = round((g["unskilled_days"] or 0) * g["quantity"], 4)
+        result[room] = merged
+    return result
+
+
+def _set_header_row(ws, row, headers):
+    for col, h in enumerate(headers, 1):
+        cell = ws.cell(row=row, column=col, value=h)
+        cell.font = BOLD_FONT
+        cell.alignment = CENTER_ALIGN
+        cell.border = THIN_BORDER
+
+
+def _write_room_section_3a(ws, mappings: list[dict], start_row: int, room_name: str,
+                            seq_start: int = 1) -> tuple[int, int, int]:
+    """写入一个机房的数据行，返回 (下一行号, 下一序号, 技工合计, 普工合计)"""
+    row = start_row
+    seq = seq_start
+    room_skilled = 0
+    room_unskilled = 0
+
+    for m in mappings:
+        ws.cell(row=row, column=1, value=seq)
+        ws.cell(row=row, column=2, value=m["quota_no"])
+        name_cell = m["quota_name"] + (f" (厂家直装{int(m['_install_factor']*100)}%)" if m.get("_install_factor") else "")
+        ws.cell(row=row, column=3, value=name_cell)
+        ws.cell(row=row, column=4, value=m["unit"])
+        for col in (5, 6, 7):
+            ws.cell(row=row, column=col).number_format = '0.00'
+        ws.cell(row=row, column=5, value=m["quantity"])
+        ws.cell(row=row, column=6, value=m["skilled_days"])
+        ws.cell(row=row, column=7, value=m["unskilled_days"])
+        for col in (8, 9):
+            ws.cell(row=row, column=col).number_format = '0.00'
+        ws.cell(row=row, column=8, value=f"=F{row}*E{row}")
+        ws.cell(row=row, column=9, value=f"=G{row}*E{row}")
+        # Keep totals for grand summary
+        room_skilled += m["skilled_total"]
+        room_unskilled += m["unskilled_total"]
+        row += 1
+        seq += 1
+
+    return row, seq, round(room_skilled, 2), round(room_unskilled, 2)
+
+
+def generate_table_3a(mappings: list[dict], project_name: str = ""):
+    """输出表三甲 sheet，返回 workbook"""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "表三甲"
+
+    room_data = _aggregate_per_room(mappings)
+
+    ws.merge_cells("A1:I1")
+    ws["A1"] = "建筑安装工程量预算表（表三）甲"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["A1"].alignment = CENTER_ALIGN
+
+    ws.merge_cells("A2:I2")
+    ws["A2"] = f"项目名称: {project_name}"
+
+    _set_header_row(ws, 4, ["序号", "定额编号", "项目名称", "单位", "数量",
+                             "技工(工日)", "普工(工日)", "技工合计", "普工合计"])
+
+    row = 5
+    grand_skilled = 0
+    grand_unskilled = 0
+
+    for room, items in room_data.items():
+        if not items:
+            continue
+        ws.cell(row=row, column=1, value=room).font = Font(bold=True, size=11)
+        row += 1
+        row, _, room_skilled, room_unskilled = _write_room_section_3a(ws, items, row, room)
+        grand_skilled += room_skilled
+        grand_unskilled += room_unskilled
+
+    ws.cell(row=row, column=1, value="合计").font = BOLD_FONT
+    data_start = 5
+    for room, items in room_data.items():
+        if items:
+            data_start += 1
+            break
+    data_end = row - 1
+    ws.cell(row=row, column=8).number_format = '0.00'
+    ws.cell(row=row, column=8).value = f"=SUM(H{data_start}:H{data_end})"
+    ws.cell(row=row, column=9).number_format = '0.00'
+    ws.cell(row=row, column=9).value = f"=SUM(I{data_start}:I{data_end})"
+
+    col_widths = {"A": 8, "B": 14, "C": 40, "D": 10, "E": 10,
+                  "F": 12, "G": 12, "H": 12, "I": 12}
+    for col, w in col_widths.items():
+        ws.column_dimensions[col].width = w
+
+    total_items = sum(len(v) for v in room_data.values())
+    print(f"  表三甲: {total_items} 项定额, {len(room_data)} 个机房")
+    return wb
+
+
+def generate_table_3c(mappings: list[dict], db: QuotaDB, wb: Workbook, project_name: str = ""):
+    """输出表三丙（仪器仪表使用费预算表），按机房分组"""
+    ws = wb.create_sheet("表三丙")
+
+    ws.merge_cells("A1:J1")
+    ws["A1"] = "建筑安装工程仪器仪表使用费预算表（表三）丙"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["A1"].alignment = CENTER_ALIGN
+
+    ws.merge_cells("A2:J2")
+    ws["A2"] = f"项目名称: {project_name}"
+
+    _set_header_row(ws, 4, ["序号", "定额编号", "项目名称", "单位", "数量",
+                             "仪表名称", "台班定额", "单价(元)", "台班合计", "合价(元)"])
+
+    room_data = _aggregate_per_room(mappings)
+
+    row = 5
+    seq = 1
+    grand_cost = 0
+
+    for room, items in room_data.items():
+        if not items:
+            continue
+        ws.cell(row=row, column=1, value=room).font = Font(bold=True, size=11)
+        row += 1
+        for m in items:
+            quota = db.get_by_no(m["quota_no"])
+            if not quota:
+                continue
+            machines = db.get_machines(quota["id"])
+            if not machines:
+                continue
+            for machine in machines:
+                qty_per_unit = machine["quantity"] or 0
+                total_qty = round(qty_per_unit * m["quantity"], 4)
+                total_price = round(total_qty * machine["unit_price"], 2)
+                grand_cost += total_price
+                ws.cell(row=row, column=1, value=seq)
+                ws.cell(row=row, column=2, value=m["quota_no"])
+                ws.cell(row=row, column=3, value=m["quota_name"])
+                ws.cell(row=row, column=4, value=m["unit"])
+                for col in (5, 7, 8):
+                    ws.cell(row=row, column=col).number_format = '0.00'
+                ws.cell(row=row, column=5, value=m["quantity"])
+                ws.cell(row=row, column=6, value=machine["machine_name"])
+                ws.cell(row=row, column=7, value=qty_per_unit)
+                ws.cell(row=row, column=8, value=machine["unit_price"])
+                for col in (9, 10):
+                    ws.cell(row=row, column=col).number_format = '0.00'
+                ws.cell(row=row, column=9, value=f"=G{row}*E{row}")
+                ws.cell(row=row, column=10, value=f"=I{row}*H{row}")
+                row += 1
+                seq += 1
+
+    ws.cell(row=row, column=1, value="总计").font = BOLD_FONT
+    ws.cell(row=row, column=1, value="总计").font = BOLD_FONT
+    # 总计用 SUM 公式
+    data_start = 5
+    for room, items in room_data.items():
+        if items:
+            data_start += 1
+            break
+    data_end = row - 1
+    ws.cell(row=row, column=10).number_format = '0.00'
+    ws.cell(row=row, column=10).value = f"=SUM(J{data_start}:J{data_end})"
+    ws.cell(row=row, column=10).font = BOLD_FONT
+
+    col_widths = {"A": 8, "B": 14, "C": 40, "D": 10, "E": 10,
+                  "F": 24, "G": 10, "H": 10, "I": 10, "J": 12}
+    for col, w in col_widths.items():
+        ws.column_dimensions[col].width = w
+
+    print("  表三丙已添加到工作簿")
+
+
+# ═══════════════════════════════════════════════════════════════
+# 第七部分：主入口
+# ═══════════════════════════════════════════════════════════════
+
+def main():
+    parser = argparse.ArgumentParser(description="装架图 → 表三甲/表三丙 自动生成")
+    parser.add_argument("--rack", help="装架图 Excel 文件路径（确认模式下可选）")
+    parser.add_argument("--output-dir", default=".", help="输出目录")
+    parser.add_argument("--db", help="定额数据库路径")
+    parser.add_argument("--project-name", default="", help="项目名称")
+    parser.add_argument("--update-rules", action="store_true", help="更新 mapping_rules 表")
+    parser.add_argument("--confirmed", help="用户确认的设备信息 JSON 文件路径（覆盖解析结果）")
+    parser.add_argument("--materials", help="用户确认的完整耗材清单 JSON 文件路径（取代装架图解析）")
+    parser.add_argument("--materials-confirmed", help="(已弃用) 用户确认的耗材ODF状态 JSON 文件路径")
+    args = parser.parse_args()
+
+    # ── 定额库路径 ──
+    if args.db:
+        db_path = args.db
+    else:
+        default_db = Path(__file__).resolve().parent.parent.parent.parent / "data" / "quota.db"
+        db_path = str(default_db)
+
+    if not Path(db_path).exists():
+        print(f"[错误] 定额库不存在: {db_path}")
+        return 1
+
+    db = QuotaDB(db_path)
+    print(f"[定额库] {db_path}")
+
+    # ── 输出目录 ──
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # ── 决定数据来源模式 ──
+    use_confirmed_only = not args.rack and args.confirmed and args.materials
+
+    if use_confirmed_only:
+        # ── 确认数据模式：直接从已确认的 JSON 加载，跳过装架图 ──
+        print(f"\n[确认数据模式] 直接从确认数据生成预算（跳过装架图解析）...")
+
+        with open(args.confirmed) as f:
+            equipments = json.load(f)
+        with open(args.materials) as f:
+            materials = json.load(f)
+
+        # 已确认的数据自带分类，无需 initial_classify
+        budget_equipments = [eq for eq in equipments if eq.get("include_in_budget", True)]
+        skipped_count = len(equipments) - len(budget_equipments)
+        if skipped_count:
+            print(f"  [过滤] 已排除 {skipped_count} 项不计工程量的设备")
+
+        # 从 purchase_status=relocation 提取拆除数据
+        demolition_items = []
+        for eq in budget_equipments:
+            if eq.get("purchase_status") == "relocation":
+                demolition_items.append({
+                    "name": eq["name"],
+                    "equipment_type": eq.get("equipment_type", ""),
+                    "grade": eq.get("grade", ""),
+                    "quantity": eq["quantity"],
+                    "location": "",
+                    "room": eq.get("room", ""),
+                })
+        if demolition_items:
+            print(f"  [拆除设备] {len(demolition_items)} 种，共 {sum(d['quantity'] for d in demolition_items)} 台")
+
+    else:
+        # ── 原有装架图解析路径 ──
+        if not args.rack:
+            print("[错误] 未提供 --rack，请指定装架图文件路径")
+            db.close()
+            return 1
+        if not Path(args.rack).exists():
+            print(f"[错误] 装架图文件不存在: {args.rack}")
+            db.close()
+            return 1
+
+        print(f"\n[装架图] {args.rack}")
+        parser_r = RackParser(args.rack)
+        equipments = parser_r.get_equipment()
+        materials = parser_r.get_materials()
+
+        for eq in equipments:
+            print(f"    {eq['category']}: {eq['name']} x {eq['quantity']} {eq['unit']}")
+            cls = initial_classify(eq["name"])
+            if cls:
+                eq["equipment_type"] = cls[0]
+                eq["grade"] = cls[1]
+            else:
+                eq["equipment_type"] = ""
+
+        # ── 用户确认数据覆盖 ──
+        if args.confirmed:
+            conf_path = Path(args.confirmed)
+            if conf_path.exists():
+                with open(conf_path) as f:
+                    confirmed_list = json.load(f)
+                for eq in equipments:
+                    eq_name_norm = eq["name"].strip().replace("\n", "")
+                    conf = next(
+                        (c for c in confirmed_list if c["name"].strip().replace("\n", "") == eq_name_norm),
+                        None
+                    )
+                    if conf:
+                        eq["room"] = conf.get("room", eq.get("room", ""))
+                        eq["equipment_type"] = conf.get("equipment_type", "")
+                        eq["grade"] = conf.get("grade", "")
+                        eq["purchase_status"] = conf.get("purchase_status", "")
+                        eq["include_in_budget"] = conf.get("include_in_budget", True)
+                        eq["install_method"] = conf.get("install_method", "工程队安装")
+                        eq["commissioning_method"] = conf.get("commissioning_method", "")
+                        eq["board_total"] = conf.get("board_total")
+                skip_count = sum(1 for eq in equipments if not eq.get("include_in_budget", True))
+                matched = sum(1 for eq in equipments if any(
+                    c["name"].strip().replace("\n", "") == eq["name"].strip().replace("\n", "")
+                    for c in confirmed_list
+                ))
+                print(f"  [确认数据] 已匹配 {matched}/{len(equipments)} 项设备 ({skip_count} 项不计工程量)")
+
+        # ── 过滤不计工程量的设备 ──
+        budget_equipments = [eq for eq in equipments if eq.get("include_in_budget", True)]
+        skipped_count = len(equipments) - len(budget_equipments)
+        if skipped_count:
+            print(f"  [过滤] 已排除 {skipped_count} 项不计工程量的设备")
+
+        # ── 提取拆除/搬迁信息 ──
+        print(f"\n[拆除信息] ...")
+        demolition_items = parser_r.get_relocation_equipment()
+        has_reloc = any(eq.get("purchase_status") == "relocation" for eq in budget_equipments)
+
+        if has_reloc:
+            demolition_items = []
+            for eq in budget_equipments:
+                if eq.get("purchase_status") == "relocation":
+                    demolition_items.append({
+                        "name": eq["name"],
+                        "equipment_type": eq.get("equipment_type", ""),
+                        "grade": eq.get("grade", ""),
+                        "quantity": eq["quantity"],
+                        "location": "",
+                        "room": eq.get("room", ""),
+                    })
+            print(f"  [用户搬迁数据] {len(demolition_items)} 种，共 {sum(d['quantity'] for d in demolition_items)} 台")
+        elif demolition_items:
+            for d in demolition_items:
+                print(f"    拆除: {d['name']} x {d['quantity']}")
+
+    # ── 2. 生成映射 ──
+    print(f"\n{'='*60}")
+    print(f"生成映射规则...")
+    print(f"{'='*60}")
+
+    generator = MappingGenerator(db)
+
+    print(f"\n>> 处理设备清单 ({len(budget_equipments)} 项计入工程量)...")
+    generator.process_equipment(budget_equipments)
+
+    if demolition_items:
+        print(f"\n>> 处理拆除设备 ({len(demolition_items)} 项)...")
+        generator.process_demolition(demolition_items)
+
+    # 合并耗材ODF确认状态（仅在装架图解析路径下需要）
+    if not use_confirmed_only and args.materials_confirmed:
+        mat_conf_path = Path(args.materials_confirmed)
+        if mat_conf_path.exists():
+            try:
+                mat_conf = json.loads(mat_conf_path.read_text())
+                for i, mat in enumerate(materials):
+                    entry = mat_conf.get(str(i), {}) if isinstance(mat_conf, dict) else {}
+                    mat["odf"] = entry.get("odf", False)
+                    if entry.get("type"):
+                        mat["type"] = entry["type"]
+                    if entry.get("spec"):
+                        mat["spec"] = entry["spec"]
+                    if entry.get("quantity"):
+                        mat["quantity"] = entry["quantity"]
+                    if entry.get("unit"):
+                        mat["unit"] = entry["unit"]
+                print(f"  [耗材ODF] 已合并 {sum(1 for m in materials if m.get('odf'))} 项接ODF")
+            except Exception as e:
+                print(f"  [警告] 耗材ODF状态加载失败: {e}")
+
+    print(f"\n>> 处理耗材表...")
+    generator.process_materials(materials)
+
+    generator.print_summary()
+
+    # ── 3. 更新 mapping_rules ──
+    if args.update_rules:
+        print(f"\n[数据库] 更新 mapping_rules...")
+        sync_mapping_rules(db, generator.mappings)
+
+    # ── 4/5. 输出表三甲+表三丙（合并为一个文件） ──
+    output_path = output_dir / "预算表.xlsx"
+    print(f"\n[输出] 预算表（表三甲+表三丙）...")
+    wb = generate_table_3a(generator.mappings, args.project_name)
+    generate_table_3c(generator.mappings, db, wb, args.project_name)
+    wb.save(str(output_path))
+    print(f"  已保存: {output_path}")
+
+    db.close()
+
+    print(f"\n{'='*60}")
+    print("完成！")
+    print(f"{'='*60}")
+    print(f"  输出文件:")
+    print(f"    {output_path}")
+    if args.update_rules:
+        print(f"  mapping_rules 已更新")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

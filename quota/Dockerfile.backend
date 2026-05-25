@@ -1,0 +1,18 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir uv
+
+COPY backend/requirements.txt .
+RUN uv pip install --system --no-cache -r requirements.txt
+RUN uv pip install --system --no-cache aiofiles
+
+COPY backend/ .
+
+# 预先导入定额数据
+COPY data/quota.db /app/data/quota.db 2>/dev/null || true
+
+EXPOSE 8000
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

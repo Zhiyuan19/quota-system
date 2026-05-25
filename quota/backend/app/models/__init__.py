@@ -1,0 +1,262 @@
+import datetime
+from sqlalchemy import Column, Integer, String, Float, Text, DateTime, ForeignKey, Boolean
+from sqlalchemy.orm import relationship
+from app.database import Base
+
+# 导入 agent 模型以注册表
+from app.agent import models as agent_models  # noqa
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String(64), unique=True, index=True, nullable=False)
+    hashed_password = Column(String(256), nullable=False)
+    display_name = Column(String(128), default="")
+    is_admin = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    projects = relationship("Project", back_populates="owner")
+
+
+# ──────────────────────────
+# 定额数据
+# ──────────────────────────
+
+class QuotaCategory(Base):
+    """定额目录（五级树形结构）"""
+    __tablename__ = "quota_categories"
+
+    id = Column(Integer, primary_key=True, index=True)
+    level = Column(Integer, nullable=False)  # 目录级别 1-5
+    chapter = Column(String(32), default="")  # 章号
+    title = Column(String(512), nullable=False)  # 内容标题
+    work_content = Column(Text, default="")  # 工作内容说明
+    index = Column(String(64), index=True, nullable=False)  # 目录索引 S01.01.01.01
+
+    quotas = relationship("QuotaEntry", back_populates="category")
+
+
+class QuotaEntry(Base):
+    """定额条目"""
+    __tablename__ = "quota_entries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    category_id = Column(Integer, ForeignKey("quota_categories.id"), nullable=True)
+    book = Column(String(32), nullable=False)  # 第1册 ~ 第5册
+    quota_no = Column(String(32), index=True, nullable=False)  # TSD1-001
+    name = Column(String(512), nullable=False)
+    unit = Column(String(32), nullable=False)
+    skilled_labor_days = Column(Float, default=0)  # 技工工日
+    unskilled_labor_days = Column(Float, default=0)  # 普工工日
+    index = Column(String(64), default="")
+
+    category = relationship("QuotaCategory", back_populates="quotas")
+    machines = relationship("QuotaMachine", back_populates="quota")
+    materials = relationship("QuotaMaterial", back_populates="quota")
+    conversions = relationship("QuotaConversion", back_populates="quota")
+
+
+class QuotaMachine(Base):
+    """机械仪表费"""
+    __tablename__ = "quota_machines"
+
+    id = Column(Integer, primary_key=True, index=True)
+    quota_id = Column(Integer, ForeignKey("quota_entries.id"), nullable=False)
+    quota_no = Column(String(32), nullable=False)
+    machine_no = Column(String(32), default="")
+    machine_name = Column(String(256), nullable=False)
+    unit_price = Column(Float, default=0)  # 台班单价
+    quantity = Column(Float, default=0)  # 台班数量
+    unit = Column(String(32), default="台班")
+    fee_type = Column(String(16), default="仪表费")  # 仪表费 / 机械费
+
+    quota = relationship("QuotaEntry", back_populates="machines")
+
+
+class QuotaMaterial(Base):
+    """定额主材"""
+    __tablename__ = "quota_materials"
+
+    id = Column(Integer, primary_key=True, index=True)
+    quota_id = Column(Integer, ForeignKey("quota_entries.id"), nullable=False)
+    quota_no = Column(String(32), nullable=False)
+    material_name = Column(String(256), nullable=False)
+    quantity = Column(Float, default=0)
+    specification = Column(String(256), default="")
+    unit = Column(String(32), default="")
+    unit_price = Column(Float, default=0)
+    material_type = Column(String(64), default="")
+
+    quota = relationship("QuotaEntry", back_populates="materials")
+
+
+class QuotaConversion(Base):
+    """定额换算规则"""
+    __tablename__ = "quota_conversions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    quota_id = Column(Integer, ForeignKey("quota_entries.id"), nullable=True)
+    quota_no = Column(String(32), nullable=True)
+    index = Column(String(64), nullable=True)
+    rule_name = Column(String(128), nullable=False)
+    formula = Column(Text, nullable=False)
+
+    quota = relationship("QuotaEntry", back_populates="conversions")
+
+
+class SystemRate(Base):
+    """系统费率"""
+    __tablename__ = "system_rates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(32), nullable=False)
+    level = Column(Integer, nullable=False)
+    seq = Column(String(32), default="")
+    name = Column(String(256), nullable=False)
+    formula = Column(String(256), default="")
+    rate = Column(Float, default=0)
+    unit = Column(String(32), default="")
+    category = Column(String(64), default="")
+
+
+# ──────────────────────────
+# 映射规则
+# ──────────────────────────
+
+class MappingRule(Base):
+    """物料名称→定额编号 映射规则"""
+    __tablename__ = "mapping_rules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    source_name = Column(String(512), index=True, nullable=False)  # 源物料名称
+    source_category = Column(String(64), default="")  # 物料类别
+    quota_id = Column(Integer, ForeignKey("quota_entries.id"), nullable=False)
+    unit_ratio = Column(Float, default=1.0)  # 数量转换系数
+    confidence = Column(Float, default=1.0)  # 置信度
+    notes = Column(Text, default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    is_auto = Column(Boolean, default=False)  # 是否为自动生成
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    quota = relationship("QuotaEntry")
+
+
+# ──────────────────────────
+# 设备类型→定额映射规则（替代 generate_budget.py 中的硬编码工序链）
+# ──────────────────────────
+
+class EquipmentMapping(Base):
+    """设备类型 + 等级 → 工序 → 定额 映射"""
+    __tablename__ = "equipment_mappings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    equipment_type = Column(String(64), nullable=False, index=True)
+    grade = Column(String(16), default="")  # high/mid/low/空=所有等级 (deprecated, use conditions)
+    conditions = Column(String(512), default="{}")  # JSON: {"grade": "high", "commissioning_method": "厂家调测"}
+    process_name = Column(String(128), nullable=False)
+    quota_no = Column(String(32), nullable=False, index=True)  # 定额编号
+    unit = Column(String(32), default="")
+    per_device = Column(Float, default=1.0)
+    factor = Column(Float, default=1.0)
+    sort_order = Column(Integer, default=0)
+    is_demolition = Column(Boolean, default=False)
+    step_type = Column(String(32), default="")  # install/commission/factory_commission
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class MaterialMapping(Base):
+    """耗材类型 + 规格型号 + 长度条件 → 定额编号 直接映射"""
+    __tablename__ = "material_mappings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    material_type = Column(String(64), nullable=False, index=True)  # 耗材类型：多模光纤、电力电缆
+    spec_condition = Column(String(64), default="")  # 规格型号：LC-LC、OM3、2芯等；空=通用
+    length_condition = Column(String(32), default="")  # 长度条件：15m以下/15m以上/16mm²以下；空=不限
+    process_name = Column(String(128), nullable=False)
+    quota_no = Column(String(32), nullable=False, index=True)
+    unit = Column(String(32), nullable=False)
+    odf = Column(String(16), default="no")  # 接ODF: yes/否, no/否, any/不限
+    sort_order = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+# ──────────────────────────
+# 项目与预算
+# ──────────────────────────
+
+class Project(Base):
+    __tablename__ = "projects"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(256), nullable=False)
+    description = Column(Text, default="")
+    owner_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    status = Column(String(32), default="draft")  # draft / matched / budgeted
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+    owner = relationship("User", back_populates="projects")
+    items = relationship("ProjectItem", back_populates="project", cascade="all, delete-orphan")
+    budget_entries = relationship("BudgetEntry", back_populates="project", cascade="all, delete-orphan")
+
+
+class ProjectItem(Base):
+    """项目中的原始物料/设备条目"""
+    __tablename__ = "project_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
+    seq = Column(Integer, default=0)  # 序号
+    source_name = Column(String(512), nullable=False)  # 原始名称
+    specification = Column(String(512), default="")  # 规格型号
+    unit = Column(String(32), default="")
+    quantity = Column(Float, default=0)
+    category = Column(String(64), default="")  # 分类
+    notes = Column(Text, default="")
+
+    project = relationship("Project", back_populates="items")
+    matches = relationship("ItemMatch", back_populates="item", cascade="all, delete-orphan")
+
+
+class ItemMatch(Base):
+    """物料条目与定额的匹配结果"""
+    __tablename__ = "item_matches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    item_id = Column(Integer, ForeignKey("project_items.id"), nullable=False)
+    quota_id = Column(Integer, ForeignKey("quota_entries.id"), nullable=False)
+    quota_no = Column(String(32), nullable=False)
+    quota_name = Column(String(512), default="")
+    quantity_ratio = Column(Float, default=1.0)  # 工程量系数
+    confidence = Column(Float, default=0)  # LLM置信度
+    status = Column(String(16), default="pending")  # pending / confirmed / rejected
+    match_reason = Column(Text, default="")
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    item = relationship("ProjectItem", back_populates="matches")
+    quota = relationship("QuotaEntry")
+
+
+class BudgetEntry(Base):
+    """预算条目（计算结果）"""
+    __tablename__ = "budget_entries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
+    quota_no = Column(String(32), nullable=False)
+    quota_name = Column(String(512), nullable=False)
+    unit = Column(String(32), nullable=False)
+    quantity = Column(Float, default=0)  # 工程量
+    skilled_days = Column(Float, default=0)
+    unskilled_days = Column(Float, default=0)
+    labor_cost = Column(Float, default=0)  # 人工费
+    material_cost = Column(Float, default=0)  # 材料费
+    machine_cost = Column(Float, default=0)  # 机械费
+    instrument_cost = Column(Float, default=0)  # 仪表费
+    total_cost = Column(Float, default=0)  # 合计
+    budget_type = Column(String(16), default="construction")  # construction / instrument
+    item_match_id = Column(Integer, ForeignKey("item_matches.id"), nullable=True)
+
+    project = relationship("Project", back_populates="budget_entries")

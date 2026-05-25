@@ -1,0 +1,535 @@
+"""
+Agent 聊天 API — 上传装架图 → 交互式确认 → 生成预算
+"""
+import json
+import traceback
+from pathlib import Path
+from pydantic import BaseModel
+
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.models import User
+from app.services.auth import get_current_user
+from app.config import UPLOAD_DIR
+
+from app.agent.models import AgentSession, AgentMessage
+from sqlalchemy.orm import selectinload
+from app.agent.schemas import (
+    AgentSessionOut, AgentChatRequest, AgentChatResponse,
+    ConfirmEquipmentRequest, ConfirmMaterialsRequest,
+    InstallMethodRequest,
+)
+from app.agent.orchestrator import (
+    start_agent_session, run_agent_turn,
+)
+from app.agent.classifier import initial_classify
+
+router = APIRouter(prefix="/api/agent", tags=["Agent 预算助手"])
+
+
+@router.post("/sessions", response_model=AgentSessionOut)
+async def create_session(
+    file: UploadFile = File(...),
+    project_id: int = Form(0),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """上传装架图，创建 agent 会话"""
+    # 保存文件
+    file_path = UPLOAD_DIR / f"agent_{user.id}_{file.filename}"
+    content = await file.read()
+    with open(file_path, "wb") as f:
+        f.write(content)
+
+    # 从文件名提取项目名称
+    try:
+        from app.scripts.generate_budget import extract_project_name
+        project_name = extract_project_name(file.filename)
+    except Exception:
+        project_name = "未命名项目"
+
+    # 调 RackParser 提取设备+耗材
+    try:
+        from app.scripts.generate_budget import RackParser
+        parser = RackParser(str(file_path))
+        equipments = parser.get_equipment()
+        materials = parser.get_materials()
+        # 初始分类（仅基于设备名称，不拼 spec 以免其他列干扰关键词）
+        for eq in equipments:
+            cls = initial_classify(eq["name"])
+            if cls:
+                eq["equipment_type"] = cls[0]
+                eq["grade"] = cls[1]
+    except Exception as e:
+        raise HTTPException(400, f"解析装架图失败: {e}\n{traceback.format_exc()}")
+
+    if not equipments:
+        raise HTTPException(400, "未从装架图中提取到任何设备")
+
+    pid = project_id if project_id > 0 else None
+    session = await start_agent_session(
+        user_id=user.id,
+        project_name=project_name,
+        equipment_raw=[
+            {
+                "name": e["name"],
+                "spec": e.get("spec", ""),
+                "quantity": e.get("quantity", 1),
+                "unit": e.get("unit", "台"),
+                "category": e.get("category", ""),
+                "room": e.get("room", ""),
+                "equipment_type": e.get("equipment_type", ""),
+                "grade": e.get("grade", ""),
+            }
+            for e in equipments
+        ],
+        materials_raw=[
+            {
+                "type": m.get("type", ""),
+                "spec": m.get("spec", ""),
+                "quantity": m.get("quantity", 1),
+                "unit": m.get("unit", ""),
+            }
+            for m in materials
+        ],
+        db_session=db,
+        project_id=pid,
+    )
+    session.file_path = str(file_path)
+    await db.flush()
+    await db.commit()
+
+    return _session_to_out(session)
+
+
+@router.get("/sessions", response_model=list[AgentSessionOut])
+async def list_sessions(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """列出用户的 agent 会话"""
+    result = await db.execute(
+        select(AgentSession).where(AgentSession.user_id == user.id)
+        .order_by(AgentSession.created_at.desc()).limit(20)
+    )
+    return [_session_to_out(s) for s in result.scalars().all()]
+
+
+@router.get("/sessions/{session_id}", response_model=AgentSessionOut)
+async def get_session(
+    session_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(AgentSession)
+        .where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+    return _session_to_out(session)
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(
+    session_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """删除会话"""
+    result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+    await db.delete(session)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.post("/sessions/{session_id}/confirm-equipment")
+async def confirm_equipment(
+    session_id: int,
+    req: ConfirmEquipmentRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """批量确认所有设备信息（取代逐项问答）"""
+    result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+    if session.status == "parsing":
+        raise HTTPException(400, "装架图解析中，请稍后")
+
+    raw = session.equipment_raw or []
+    if len(req.equipment) != len(raw):
+        raise HTTPException(400, f"设备数量不匹配：期望 {len(raw)} 项，收到 {len(req.equipment)} 项")
+
+    confirmed = []
+    existing_confirmed = session.equipment_confirmed or []
+    for i, item in enumerate(req.equipment):
+        # 以现有 confirmed 数据为基础（保留安装/调测方式等所有字段）
+        if i < len(existing_confirmed) and existing_confirmed[i]:
+            entry = dict(existing_confirmed[i])
+        else:
+            raw_item = raw[i]
+            entry = {
+                "name": raw_item["name"],
+                "spec": raw_item.get("spec", ""),
+                "quantity": raw_item.get("quantity", 1),
+                "unit": raw_item.get("unit", "台"),
+            }
+        # 覆盖用户这次提交的字段
+        entry["room"] = item.room
+        entry["equipment_type"] = item.equipment_type
+        entry["grade"] = item.grade
+        entry["purchase_status"] = item.purchase_status
+        entry["include_in_budget"] = getattr(item, "include_in_budget", True)
+        entry["board_total"] = getattr(item, "board_total", None)
+        entry["_confirmed"] = True
+        confirmed.append(entry)
+
+    session.equipment_confirmed = confirmed
+    session.status = "generating"
+
+    # Add chat messages so LLM knows context has changed
+    from app.agent.models import AgentMessage
+    db.add(AgentMessage(
+        session_id=session_id,
+        role="assistant",
+        content=f"✅ 已收到你通过表格提交的全部 **{len(confirmed)} 项设备** 信息确认。\n\n请继续确认其他表格信息（如耗材表），另外还需在弹窗中设置每台设备的**安装方式和调测方式**。所有信息确认无误后，告诉我「生成预算表」即可。",
+    ))
+    session.current_item_idx = 0
+    await db.commit()
+    return {"ok": True, "status": "generating"}
+
+
+@router.post("/sessions/{session_id}/install-methods")
+async def confirm_install_methods(
+    session_id: int,
+    req: InstallMethodRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """确认安装方式和调测方式（设备确认后二次确认）"""
+    result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+
+    confirmed = list(session.equipment_confirmed or [])
+    if not confirmed:
+        raise HTTPException(400, "请先确认设备清单")
+
+    for item in req.items:
+        if 0 <= item.index < len(confirmed):
+            confirmed[item.index]["install_method"] = item.install_method
+            confirmed[item.index]["commissioning_method"] = item.commissioning_method or "工程队调测"
+
+    session.equipment_confirmed = confirmed
+    db.add(session)
+    await db.commit()
+
+    # debug: verify save
+    fresh = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
+    s2 = fresh.scalar_one()
+    print(f"=== install-methods saved (session {session_id}) ===")
+    for i, c in enumerate(s2.equipment_confirmed or []):
+        print(f"  [{i}] {c.get('name','')[:30] or c.get('name',''):30s} install={c.get('install_method','?'):10s}")
+
+    return {"ok": True}
+
+
+@router.post("/sessions/{session_id}/confirm-materials")
+async def confirm_materials(
+    session_id: int,
+    req: ConfirmMaterialsRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """批量确认耗材的ODF状态"""
+    result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+
+    raw = session.materials_raw or []
+    confirmed = {}
+    for item in req.materials:
+        if 0 <= item.index < len(raw):
+            confirmed[item.index] = {
+                "odf": item.odf,
+                "type": item.type,
+                "spec": item.spec,
+                "quantity": item.quantity,
+                "unit": item.unit,
+            }
+
+    session.materials_confirmed = confirmed
+    session.status = "generating"
+
+    db.add(AgentMessage(
+        session_id=session_id,
+        role="assistant",
+        content=f"✅ 已收到你通过表格提交的全部 **{len(confirmed)} 项耗材** 确认。\n\n你可以继续调整或告诉我「生成预算表」。",
+    ))
+    await db.commit()
+    return {"ok": True, "count": len(confirmed)}
+
+
+@router.get("/sessions/{session_id}/messages")
+async def get_messages(
+    session_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """获取会话所有消息"""
+    result = await db.execute(
+        select(AgentSession)
+        .where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+        .options(selectinload(AgentSession.messages))
+    )
+    session = result.unique().scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+
+    return [
+        {
+            "id": m.id,
+            "role": m.role,
+            "content": m.content,
+            "tool_name": m.tool_name,
+            "created_at": m.created_at.isoformat() if m.created_at else None,
+        }
+        for m in session.messages
+        if m.role in ("user", "assistant")
+    ]
+
+
+@router.post("/sessions/{session_id}/chat", response_model=AgentChatResponse)
+async def chat(
+    session_id: int,
+    req: AgentChatRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """发送消息给 agent，返回回复"""
+    result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+
+    resp = await run_agent_turn(session_id, req.message, db, install_methods=req.install_methods)
+
+    return AgentChatResponse(
+        session_id=resp["session_id"],
+        role=resp.get("role", "assistant"),
+        content=resp.get("content", ""),
+        need_input=True,
+        done=False,
+        equipment_list=resp.get("equipment_list", []),
+        budget_ready=resp.get("budget_ready", False),
+        budget_url=resp.get("budget_url", ""),
+    )
+
+
+class GenerateBudgetRequest(BaseModel):
+    install_methods: list[dict] = []  # [{"index": 0, "install_method": "...", "commissioning_method": "..."}]
+
+
+@router.post("/sessions/{session_id}/generate")
+async def generate_budget(
+    session_id: int,
+    req: GenerateBudgetRequest = None,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """生成最终预算表"""
+    import subprocess
+    import sys
+
+    result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+
+    confirmed = session.equipment_confirmed or []
+    if not confirmed or not all(c.get("_confirmed") for c in confirmed if c):
+        raise HTTPException(400, "还有设备未确认信息")
+
+    # 用前端传入的安装/调测方式覆盖数据库值
+    if req and req.install_methods:
+        for override in req.install_methods:
+            idx = override.get("index")
+            if 0 <= idx < len(confirmed):
+                if override.get("install_method"):
+                    confirmed[idx]["install_method"] = override["install_method"]
+                if override.get("commissioning_method"):
+                    confirmed[idx]["commissioning_method"] = override["commissioning_method"]
+
+    # debug: 打印最终使用的安装/调测方式
+    print(f"=== generate_budget for session {session_id} ===")
+    for i, c in enumerate(confirmed):
+        print(f"  [{i}] {c.get('name','')[:30]:30s} install={c.get('install_method','?'):10s} commission={c.get('commissioning_method','?')}")
+
+    # 构造临时输入 → 调 generate_budget.py
+    script_path = Path(__file__).resolve().parent.parent / "scripts" / "generate_budget.py"
+    output_dir = UPLOAD_DIR / f"budget_{session_id}"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # 写设备确认数据到临时文件
+    confirmed_json = output_dir / "confirmed_equipment.json"
+    with open(confirmed_json, "w") as f:
+        json.dump(confirmed, f, ensure_ascii=False)
+
+    # 合并耗材原始数据+确认数据为完整耗材清单
+    materials_raw = session.materials_raw or []
+    materials_confirmed = session.materials_confirmed or {}
+    materials_merged = []
+    for i, m in enumerate(materials_raw):
+        merged = dict(m)
+        entry = materials_confirmed.get(str(i), {}) if isinstance(materials_confirmed, dict) else {}
+        if entry:
+            merged["odf"] = entry.get("odf", False)
+            if entry.get("type"):
+                merged["type"] = entry["type"]
+            if entry.get("spec"):
+                merged["spec"] = entry["spec"]
+            if entry.get("quantity"):
+                merged["quantity"] = entry["quantity"]
+            if entry.get("unit"):
+                merged["unit"] = entry["unit"]
+        materials_merged.append(merged)
+
+    materials_json = output_dir / "materials.json"
+    with open(materials_json, "w") as f:
+        json.dump(materials_merged, f, ensure_ascii=False)
+
+    # 确定项目名称：优先用已提取的，否则从文件名重新提取
+    project_name = session.project_name
+    if not project_name and session.file_path:
+        try:
+            from app.scripts.generate_budget import extract_project_name
+            orig_filename = Path(session.file_path).name
+            # file_path 格式: agent_{user.id}_{original_filename}
+            prefix = f"agent_{session.user_id}_"
+            if orig_filename.startswith(prefix):
+                orig_filename = orig_filename[len(prefix):]
+            project_name = extract_project_name(orig_filename)
+        except Exception:
+            project_name = ""
+
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "app.scripts.generate_budget",
+             "--output-dir", str(output_dir),
+             "--project-name", project_name or f"项目_{session_id}",
+             "--confirmed", str(confirmed_json),
+             "--materials", str(materials_json)],
+            capture_output=True, text=True, timeout=120,
+            cwd=Path(__file__).resolve().parent.parent.parent,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr or proc.stdout)
+    except Exception as e:
+        raise HTTPException(500, f"预算生成失败: {e}")
+
+    session.status = "done"
+    await db.commit()
+
+    return {
+        "session_id": session_id,
+        "status": "done",
+        "budget_url": f"/api/agent/sessions/{session_id}/download",
+        "message": "预算表生成完成！",
+    }
+
+
+@router.get("/sessions/{session_id}/download")
+async def download_budget(
+    session_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """下载生成的预算表"""
+    from fastapi.responses import FileResponse
+
+    result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+
+    output_dir = UPLOAD_DIR / f"budget_{session_id}"
+
+    # 返回预算表
+    file_budget = output_dir / "预算表.xlsx"
+    if file_budget.exists():
+        return FileResponse(
+            str(file_budget),
+            filename="预算表.xlsx",
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    raise HTTPException(404, "预算文件未找到，请先生成")
+
+
+def _session_to_out(s: AgentSession) -> AgentSessionOut:
+    confirmed = s.equipment_confirmed or []
+    raw = s.equipment_raw or []
+    return AgentSessionOut(
+        id=s.id,
+        project_id=s.project_id,
+        project_name=s.project_name or "",
+        status=s.status,
+        current_item_idx=s.current_item_idx,
+        total_items=s.total_items,
+        equipment_raw=raw,
+        equipment_confirmed=confirmed,
+        materials_raw=s.materials_raw or [],
+        materials_confirmed=s.materials_confirmed if isinstance(s.materials_confirmed, dict) else {},
+        created_at=s.created_at,
+    )

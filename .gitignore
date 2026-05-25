@@ -1,1 +1,48 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+.venv/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.egg-info/
+
+# Build output
+.next/
+dist/
+out/
+coverage/
+
+# Runtime data
+quota/data/uploads/
+
+# OS files
+.DS_Store
+__MACOSX/
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Environment overrides
+.env*.local
+
+# Logs
+*.log
+npm-debug.log*
+
+# TypeScript
+*.tsbuildinfo
+
+# Vite cache
+.vite/
+
+# Claude / CodeGraph
+.claude/
+.codegraph/
+
+# Build artifacts
 telechat-server

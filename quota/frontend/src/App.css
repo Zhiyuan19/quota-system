@@ -1,0 +1,4 @@
+/* 覆盖 Ant Design 卡片内容边距 */
+.site-layout-content {
+  padding: 0;
+}

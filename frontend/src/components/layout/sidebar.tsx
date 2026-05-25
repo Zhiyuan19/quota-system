@@ -291,6 +291,13 @@ export function Sidebar() {
               isActive={pathname.startsWith("/consult")}
               collapsed={collapsed}
             />
+            <NavButton
+              href="/quota"
+              icon={<FundOutlined className="h-4 w-4" />}
+              label="概预算"
+              isActive={pathname.startsWith("/quota")}
+              collapsed={collapsed}
+            />
           </div>
 
           <Separator className="opacity-50" />

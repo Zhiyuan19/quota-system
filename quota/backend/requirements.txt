@@ -1,0 +1,14 @@
+fastapi==0.136.0
+uvicorn==0.44.0
+sqlalchemy==2.0.49
+openpyxl
+xlrd
+pandas
+python-jose==3.5.0
+passlib==1.7.4
+bcrypt
+python-multipart
+openai>=1.0.0
+alembic
+pydantic[email]
+aiosqlite
