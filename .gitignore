@@ -27,8 +27,10 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Environment overrides
+# Environment files
+.env
 .env*.local
+quota/.env
 
 # Logs
 *.log
