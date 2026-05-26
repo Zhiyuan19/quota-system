@@ -30,6 +30,7 @@ export function useConversations(pageSize = 20) {
         : undefined;
     },
     initialPageParam: 1,
+    gcTime: 1000 * 60 * 30, // 30 分钟内不回收缓存，切页面再回来不倒空
   });
 }
 

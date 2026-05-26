@@ -9,6 +9,17 @@ interface OptimisticMessage {
   images?: string[];
 }
 
+interface ToolCallInfo {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+interface ToolResultInfo {
+  name: string;
+  content: string;
+}
+
 interface ConversationState {
   activeConversationId: string | null;
   streamingMessageId: string | null;
@@ -18,6 +29,8 @@ interface ConversationState {
   isReasoningStreaming: boolean;
   optimisticUserMessage: OptimisticMessage | null;
   isWaitingForReply: boolean;
+  streamingToolCalls: ToolCallInfo[];
+  streamingToolResults: ToolResultInfo[];
 
   setActiveConversation: (id: string | null) => void;
   addOptimisticUserMessage: (content: string, images?: string[]) => void;
@@ -27,6 +40,8 @@ interface ConversationState {
   appendStreamingContent: (chunk: string) => void;
   appendReasoningContent: (chunk: string) => void;
   mergeStreamingCitations: (citations: Record<string, CitationPayload>) => void;
+  addToolCall: (toolCall: ToolCallInfo) => void;
+  addToolResult: (toolResult: ToolResultInfo) => void;
   finishStreaming: () => void;
   resetStream: () => void;
 }
@@ -40,6 +55,8 @@ export const useConversationStore = create<ConversationState>((set) => ({
   isReasoningStreaming: false,
   optimisticUserMessage: null,
   isWaitingForReply: false,
+  streamingToolCalls: [],
+  streamingToolResults: [],
 
   setActiveConversation: (id) => set({ activeConversationId: id }),
 
@@ -84,12 +101,24 @@ export const useConversationStore = create<ConversationState>((set) => ({
       streamingCitations: { ...state.streamingCitations, ...citations },
     })),
 
+  addToolCall: (toolCall) =>
+    set((state) => ({
+      streamingToolCalls: [...state.streamingToolCalls, toolCall],
+    })),
+
+  addToolResult: (toolResult) =>
+    set((state) => ({
+      streamingToolResults: [...state.streamingToolResults, toolResult],
+    })),
+
   finishStreaming: () =>
     set({
       streamingMessageId: null,
       streamingContent: "",
       streamingReasoningContent: "",
       streamingCitations: {},
+      streamingToolCalls: [],
+      streamingToolResults: [],
       isReasoningStreaming: false,
     }),
 
@@ -99,6 +128,8 @@ export const useConversationStore = create<ConversationState>((set) => ({
       streamingContent: "",
       streamingReasoningContent: "",
       streamingCitations: {},
+      streamingToolCalls: [],
+      streamingToolResults: [],
       isReasoningStreaming: false,
       optimisticUserMessage: null,
       isWaitingForReply: false,

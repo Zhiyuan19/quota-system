@@ -23,6 +23,8 @@ model User {
   updatedAt    DateTime @updatedAt
 
   experts Expert[]
+  skills Skill[]
+  userSkills UserSkill[]
 
   @@map("users")
 }
@@ -73,6 +75,53 @@ model Expert {
   @@index([isPublic, category])
   @@index([creatorId])
   @@map("experts")
+}
+
+enum SkillHandlerType {
+  knowledge_search
+  web_search
+  instruction_only
+  custom_api
+
+  @@map("skill_handler_types")
+}
+
+model Skill {
+  id             String           @id @default(uuid())
+  name           String
+  description    String
+  category       String
+  instruction    String           @db.Text
+  toolDefinition Json?
+  handlerType    SkillHandlerType
+  handlerConfig  Json?
+  icon           String?
+  isPublic       Boolean          @default(false)
+  creatorId      String?
+  creator        User?            @relation(fields: [creatorId], references: [id])
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  userSkills UserSkill[]
+
+  @@index([isPublic, category])
+  @@index([creatorId])
+  @@map("skills")
+}
+
+model UserSkill {
+  id        String   @id @default(uuid())
+  userId    String
+  skillId   String
+  enabled   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id])
+  skill Skill @relation(fields: [skillId], references: [id])
+
+  @@unique([userId, skillId])
+  @@index([userId, enabled])
+  @@map("user_skills")
 }
 
 // ========== RBAC 权限模型 ==========

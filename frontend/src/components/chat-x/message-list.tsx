@@ -3,7 +3,7 @@
 import { useEffect, useRef, useCallback, useState } from "react";
 import { Bubble, Welcome } from "@ant-design/x";
 import type { BubbleListProps } from "@ant-design/x";
-import { Brain, ChevronRight, Loader2 } from "lucide-react";
+import { Brain, ChevronRight, Loader2, Bot } from "lucide-react";
 import { useMessages } from "@/hooks/use-conversations";
 import { useConversationStore } from "@/stores/conversation-store";
 import type { Message } from "@/types/chat";
@@ -66,6 +66,10 @@ export function MessageList({ conversationId, expert }: MessageListProps) {
     (s) => s.isReasoningStreaming
   );
   const streamingMessageId = useConversationStore((s) => s.streamingMessageId);
+  const streamingToolCalls = useConversationStore((s) => s.streamingToolCalls);
+  const streamingToolResults = useConversationStore(
+    (s) => s.streamingToolResults
+  );
   const optimisticUserMessage = useConversationStore(
     (s) => s.optimisticUserMessage
   );
@@ -238,17 +242,52 @@ export function MessageList({ conversationId, expert }: MessageListProps) {
     });
   }
 
+  // Show tool call notifications
+  const hasToolCalls = streamingToolCalls.length > 0;
+  const hasToolResults = streamingToolResults.length > 0;
+
   // Use streamingContent instead of streamingMessageId to handle late meta events
-  if (streamingContent) {
+  if (streamingContent || hasToolCalls || hasToolResults) {
     items.push({
       key: "streaming",
       role: "assistant",
       content: (
-        <MarkdownContent
-          content={streamingContent}
-          referenceTags
-          citations={streamingCitations}
-        />
+        <div>
+          {hasToolCalls && (
+            <div className="mb-2 space-y-1">
+              {streamingToolCalls.map((tc) => (
+                <div
+                  key={tc.id}
+                  className="flex items-center gap-2 rounded-md bg-primary/5 px-3 py-1.5 text-xs text-muted-foreground"
+                >
+                  <Bot className="h-3.5 w-3.5 text-primary" />
+                  <span>
+                    调用工具：<strong>{tc.name}</strong>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {streamingContent && (
+            <MarkdownContent
+              content={streamingContent}
+              referenceTags
+              citations={streamingCitations}
+            />
+          )}
+          {hasToolResults && (
+            <div className="mt-2 space-y-1">
+              {streamingToolResults.map((tr, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-md bg-green-50 px-3 py-1.5 text-xs text-green-700 dark:bg-green-950/30 dark:text-green-400"
+                >
+                  ✅ {tr.name}：{tr.content.slice(0, 80)}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       ),
     });
   } else if (isWaitingForReply) {

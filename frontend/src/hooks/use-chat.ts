@@ -29,6 +29,8 @@ export function useChat(options: UseChatOptions = {}) {
     appendStreamingContent,
     appendReasoningContent,
     mergeStreamingCitations,
+    addToolCall,
+    addToolResult,
     finishStreaming,
     resetStream,
   } = useConversationStore();
@@ -73,6 +75,12 @@ export function useChat(options: UseChatOptions = {}) {
             },
             onCitations: (citations) => {
               mergeStreamingCitations(citations);
+            },
+            onToolCall: (toolCall) => {
+              addToolCall(toolCall);
+            },
+            onToolResult: (toolResult) => {
+              addToolResult(toolResult);
             },
             onDone: async () => {
               clearOptimisticMessage();
@@ -124,6 +132,8 @@ export function useChat(options: UseChatOptions = {}) {
       appendReasoningContent,
       appendStreamingContent,
       mergeStreamingCitations,
+      addToolCall,
+      addToolResult,
       finishStreaming,
       resetStream,
     ]
@@ -152,6 +162,12 @@ export function useChat(options: UseChatOptions = {}) {
           },
           onCitations: (citations) => {
             mergeStreamingCitations(citations);
+          },
+          onToolCall: (toolCall) => {
+            addToolCall(toolCall);
+          },
+          onToolResult: (toolResult) => {
+            addToolResult(toolResult);
           },
           onDone: async () => {
             await queryClient.invalidateQueries({
@@ -183,6 +199,8 @@ export function useChat(options: UseChatOptions = {}) {
     appendReasoningContent,
     appendStreamingContent,
     mergeStreamingCitations,
+    addToolCall,
+    addToolResult,
     finishStreaming,
     resetStream,
   ]);

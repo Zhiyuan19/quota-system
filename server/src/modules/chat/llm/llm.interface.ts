@@ -1,7 +1,30 @@
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface ToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+export interface SyncChatResult {
+  content: string;
+  tool_calls?: ToolCall[];
+}
+
 export interface ChatMessage {
-  role: 'system' | 'user' | 'assistant';
+  role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
   images?: string[];
+  tool_calls?: ToolCall[];
+  tool_call_id?: string;
+  name?: string;
 }
 
 export interface ChatOptions {
@@ -10,11 +33,14 @@ export interface ChatOptions {
   maxTokens?: number;
   userId?: string;
   conversationId?: string;
+  tools?: ToolDefinition[];
+  tool_choice?: 'auto' | 'none' | 'required';
 }
 
 export type LLMStreamChunk =
   | { type: 'content'; content: string }
   | { type: 'reasoning'; content: string }
+  | { type: 'tool_call'; toolCall: ToolCall }
   | {
       type: 'citation_bundle';
       citations: Record<string, unknown>;
@@ -27,7 +53,10 @@ export interface LLMProvider {
     options?: ChatOptions,
   ): AsyncIterable<LLMStreamChunk>;
 
-  chatSync(messages: ChatMessage[], options?: ChatOptions): Promise<string>;
+  chatSync(
+    messages: ChatMessage[],
+    options?: ChatOptions,
+  ): Promise<SyncChatResult>;
 }
 
 export interface LLMProviderConfig {

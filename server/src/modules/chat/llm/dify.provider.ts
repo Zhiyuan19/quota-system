@@ -5,6 +5,7 @@ import {
   LLMProvider,
   LLMProviderConfig,
   LLMStreamChunk,
+  SyncChatResult,
 } from './llm.interface';
 import { ParseDifyCitationBundle } from './dify-citation-parser';
 
@@ -115,7 +116,7 @@ export class DifyProvider implements LLMProvider {
   async chatSync(
     messages: ChatMessage[],
     options?: ChatOptions,
-  ): Promise<string> {
+  ): Promise<SyncChatResult> {
     const body = this.buildRequestBody(messages, options, 'blocking');
     const response = await fetch(this.buildApiUrl('/chat-messages'), {
       method: 'POST',
@@ -130,7 +131,7 @@ export class DifyProvider implements LLMProvider {
     }
 
     const json = await response.json();
-    return (json.answer as string | undefined) || '';
+    return { content: (json.answer as string | undefined) || '' };
   }
 
   private buildRequestBody(

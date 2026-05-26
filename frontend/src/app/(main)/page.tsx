@@ -58,7 +58,7 @@ export default function HomePage() {
   const [attachments, setAttachments] = useState<FileItem[]>([]);
   const attachmentsRef = useRef<GetRef<typeof Attachments>>(null);
   const router = useRouter();
-  const { data: configs, isLoading: configsLoading } = useModelConfigs();
+  const { data: configs, isLoading: configsLoading, isError: configsError } = useModelConfigs();
 
   const hasModelConfig = configs && configs.length > 0;
   const defaultConfig = configs?.find((c) => c.isDefault);
@@ -181,7 +181,24 @@ export default function HomePage() {
         </motion.div>
 
         <motion.div variants={itemVariants}>
-          {!configsLoading && !hasModelConfig ? (
+          {configsError ? (
+            <motion.div
+              className="flex flex-col items-center gap-4 rounded-2xl border border-dashed border-border/50 bg-card/50 p-8 backdrop-blur-sm"
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ delay: 0.3 }}
+            >
+              <div className="rounded-full bg-muted p-4">
+                <Settings className="h-6 w-6 text-muted-foreground" />
+              </div>
+              <p className="text-center text-muted-foreground">
+                模型配置加载失败，请刷新页面重试
+              </p>
+              <Button onClick={() => window.location.reload()}>
+                刷新页面
+              </Button>
+            </motion.div>
+          ) : !configsLoading && !hasModelConfig ? (
             <motion.div
               className="flex flex-col items-center gap-4 rounded-2xl border border-dashed border-border/50 bg-card/50 p-8 backdrop-blur-sm"
               initial={{ scale: 0.95, opacity: 0 }}

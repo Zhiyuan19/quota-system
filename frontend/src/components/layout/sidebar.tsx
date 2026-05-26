@@ -278,11 +278,10 @@ export function Sidebar() {
               )}
             </AnimatePresence>
             <NavButton
-              href="/experts"
+              href="/skills"
               icon={<Compass className="h-4 w-4" />}
-              label="探索"
+              label="Skills商店"
               collapsed={collapsed}
-              badge="New"
             />
             <NavButton
               href="/consult"

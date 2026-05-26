@@ -17,6 +17,7 @@ import { RoleModule } from './modules/role/role.module';
 import { PermissionModule } from './modules/permission/permission.module';
 import { ModelConfigModule } from './modules/model-config/model-config.module';
 import { DifyModule } from './modules/dify/dify.module';
+import { SkillModule } from './modules/skill/skill.module';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -36,6 +37,7 @@ import { DifyModule } from './modules/dify/dify.module';
     UploadModule,
     ModelConfigModule,
     DifyModule,
+    SkillModule,
   ],
   providers: [
     {

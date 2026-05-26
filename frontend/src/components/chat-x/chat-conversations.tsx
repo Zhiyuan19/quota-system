@@ -32,7 +32,7 @@ export function ChatConversations() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
 
-  const { data, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage } =
+  const { data, isLoading, isError, fetchNextPage, hasNextPage, isFetchingNextPage } =
     useConversations();
   const updateMutation = useUpdateConversation();
   const deleteMutation = useDeleteConversation();
@@ -187,6 +187,14 @@ export function ChatConversations() {
       }
     },
   });
+
+  if (isError) {
+    return (
+      <div className="px-2 py-4 text-center text-xs text-destructive">
+        加载失败，请刷新页面重试
+      </div>
+    );
+  }
 
   if (isLoading) {
     return (

@@ -8,16 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { preview_transcribed_text, generate_content, clean_transcript } from "@/lib/api/consult";
-import { sendChatMessage } from "@/lib/api/chat";
-import { conversationsApi } from "@/lib/api/conversations";
-import { modelConfigsApi } from "@/lib/api/model-configs";
-import type { ModelConfig } from "@/types/model-config";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-} from "@/components/ui/select";
 import ReactMarkdown from "react-markdown";
 import { Transformer } from "markmap-lib";
 import { Markmap, globalCSS } from "markmap-view";
@@ -79,49 +69,10 @@ function PreviewInner() {
   const [tabLoading, setTabLoading] = useState<Record<string, boolean>>({});
   const loadedTabs = useRef<Set<string>>(new Set());
 
-  // Chat tab state
-  const [chatConversationId, setChatConversationId] = useState<string | null>(null);
+  // Chat tab state — local only, no backend conversation created
   const [chatMessages, setChatMessages] = useState<ChatMsg[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatSending, setChatSending] = useState(false);
-  const chatAbortRef = useRef<AbortController | null>(null);
-
-  // Model config state
-  const [modelConfigs, setModelConfigs] = useState<ModelConfig[]>([]);
-  const [selectedModelId, setSelectedModelId] = useState<string>("");
-
-  // Lazy init model configs when chat tab is activated
-  useEffect(() => {
-    if (activeTab !== "chat") return;
-    (async () => {
-      try {
-        let configs = await modelConfigsApi.list();
-        if (!Array.isArray(configs)) configs = [];
-
-        // Auto-create default Qwen3 config if none exist
-        if (configs.length === 0) {
-          const llmUrl =
-            process.env.NEXT_PUBLIC_LLM_URL || "http://172.16.56.85:8001";
-          const created = await modelConfigsApi.create({
-            name: "Qwen3-35B-A3B (默认)",
-            provider: "openai",
-            model: "Qwen3.6-35B-A3B",
-            baseUrl: llmUrl,
-            isDefault: true,
-          });
-          configs = [created];
-        }
-
-        setModelConfigs(configs);
-        // Use the first config (or the newly created one) as default
-        if (configs.length > 0 && !selectedModelId) {
-          setSelectedModelId(configs[0].id);
-        }
-      } catch {
-        // Silently fail — user can still chat if backend handles model
-      }
-    })();
-  }, [activeTab, selectedModelId]);
 
   // Fetch preview content
   useEffect(() => {
@@ -261,7 +212,7 @@ function PreviewInner() {
     }
   }, [htmlContent, cleanedText]);
 
-  // Chat send handler
+  // Chat send handler — local-only, no backend conversation created
   const handleChatSend = useCallback(async () => {
     const input = chatInput.trim();
     if (!input || chatSending) return;
@@ -277,65 +228,48 @@ function PreviewInner() {
     setChatMessages((prev) => [...prev, userMsg, aiMsg]);
 
     try {
-      // Create conversation on first message
-      let convId = chatConversationId;
-      if (!convId) {
-        const conv = await conversationsApi.create({
-          title: `文档问答 - ${decodeURIComponent(filename)}`,
-        });
-        convId = conv.id;
-        setChatConversationId(convId);
+      const resp = await fetch("/api/agent/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: input },
+          ],
+          temperature: 0.3,
+          max_tokens: 4096,
+        }),
+      });
+
+      if (!resp.ok) {
+        throw new Error(`请求失败: ${resp.status}`);
       }
 
-      const controller = new AbortController();
-      chatAbortRef.current = controller;
+      const data = await resp.json();
+      const reply = data?.choices?.[0]?.message?.content || "";
 
-      await sendChatMessage(
-        {
-          conversationId: convId,
-          content: fullContent,
-          modelConfigId: selectedModelId || undefined,
-        },
-        {
-          onContent: (chunk) => {
-            setChatMessages((prev) => {
-              const lastIdx = prev.length - 1;
-              if (lastIdx < 0 || prev[lastIdx].role !== "assistant") return prev;
-              return prev.map((msg, i) =>
-                i === lastIdx ? { ...msg, content: msg.content + chunk } : msg
-              );
-            });
-          },
-          onMeta: () => {},
-          onError: (err) => {
-            toast.error(err || "发送失败");
-            setChatMessages((prev) => {
-              const next = [...prev];
-              const last = next[next.length - 1];
-              if (last && last.role === "assistant" && !last.content) {
-                last.content = "（发送失败）";
-              }
-              return [...next];
-            });
-          },
-          onDone: () => {},
-        },
-        controller.signal
-      );
-    } catch {
-      // Aborted or network error
+      setChatMessages((prev) => {
+        const next = [...prev];
+        const last = next[next.length - 1];
+        if (last && last.role === "assistant") {
+          last.content = reply;
+        }
+        return next;
+      });
+    } catch (error: unknown) {
+      const errMsg = (error as Error)?.message || "发送失败";
+      setChatMessages((prev) => {
+        const next = [...prev];
+        const last = next[next.length - 1];
+        if (last && last.role === "assistant" && !last.content) {
+          last.content = `（${errMsg}）`;
+        }
+        return next;
+      });
     } finally {
       setChatSending(false);
-      chatAbortRef.current = null;
     }
-  }, [chatInput, chatSending, rawText, chatConversationId, filename, selectedModelId]);
-
-  // Cleanup chat stream on unmount
-  useEffect(() => {
-    return () => {
-      chatAbortRef.current?.abort();
-    };
-  }, []);
+  }, [chatInput, chatSending, rawText]);
 
   // ==================== Render ====================
 
@@ -484,9 +418,6 @@ function PreviewInner() {
                     onInputChange={setChatInput}
                     onSend={handleChatSend}
                     sending={chatSending}
-                    modelConfigs={modelConfigs}
-                    selectedModelId={selectedModelId}
-                    onModelChange={setSelectedModelId}
                   />
                 </TabsContent>
               </div>
@@ -741,18 +672,12 @@ function ChatTab({
   onInputChange,
   onSend,
   sending,
-  modelConfigs,
-  selectedModelId,
-  onModelChange,
 }: {
   messages: ChatMsg[];
   inputValue: string;
   onInputChange: (v: string) => void;
   onSend: () => void;
   sending: boolean;
-  modelConfigs: ModelConfig[];
-  selectedModelId: string;
-  onModelChange: (id: string) => void;
 }) {
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -783,9 +708,6 @@ function ChatTab({
           onSend={onSend}
           sending={sending}
           onKeyDown={handleKeyDown}
-          modelConfigs={modelConfigs}
-          selectedModelId={selectedModelId}
-          onModelChange={onModelChange}
         />
       </div>
     );
@@ -807,9 +729,6 @@ function ChatTab({
         onSend={onSend}
         sending={sending}
         onKeyDown={handleKeyDown}
-        modelConfigs={modelConfigs}
-        selectedModelId={selectedModelId}
-        onModelChange={onModelChange}
       />
     </div>
   );
@@ -858,18 +777,12 @@ function ChatInputBox({
   onSend,
   sending,
   onKeyDown,
-  modelConfigs,
-  selectedModelId,
-  onModelChange,
 }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
   sending: boolean;
   onKeyDown: (e: React.KeyboardEvent) => void;
-  modelConfigs: ModelConfig[];
-  selectedModelId: string;
-  onModelChange: (id: string) => void;
 }) {
   return (
     <div className="flex items-end gap-2 border-t pt-3">
@@ -882,39 +795,18 @@ function ChatInputBox({
         className="min-h-0 resize-none text-sm"
         disabled={sending}
       />
-      <div className="flex shrink-0 flex-col items-center gap-1">
-        {modelConfigs.length > 0 && (
-          <Select value={selectedModelId} onValueChange={onModelChange}>
-            <SelectTrigger className="h-7 w-7 justify-center border-none bg-transparent p-0 text-muted-foreground hover:bg-muted hover:text-foreground focus:ring-0 [&>svg:last-child]:hidden">
-              <Sparkles className="h-3.5 w-3.5" />
-            </SelectTrigger>
-            <SelectContent>
-              {modelConfigs.map((config) => (
-                <SelectItem key={config.id} value={config.id}>
-                  <div className="flex items-center gap-2">
-                    <span>{config.model}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {config.name}
-                    </span>
-                  </div>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+      <Button
+        size="sm"
+        onClick={onSend}
+        disabled={!value.trim() || sending}
+        className="shrink-0"
+      >
+        {sending ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <Send className="h-4 w-4" />
         )}
-        <Button
-          size="sm"
-          onClick={onSend}
-          disabled={!value.trim() || sending}
-          className="shrink-0"
-        >
-          {sending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Send className="h-4 w-4" />
-          )}
-        </Button>
-      </div>
+      </Button>
     </div>
   );
 }

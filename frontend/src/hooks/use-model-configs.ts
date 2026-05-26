@@ -27,6 +27,8 @@ export function useModelConfigs() {
   return useQuery({
     queryKey: QUERY_KEYS.configs,
     queryFn: modelConfigsApi.list,
+    staleTime: 1000 * 30, // 30s 后视为过期，回首页时自动刷新
+    gcTime: 1000 * 60 * 30, // 30 分钟内不回收缓存，避免页面切换后数据丢失
   });
 }
 

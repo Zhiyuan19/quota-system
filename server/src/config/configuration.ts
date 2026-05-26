@@ -63,4 +63,8 @@ export default () => ({
      */
     insecureTLS: process.env.DIFY_INSECURE_TLS === 'true',
   },
+
+  searchEngine: {
+    baseUrl: process.env.SEARCH_ENGINE_URL || 'http://172.16.52.11:8881',
+  },
 });

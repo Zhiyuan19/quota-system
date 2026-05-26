@@ -94,11 +94,23 @@ export interface SSECitationsEvent {
   citations: Record<string, CitationPayload>;
 }
 
+export interface SSEToolCallEvent {
+  type: "tool_call";
+  toolCall: { id: string; name: string; arguments: string };
+}
+
+export interface SSEToolResultEvent {
+  type: "tool_result";
+  toolResult: { name: string; content: string };
+}
+
 export type SSEEvent =
   | SSEMetaEvent
   | SSEReasoningEvent
   | SSEContentEvent
   | SSECitationsEvent
+  | SSEToolCallEvent
+  | SSEToolResultEvent
   | SSEErrorEvent;
 
 export interface Expert {

@@ -5,6 +5,7 @@ import {
   LLMProvider,
   LLMProviderConfig,
   LLMStreamChunk,
+  SyncChatResult,
 } from './llm.interface';
 
 export class DoubaoProvider implements LLMProvider {
@@ -147,7 +148,7 @@ export class DoubaoProvider implements LLMProvider {
   async chatSync(
     messages: ChatMessage[],
     options?: ChatOptions,
-  ): Promise<string> {
+  ): Promise<SyncChatResult> {
     const response = await fetch(`${this.baseUrl}/responses`, {
       method: 'POST',
       headers: {
@@ -186,7 +187,7 @@ export class DoubaoProvider implements LLMProvider {
           for (const content of item.content) {
             if (content.type === 'output_text' && typeof content.text === 'string') {
               const text = content.text.trim();
-              if (text) return text;
+              if (text) return { content: text };
             }
           }
         }
@@ -202,11 +203,11 @@ export class DoubaoProvider implements LLMProvider {
           .map((part: { text?: string }) => part?.text || '')
           .join('')
           .trim();
-        if (text) return text;
+        if (text) return { content: text };
       }
     }
 
-    return '';
+    return { content: '' };
   }
 
   private formatInput(messages: ChatMessage[]) {

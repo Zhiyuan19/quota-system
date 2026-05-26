@@ -8,6 +8,8 @@ export interface SSECallbacks {
   onReasoning?: (chunk: string) => void;
   onContent: (chunk: string) => void;
   onCitations?: (citations: Record<string, CitationPayload>) => void;
+  onToolCall?: (toolCall: { id: string; name: string; arguments: string }) => void;
+  onToolResult?: (toolResult: { name: string; content: string }) => void;
   onError: (error: string) => void;
   onDone: () => void;
 }
@@ -96,6 +98,12 @@ export async function sendChatMessage(
           case "citations":
             callbacks.onCitations?.(event.citations);
             break;
+          case "tool_call":
+            callbacks.onToolCall?.(event.toolCall);
+            break;
+          case "tool_result":
+            callbacks.onToolResult?.(event.toolResult);
+            break;
           case "error":
             callbacks.onError(event.error);
             return;
@@ -181,6 +189,12 @@ export async function regenerateChat(
             break;
           case "citations":
             callbacks.onCitations?.(event.citations);
+            break;
+          case "tool_call":
+            callbacks.onToolCall?.(event.toolCall);
+            break;
+          case "tool_result":
+            callbacks.onToolResult?.(event.toolResult);
             break;
           case "error":
             callbacks.onError(event.error);

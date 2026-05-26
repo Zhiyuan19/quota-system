@@ -130,7 +130,7 @@ describe('ChatService', () => {
         yield { type: 'content', content: 'Hello' };
         yield { type: 'content', content: ' World' };
       });
-      mockLLMProvider.chatSync.mockResolvedValue('测试对话');
+      mockLLMProvider.chatSync.mockResolvedValue({ content: '测试对话' });
 
       const events = await collectStream(
         service.sendMessage('user-id-123', { content: 'Hi' }),
@@ -156,7 +156,7 @@ describe('ChatService', () => {
       mockLLMProvider.chat.mockImplementation(async function* () {
         yield { type: 'content', content: 'Response' };
       });
-      mockLLMProvider.chatSync.mockResolvedValue('标题');
+      mockLLMProvider.chatSync.mockResolvedValue({ content: '标题' });
 
       await collectStream(
         service.sendMessage('user-id-123', {
@@ -183,7 +183,7 @@ describe('ChatService', () => {
       mockLLMProvider.chat.mockImplementation(async function* () {
         yield { type: 'content', content: 'Response' };
       });
-      mockLLMProvider.chatSync.mockResolvedValue('标题');
+      mockLLMProvider.chatSync.mockResolvedValue({ content: '标题' });
 
       await collectStream(
         service.sendMessage('user-id-123', { content: 'Hi' }),
@@ -280,7 +280,7 @@ describe('ChatService', () => {
       mockLLMProvider.chat.mockImplementation(async function* () {
         yield { type: 'content', content: 'Response' };
       });
-      mockLLMProvider.chatSync.mockResolvedValue('标题');
+      mockLLMProvider.chatSync.mockResolvedValue({ content: '标题' });
 
       await collectStream(
         service.sendMessage('user-id-123', {
@@ -312,7 +312,7 @@ describe('ChatService', () => {
         yield { type: 'content', content: 'chunk2' };
         yield { type: 'content', content: 'chunk3' };
       });
-      mockLLMProvider.chatSync.mockResolvedValue('标题');
+      mockLLMProvider.chatSync.mockResolvedValue({ content: '标题' });
 
       const events = await collectStream(
         service.sendMessage('user-id-123', { content: 'Hi' }),
@@ -336,7 +336,7 @@ describe('ChatService', () => {
         yield { type: 'content', content: 'Answer' };
         yield { type: 'reasoning', content: 'step2' };
       });
-      mockLLMProvider.chatSync.mockResolvedValue('标题');
+      mockLLMProvider.chatSync.mockResolvedValue({ content: '标题' });
 
       const events = await collectStream(
         service.sendMessage('user-id-123', { content: 'Hi' }),
@@ -394,7 +394,7 @@ describe('ChatService', () => {
         };
         yield { type: 'content', content: 'Hi' };
       });
-      mockLLMProvider.chatSync.mockResolvedValue('标题');
+      mockLLMProvider.chatSync.mockResolvedValue({ content: '标题' });
 
       await collectStream(
         service.sendMessage('user-id-123', { content: 'Hi' }),
@@ -528,7 +528,7 @@ describe('ChatService', () => {
       mockLLMProvider.chat.mockImplementation(async function* () {
         yield { type: 'content', content: 'Response' };
       });
-      mockLLMProvider.chatSync.mockResolvedValue('AI对话');
+      mockLLMProvider.chatSync.mockResolvedValue({ content: 'AI对话' });
 
       await collectStream(
         service.sendMessage('user-id-123', { content: 'Hello' }),

@@ -241,7 +241,7 @@ describe('TeleChatProvider', () => {
         { role: 'user', content: 'Hello' },
       ]);
 
-      expect(result).toBe('Complete response');
+      expect(result.content).toBe('Complete response');
 
       const writtenBody = mockRequest.write.mock.calls[0][0];
       const parsed = JSON.parse(writtenBody);

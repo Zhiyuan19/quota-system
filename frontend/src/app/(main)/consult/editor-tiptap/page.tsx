@@ -22,18 +22,17 @@ import {
   Loader2,
   ListTree,
   MessageSquare,
-  Send,
   ChevronLeft,
   ChevronRight,
   Lock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { useDocumentOutline, useCallModel } from "@/hooks/use-consult";
+import { useDocumentOutline } from "@/hooks/use-consult";
 import { useAuth } from "@/hooks/use-auth";
+import { useAgent } from "@/hooks/use-agent";
 import {
   get_project,
   update_document_section,
@@ -42,6 +41,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import CustomHeading from "@/components/consult/editor/TipTapHeadingExtension";
 import TipTapToolbar from "@/components/consult/editor/TipTapToolbar";
+import AgentChat from "@/components/consult/editor/AgentChat";
 
 import { catalogToTipTapJSON } from "@/lib/tiptap-convert";
 import { exportToWord } from "@/lib/word-export";
@@ -89,8 +89,6 @@ export default function TipTapEditorPage() {
   const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("toc");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [aiInput, setAiInput] = useState("");
-  const [aiResponse, setAiResponse] = useState("");
 
   // Auto-save state
   const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
@@ -109,9 +107,6 @@ export default function TipTapEditorPage() {
   const { data: outlineData, isLoading: outlineLoading } = useDocumentOutline(
     outlineId || undefined
   );
-
-  // AI
-  const callModel = useCallModel();
 
   // Parse catalog + article title from API response
   const { articleTitle, catalog, updatedAt: initialUpdatedAt } = useMemo(
@@ -185,12 +180,12 @@ export default function TipTapEditorPage() {
     }
   }, [editor, outlineLoading, catalog, articleTitle]);
 
-  // Apply visual locking styles to sections assigned to other users
+  // Apply visual locking styles to sections assigned to other users.
+  // Listens on editor "update" event so DOM is guaranteed rendered.
   useEffect(() => {
     if (!editor || !username || catalog.length === 0) return;
 
-    // Wait for TipTap to finish rendering content into DOM
-    const timer = setTimeout(() => {
+    const applyLockStyles = () => {
       const dom = editor.view.dom;
 
       // Build a flat map of sectionId → assignee from catalog
@@ -203,6 +198,14 @@ export default function TipTapEditorPage() {
         });
       };
       walk(catalog);
+
+      // Remove all existing lock styles first (clean slate for re-apply)
+      dom.querySelectorAll(".locked-section-heading").forEach((el) => {
+        el.classList.remove("locked-section-heading");
+      });
+      dom.querySelectorAll(".locked-section-content").forEach((el) => {
+        el.classList.remove("locked-section-content");
+      });
 
       // Find all heading elements with data-section-id
       const headings = dom.querySelectorAll<HTMLElement>(
@@ -224,9 +227,17 @@ export default function TipTapEditorPage() {
           }
         }
       });
-    }, 150);
+    };
 
-    return () => clearTimeout(timer);
+    // Apply on document changes only — skip pure selection moves (cursor clicks)
+    const handleTransaction = (props: { transaction: { docChanged: boolean } }) => {
+      if (props.transaction.docChanged) applyLockStyles();
+    };
+    editor.on("transaction", handleTransaction);
+
+    return () => {
+      editor.off("transaction", handleTransaction);
+    };
   }, [editor, username, catalog]);
 
   // Extract section contents for diff-based auto-save
@@ -475,25 +486,27 @@ export default function TipTapEditorPage() {
     [editor]
   );
 
-  // AI
-  const handleAskAI = useCallback(async () => {
-    if (!aiInput.trim()) return;
-    setAiResponse("");
-    const question = aiInput;
-    setAiInput("");
-    try {
-      const result = await callModel.mutateAsync({
-        message: question,
-      });
-      if (result.success && result.answer) {
-        setAiResponse(result.answer);
-      } else {
-        setAiResponse("抱歉，AI暂时无法回答您的问题。");
-      }
-    } catch {
-      setAiResponse("请求失败，请稍后重试。");
-    }
-  }, [aiInput, callModel]);
+  // Agent
+  const agentCatalog = useMemo(
+    () =>
+      catalog.map((item) => ({
+        id: String(item.id),
+        level: item.level,
+        title: item.title || "",
+        assignee: typeof item.assignee === "string" ? item.assignee : "",
+      })),
+    [catalog]
+  );
+
+  const agent = useAgent({
+    editor,
+    catalog: agentCatalog,
+    outlineId,
+    datasetId,
+    projectId: projectId ? String(projectId) : null,
+    docTitle: docTitle || articleTitle,
+    username,
+  });
 
   // Export
   const handleExport = useCallback(async () => {
@@ -773,52 +786,15 @@ export default function TipTapEditorPage() {
                     )}
 
                     {sidebarTab === "ai" && (
-                      <div className="flex h-full flex-col">
-                        <div className="flex-1 overflow-auto">
-                          {callModel.isPending && (
-                            <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                              AI正在思考...
-                            </div>
-                          )}
-                          {aiResponse && !callModel.isPending && (
-                            <div className="rounded-lg bg-muted p-3 text-xs leading-relaxed whitespace-pre-wrap">
-                              {aiResponse}
-                            </div>
-                          )}
-                          {!callModel.isPending && !aiResponse && (
-                            <p className="py-8 text-center text-xs text-muted-foreground">
-                              向AI助手提问，获取写作建议
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="mt-3 flex gap-2 border-t pt-3">
-                          <Textarea
-                            value={aiInput}
-                            onChange={(e) => setAiInput(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" && !e.shiftKey) {
-                                e.preventDefault();
-                                handleAskAI();
-                              }
-                            }}
-                            placeholder="输入问题..."
-                            className="min-h-[60px] flex-1 resize-none text-xs"
-                            disabled={callModel.isPending}
-                          />
-                          <Button
-                            size="icon"
-                            className="h-8 w-8 shrink-0"
-                            disabled={
-                              !aiInput.trim() || callModel.isPending
-                            }
-                            onClick={handleAskAI}
-                          >
-                            <Send className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </div>
+                      <AgentChat
+                        messages={agent.messages}
+                        pendingEdits={agent.pendingEdits}
+                        isRunning={agent.isRunning}
+                        onSendMessage={agent.sendMessage}
+                        onAcceptEdit={agent.acceptEdit}
+                        onRejectEdit={agent.rejectEdit}
+                        onClear={agent.clearMessages}
+                      />
                     )}
                   </div>
                 </div>

@@ -5,6 +5,9 @@ import {
   LLMProvider,
   LLMProviderConfig,
   LLMStreamChunk,
+  SyncChatResult,
+  ToolCall,
+  ToolDefinition,
 } from './llm.interface';
 
 export class OpenAIProvider implements LLMProvider {
@@ -23,19 +26,25 @@ export class OpenAIProvider implements LLMProvider {
     messages: ChatMessage[],
     options?: ChatOptions,
   ): AsyncIterable<LLMStreamChunk> {
+    const body: Record<string, unknown> = {
+      model: options?.model || this.defaultModel,
+      messages: this.formatMessages(messages),
+      temperature: options?.temperature ?? 0.7,
+      max_tokens: options?.maxTokens,
+      stream: true,
+    };
+    if (options?.tools?.length) {
+      body.tools = this.formatTools(options.tools);
+      body.tool_choice = options.tool_choice ?? 'auto';
+    }
+
     const response = await fetch(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${this.apiKey}`,
       },
-      body: JSON.stringify({
-        model: options?.model || this.defaultModel,
-        messages: this.formatMessages(messages),
-        temperature: options?.temperature ?? 0.7,
-        max_tokens: options?.maxTokens,
-        stream: true,
-      }),
+      body: JSON.stringify(body),
     });
 
     if (!response.ok) {
@@ -51,6 +60,7 @@ export class OpenAIProvider implements LLMProvider {
 
     const decoder = new TextDecoder();
     let buffer = '';
+    const toolCallAccumulators = new Map<number, ToolCall>();
 
     while (true) {
       const { done, value } = await reader.read();
@@ -63,13 +73,34 @@ export class OpenAIProvider implements LLMProvider {
       for (const line of lines) {
         if (line.startsWith('data: ')) {
           const data = line.slice(6);
-          if (data === '[DONE]') return;
+          if (data === '[DONE]') break;
 
           try {
             const json = JSON.parse(data);
-            const content = json.choices?.[0]?.delta?.content;
-            if (content) {
-              yield { type: 'content', content };
+            const delta = json.choices?.[0]?.delta;
+            if (!delta) continue;
+
+            if (delta.content) {
+              yield { type: 'content', content: delta.content };
+            }
+
+            if (delta.tool_calls) {
+              for (const tc of delta.tool_calls) {
+                let acc = toolCallAccumulators.get(tc.index);
+                if (!acc) {
+                  acc = {
+                    id: tc.id || '',
+                    type: 'function',
+                    function: { name: tc.function?.name || '', arguments: '' },
+                  };
+                  toolCallAccumulators.set(tc.index, acc);
+                }
+                if (tc.id) acc.id = tc.id;
+                if (tc.function?.name) acc.function.name = tc.function.name;
+                if (tc.function?.arguments) {
+                  acc.function.arguments += tc.function.arguments;
+                }
+              }
             }
           } catch {
             // Skip invalid JSON
@@ -77,25 +108,39 @@ export class OpenAIProvider implements LLMProvider {
         }
       }
     }
+
+    // Yield accumulated tool calls
+    if (toolCallAccumulators.size > 0) {
+      const sorted = [...toolCallAccumulators.entries()].sort(([a], [b]) => a - b);
+      for (const [, tc] of sorted) {
+        yield { type: 'tool_call', toolCall: tc };
+      }
+    }
   }
 
   async chatSync(
     messages: ChatMessage[],
     options?: ChatOptions,
-  ): Promise<string> {
+  ): Promise<SyncChatResult> {
+    const body: Record<string, unknown> = {
+      model: options?.model || this.defaultModel,
+      messages: this.formatMessages(messages),
+      temperature: options?.temperature ?? 0.7,
+      max_tokens: options?.maxTokens,
+      stream: false,
+    };
+    if (options?.tools?.length) {
+      body.tools = this.formatTools(options.tools);
+      body.tool_choice = options.tool_choice ?? 'auto';
+    }
+
     const response = await fetch(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${this.apiKey}`,
       },
-      body: JSON.stringify({
-        model: options?.model || this.defaultModel,
-        messages: this.formatMessages(messages),
-        temperature: options?.temperature ?? 0.7,
-        max_tokens: options?.maxTokens,
-        stream: false,
-      }),
+      body: JSON.stringify(body),
     });
 
     if (!response.ok) {
@@ -105,11 +150,40 @@ export class OpenAIProvider implements LLMProvider {
     }
 
     const json = await response.json();
-    return json.choices?.[0]?.message?.content || '';
+    const message = json.choices?.[0]?.message;
+    return {
+      content: message?.content || '',
+      tool_calls: message?.tool_calls?.length ? message.tool_calls : undefined,
+    };
+  }
+
+  private formatTools(tools: ToolDefinition[]) {
+    return tools.map((tool) => ({
+      type: 'function',
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      },
+    }));
   }
 
   private formatMessages(messages: ChatMessage[]) {
     return messages.map((msg) => {
+      if (msg.role === 'tool') {
+        return {
+          role: 'tool',
+          tool_call_id: msg.tool_call_id,
+          content: msg.content,
+        };
+      }
+      if (msg.role === 'assistant' && msg.tool_calls?.length) {
+        return {
+          role: 'assistant',
+          content: msg.content || null,
+          tool_calls: msg.tool_calls,
+        };
+      }
       if (msg.images?.length) {
         return {
           role: msg.role,

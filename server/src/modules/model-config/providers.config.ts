@@ -77,7 +77,7 @@ export const PROVIDERS: ProviderInfo[] = [
   {
     id: 'custom',
     name: '自定义 (OpenAI 兼容)',
-    requiresApiKey: false,
+    requiresApiKey: true,
     requiresBaseUrl: true,
     extraFields: [],
     popularModels: [],

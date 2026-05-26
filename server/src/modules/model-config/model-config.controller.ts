@@ -81,7 +81,7 @@ export class ModelConfigController {
     try {
       const config = await this.modelConfigService.findByIdWithDecrypted(user.sub, id);
       const provider = this.llmFactory.create(config);
-      const response = await provider.chatSync(
+      const { content: response } = await provider.chatSync(
         [{ role: 'user', content: 'Hi' }],
         { maxTokens: 10 },
       );

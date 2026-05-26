@@ -83,6 +83,32 @@ const systemExperts = [
   },
 ];
 
+const systemSkills = [
+  {
+    name: '网页搜索',
+    description: '通过搜索引擎检索互联网上的公开信息',
+    category: '检索',
+    instruction:
+      '当用户需要最新信息、实时数据或知识库中没有的内容时，调用网页搜索工具查询互联网，并基于搜索结果回答。',
+    toolDefinition: {
+      name: 'webSearch',
+      description: '搜索互联网上的公开信息',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '搜索关键词或问题' },
+          maxResults: { type: 'number', description: '最大返回结果数，默认 5' },
+        },
+        required: ['query'],
+      },
+    },
+    handlerType: 'web_search',
+    handlerConfig: null,
+    icon: '🌐',
+    isPublic: true,
+  },
+];
+
 async function main() {
   console.log('Seeding permissions...');
   for (const permission of permissions) {
@@ -156,6 +182,18 @@ async function main() {
       },
       create: expert,
     });
+  }
+
+  console.log('Seeding system skills...');
+  for (const skill of systemSkills) {
+    const existing = await prisma.skill.findFirst({
+      where: { name: skill.name, creatorId: null },
+    });
+    if (!existing) {
+      await prisma.skill.create({
+        data: { ...skill, creatorId: null } as any,
+      });
+    }
   }
 
   console.log('Seeding users and user-role associations...');
