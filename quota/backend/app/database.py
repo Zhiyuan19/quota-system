@@ -58,4 +58,14 @@ async def init_db():
                         "UPDATE equipment_mappings SET conditions = '{\"grade\": \"' || grade || '\"}' "
                         "WHERE grade IS NOT NULL AND grade != ''"
                     ))
+            # 简化路由器安装步骤名称：去掉多余的 (厂家调测)/(工程队调测) 后缀
+            if "equipment_mappings" in tables:
+                conn.execute(text(
+                    "UPDATE equipment_mappings SET process_name='路由器机箱安装' "
+                    "WHERE equipment_type='router' AND quota_no='TSY3-022' AND step_type='install'"
+                ))
+                conn.execute(text(
+                    "UPDATE equipment_mappings SET process_name='路由器接口板安装' "
+                    "WHERE equipment_type='router' AND quota_no='TSY3-023' AND step_type='install'"
+                ))
         await conn.run_sync(_migrate)

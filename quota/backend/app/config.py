@@ -21,11 +21,12 @@ DATABASE_URL = f"sqlite+aiosqlite:///{DATA_DIR}/quota.db"
 
 JWT_SECRET = os.environ.get("JWT_SECRET", "dev-jwt-secret-key")
 JWT_ALGORITHM = "HS256"
-JWT_EXPIRATION_HOURS = 24
+JWT_EXPIRATION_HOURS = 8760  # 365 days - 开发环境长期有效
 
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "")
 LLM_MODEL = os.environ.get("LLM_MODEL", "deepseek-v4-flash")
+LLM_SUPPORTS_REASONING = os.environ.get("LLM_SUPPORTS_REASONING", "true").lower() in ("true", "1", "yes")
 LLM_MATCH_ENABLED = True
 
 UPLOAD_DIR = DATA_DIR / "uploads"

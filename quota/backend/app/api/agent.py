@@ -1,6 +1,7 @@
 """
 Agent 聊天 API — 上传装架图 → 交互式确认 → 生成预算
 """
+import asyncio
 import json
 import traceback
 from pathlib import Path
@@ -30,6 +31,19 @@ from app.agent.classifier import initial_classify
 router = APIRouter(prefix="/api/agent", tags=["Agent 预算助手"])
 
 
+async def _background_analysis(session_id: int, user_id: int, prompt: str):
+    """后台分析任务：创建独立 DB session，运行 agent 分析"""
+    from app.database import async_session
+    async with async_session() as db:
+        try:
+            await run_agent_turn(session_id, prompt, db)
+        except Exception as e:
+            print(f"[background_analysis] Error: {e}")
+            traceback.print_exc()
+        finally:
+            await db.close()
+
+
 @router.post("/sessions", response_model=AgentSessionOut)
 async def create_session(
     file: UploadFile = File(...),
@@ -51,50 +65,12 @@ async def create_session(
     except Exception:
         project_name = "未命名项目"
 
-    # 调 RackParser 提取设备+耗材
-    try:
-        from app.scripts.generate_budget import RackParser
-        parser = RackParser(str(file_path))
-        equipments = parser.get_equipment()
-        materials = parser.get_materials()
-        # 初始分类（仅基于设备名称，不拼 spec 以免其他列干扰关键词）
-        for eq in equipments:
-            cls = initial_classify(eq["name"])
-            if cls:
-                eq["equipment_type"] = cls[0]
-                eq["grade"] = cls[1]
-    except Exception as e:
-        raise HTTPException(400, f"解析装架图失败: {e}\n{traceback.format_exc()}")
-
-    if not equipments:
-        raise HTTPException(400, "未从装架图中提取到任何设备")
-
     pid = project_id if project_id > 0 else None
     session = await start_agent_session(
         user_id=user.id,
         project_name=project_name,
-        equipment_raw=[
-            {
-                "name": e["name"],
-                "spec": e.get("spec", ""),
-                "quantity": e.get("quantity", 1),
-                "unit": e.get("unit", "台"),
-                "category": e.get("category", ""),
-                "room": e.get("room", ""),
-                "equipment_type": e.get("equipment_type", ""),
-                "grade": e.get("grade", ""),
-            }
-            for e in equipments
-        ],
-        materials_raw=[
-            {
-                "type": m.get("type", ""),
-                "spec": m.get("spec", ""),
-                "quantity": m.get("quantity", 1),
-                "unit": m.get("unit", ""),
-            }
-            for m in materials
-        ],
+        equipment_raw=[],
+        materials_raw=[],
         db_session=db,
         project_id=pid,
     )
@@ -221,6 +197,55 @@ async def confirm_equipment(
     return {"ok": True, "status": "generating"}
 
 
+class SyncEditableRequest(BaseModel):
+    items: list[dict]
+
+
+@router.post("/sessions/{session_id}/sync-editable")
+async def sync_editable(
+    session_id: int,
+    req: SyncEditableRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """同步前端表格编辑到后端（不修改状态）"""
+    result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+
+    from sqlalchemy.orm.attributes import flag_modified
+    raw = session.equipment_raw or []
+    confirmed = list(session.equipment_confirmed or [])
+
+    for entry in req.items:
+        idx = entry.get("index")
+        if idx is None or idx < 0 or idx >= len(raw):
+            continue
+        if idx < len(confirmed) and confirmed[idx]:
+            item = dict(confirmed[idx])
+        else:
+            item = dict(raw[idx])
+        for field in ("room", "equipment_type", "grade", "purchase_status", "include_in_budget", "board_total"):
+            if field in entry:
+                item[field] = entry[field]
+        item["_confirmed"] = True
+        while len(confirmed) <= idx:
+            confirmed.append({})
+        confirmed[idx] = item
+
+    session.equipment_confirmed = confirmed
+    flag_modified(session, "equipment_confirmed")
+    db.add(session)
+    await db.commit()
+    return {"ok": True, "count": len(req.items)}
+
+
 @router.post("/sessions/{session_id}/install-methods")
 async def confirm_install_methods(
     session_id: int,
@@ -248,15 +273,16 @@ async def confirm_install_methods(
             confirmed[item.index]["install_method"] = item.install_method
             confirmed[item.index]["commissioning_method"] = item.commissioning_method or "工程队调测"
 
+    from sqlalchemy.orm.attributes import flag_modified
     session.equipment_confirmed = confirmed
+    flag_modified(session, "equipment_confirmed")
     db.add(session)
     await db.commit()
+    await db.refresh(session)
 
     # debug: verify save
-    fresh = await db.execute(select(AgentSession).where(AgentSession.id == session_id))
-    s2 = fresh.scalar_one()
     print(f"=== install-methods saved (session {session_id}) ===")
-    for i, c in enumerate(s2.equipment_confirmed or []):
+    for i, c in enumerate(session.equipment_confirmed or []):
         print(f"  [{i}] {c.get('name','')[:30] or c.get('name',''):30s} install={c.get('install_method','?'):10s}")
 
     return {"ok": True}
@@ -356,6 +382,10 @@ async def chat(
 
     resp = await run_agent_turn(session_id, req.message, db, install_methods=req.install_methods)
 
+    # 重新加载 session 获取最新 confirmed 数据
+    await db.refresh(session)
+    confirmed_after = session.equipment_confirmed or []
+
     return AgentChatResponse(
         session_id=resp["session_id"],
         role=resp.get("role", "assistant"),
@@ -363,6 +393,8 @@ async def chat(
         need_input=True,
         done=False,
         equipment_list=resp.get("equipment_list", []),
+        equipment_confirmed=confirmed_after,
+        install_methods_updated=resp.get("install_methods_updated", False),
         budget_ready=resp.get("budget_ready", False),
         budget_url=resp.get("budget_url", ""),
     )
