@@ -47,3 +47,32 @@ TeleChat Web 是基于 Next.js App Router 的多模型 AI 聊天前端，覆盖�
 - `TECH_STACK.md`
 - `docs/API.md`
 - `docs/IMPLEMENTATION_PLAN.md`
+
+## Docker 构建
+
+```bash
+docker build -f Dockerfile -t 172.16.52.17:8088/gpdi/telechat-frontend:v1.0.1 .
+```
+
+### 运行
+
+```bash
+docker run -d \
+  --name telechat-frontend \
+  -p 3000:3000 \
+  --env-file .env.production \
+  172.16.52.17:8088/gpdi/telechat-frontend:v1.0.1
+```
+
+### 构建时环境变量
+
+`NEXT_PUBLIC_*` 变量在构建时从 `.env.production` 读取，构建前请先编辑该文件：
+
+| 变量 | 说明 |
+|------|------|
+| `NEXT_PUBLIC_API_URL` | telechat-server API 地址 |
+| `NEXT_PUBLIC_CONSULT_API_URL` | 咨询辅助平台 API 地址 |
+| `NEXT_PUBLIC_SEARCH_ENGINE_URL` | 搜索引擎地址 |
+| `NEXT_PUBLIC_LLM_URL` | 大模型 API 地址 |
+
+参考 `.env.example`。

@@ -6,9 +6,11 @@ import {
   type KnowledgeBaseItem,
 } from "@/components/knowledgebase";
 import { useDifyDatasets } from "@/hooks/use-dify-datasets";
-import { useMemo } from "react";
+import { useMemo, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileOutlined } from "@ant-design/icons";
+import { useAuth } from "@/hooks/use-auth";
+import { get_user_projects, get_user_memberships } from "@/lib/api/consult";
 
 function formatTimestamp(ts: number | undefined): string | undefined {
   if (!ts) return undefined;
@@ -21,6 +23,40 @@ function formatTimestamp(ts: number | undefined): string | undefined {
 
 export default function KnowledgeBasePage() {
   const router = useRouter();
+  const { user } = useAuth();
+  const username = user?.username ?? "";
+
+  // 获取用户参与的所有项目的 dify_dataset_id
+  const [allowedDatasetIds, setAllowedDatasetIds] = useState<Set<string>>(new Set());
+  const [projectLoading, setProjectLoading] = useState(true);
+
+  useEffect(() => {
+    if (!username) {
+      setProjectLoading(false);
+      return;
+    }
+    const fetchProjectDatasetIds = async () => {
+      setProjectLoading(true);
+      try {
+        const [projectsRes, membershipsRes] = await Promise.all([
+          get_user_projects(username),
+          get_user_memberships(username),
+        ]);
+        const ids = new Set<string>();
+        const projects = ((projectsRes as Record<string, unknown>)?.projects ?? []) as Record<string, unknown>[];
+        const memberships = ((membershipsRes as Record<string, unknown>)?.memberships ?? []) as Record<string, unknown>[];
+        for (const p of [...projects, ...memberships]) {
+          if (p.dify_dataset_id) ids.add(String(p.dify_dataset_id));
+        }
+        setAllowedDatasetIds(ids);
+      } catch {
+        setAllowedDatasetIds(new Set());
+      } finally {
+        setProjectLoading(false);
+      }
+    };
+    fetchProjectDatasetIds();
+  }, [username]);
 
   const handleCreateClick = () => {
     // TODO: open create dialog
@@ -33,8 +69,11 @@ export default function KnowledgeBasePage() {
   const { data, isLoading, error } = useDifyDatasets({}, 20);
 
   const items: KnowledgeBaseItem[] = useMemo(() => {
+    if (allowedDatasetIds.size === 0) return [];
     const datasets = data?.pages.flatMap((p) => p.items ?? []) ?? [];
-    return datasets.map((ds) => ({
+    return datasets
+      .filter((ds) => allowedDatasetIds.has(ds.id))
+      .map((ds) => ({
       id: ds.id,
       // 你要求的：卡片名字来自返回值中的 name
       title: ds.name,
@@ -53,12 +92,12 @@ export default function KnowledgeBasePage() {
       author: ds.author_name ?? ds.created_by,
       updatedAt: formatTimestamp(ds.updated_at),
     }));
-  }, [data]);
+  }, [data, allowedDatasetIds]);
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <KnowledgeBaseHeader onCreateClick={handleCreateClick} />
-      {isLoading ? (
+      {isLoading || projectLoading ? (
         <div className="flex flex-1 items-center justify-center px-6 pb-10">
           <p className="text-sm text-muted-foreground">加载中...</p>
         </div>

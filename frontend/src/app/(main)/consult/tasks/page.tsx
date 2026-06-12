@@ -6,6 +6,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  TooltipProvider,
+} from "@/components/ui/tooltip";
+import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -13,12 +19,13 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
+import { useDeleteOutline } from "@/hooks/use-delete-outline";
 import {
   get_user_todos,
   update_todo_member_status,
   get_user_memberships,
   get_project_assignee_sections,
-  delete_document_outline,
+  get_all_assignee_sections,
 } from "@/lib/api/consult";
 
 // ==================== Types ====================
@@ -44,6 +51,10 @@ interface TaskSectionItem {
   article_title?: string;
   created_by?: string;
   updated_at?: string;
+  project_id?: number;
+  project_name?: string;
+  has_content?: boolean;
+  source_type?: "project" | "personal";
   sections?: Array<{ id?: number; title?: string; level?: string; assignee?: string }>;
   [key: string]: unknown;
 }
@@ -93,7 +104,6 @@ export default function TasksPage() {
   const [taskData, setTaskData] = useState<TaskSectionItem[]>([]);
   const [taskLoading, setTaskLoading] = useState(false);
   const [taskPage, setTaskPage] = useState(1);
-  const [deletingTaskId, setDeletingTaskId] = useState<number | null>(null);
   const taskPageSize = 10;
 
   // Detail dialog
@@ -160,17 +170,9 @@ export default function TasksPage() {
       const projectIds = (memberships as Array<Record<string, unknown>>)
         .map((m) => m?.project_id)
         .filter((id) => id !== undefined && id !== null);
-      if (projectIds.length === 0) {
-        setTaskData([]);
-        return;
-      }
-      const sectionsRes = await get_project_assignee_sections(projectIds as Array<string | number>, username);
+      const sectionsRes = await get_all_assignee_sections(projectIds as Array<string | number>, username);
       const body = sectionsRes as Record<string, unknown>;
-      const sections =
-        (Array.isArray(body?.items) ? body.items :
-        Array.isArray(body?.sections) ? body.sections :
-        Array.isArray(body?.data) ? body.data :
-        Array.isArray(sectionsRes) ? sectionsRes : []) as TaskSectionItem[];
+      const sections = (Array.isArray(body?.items) ? body.items : []) as TaskSectionItem[];
       setTaskData(sections);
     } catch {
       setTaskData([]);
@@ -232,22 +234,7 @@ export default function TasksPage() {
 
   // ==================== Task Delete ====================
 
-  const handleDeleteTask = useCallback(
-    async (outlineId: number) => {
-      if (!confirm("确定要删除这篇文章吗？此操作不可撤销。")) return;
-      setDeletingTaskId(outlineId);
-      try {
-        await delete_document_outline(outlineId);
-        toast.success("文章已删除");
-        fetchTasks();
-      } catch {
-        toast.error("删除失败");
-      } finally {
-        setDeletingTaskId(null);
-      }
-    },
-    [fetchTasks]
-  );
+  const { deletingTaskId, handleDeleteTask } = useDeleteOutline(fetchTasks);
 
   // ==================== Pagination ====================
 
@@ -479,7 +466,7 @@ export default function TasksPage() {
           ))}
         </div>
       ) : (
-        <>
+        <TooltipProvider>
           <div className="overflow-x-auto rounded-md border">
             <table className="w-full">
               <thead>
@@ -487,6 +474,7 @@ export default function TasksPage() {
                   <th className="w-16 px-4 py-3">序号</th>
                   <th className="px-4 py-3">任务文章标题</th>
                   <th className="w-36 px-4 py-3">任务创建者</th>
+                  <th className="w-28 px-4 py-3">来源</th>
                   <th className="w-44 px-4 py-3">更新时间</th>
                   <th className="w-24 px-4 py-3 text-center">操作</th>
                 </tr>
@@ -494,41 +482,90 @@ export default function TasksPage() {
               <tbody className="divide-y">
                 {pagedTaskSections.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-12 text-center text-muted-foreground">
+                    <td colSpan={6} className="px-4 py-12 text-center text-muted-foreground">
                       暂无数据
                     </td>
                   </tr>
                 ) : (
-                  pagedTaskSections.map((item, idx) => (
+                  pagedTaskSections.map((item, idx) => {
+                    const hasContent = !!item.has_content;
+                    return (
                     <tr key={String(item.outline_id ?? item.id ?? idx)} className="transition-colors hover:bg-muted/30">
                       <td className="px-4 py-3 text-sm text-muted-foreground">
                         {(taskPage - 1) * taskPageSize + idx + 1}
                       </td>
-                      <td className="max-w-64 truncate px-4 py-3 text-sm font-medium">
-                        {item.article_title || "-"}
+                      <td className="max-w-80 whitespace-normal break-words px-4 py-3 text-sm font-medium">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span
+                            className={`inline-block h-2 w-2 shrink-0 rounded-full ${hasContent ? "bg-green-500" : "bg-amber-500"}`}
+                            title={hasContent ? "有内容" : "仅标题"}
+                          />
+                          <span>{item.article_title || "-"}</span>
+                          {!hasContent && (
+                            <span className="ml-1 shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
+                              待生成内容
+                            </span>
+                          )}
+                        </span>
                       </td>
                       <td className="px-4 py-3 text-sm text-muted-foreground">
                         {item.created_by || "-"}
+                      </td>
+                      <td className="px-4 py-3 text-sm">
+                        {item.source_type === "project" ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400">
+                                项目写作
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              所属项目：{item.project_name || "未知"}
+                            </TooltipContent>
+                          </Tooltip>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+                            个人写作
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-sm text-muted-foreground">
                         {formatDate(item.updated_at)}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <div className="flex items-center justify-center gap-2">
-                          <Button
-                            variant="link"
-                            size="sm"
-                            className="h-auto p-0"
-                            disabled={!item.outline_id && !item.id}
-                            onClick={() => {
-                              const outlineId = item.outline_id || item.id;
-                              if (outlineId) {
-                                router.push(`/consult/editor-tiptap?outlineId=${outlineId}`);
-                              }
-                            }}
-                          >
-                            查看
-                          </Button>
+                          {hasContent ? (
+                            <Button
+                              variant="link"
+                              size="sm"
+                              className="h-auto p-0"
+                              disabled={!item.outline_id && !item.id}
+                              onClick={() => {
+                                const outlineId = item.outline_id || item.id;
+                                if (outlineId) {
+                                  router.push(`/consult/editor-tiptap?outlineId=${outlineId}`);
+                                }
+                              }}
+                            >
+                              查看
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="link"
+                              size="sm"
+                              className="h-auto p-0 text-amber-600"
+                              disabled={!item.outline_id && !item.id}
+                              onClick={() => {
+                                const outlineId = item.outline_id || item.id;
+                                const projectId = item.project_id;
+                                if (outlineId && projectId) {
+                                  router.push(`/consult/new?project_id=${projectId}&outline_id=${outlineId}`);
+                                }
+                              }}
+                            >
+                              继续生成文章
+                            </Button>
+                          )}
                           <Button
                             variant="link"
                             size="sm"
@@ -544,8 +581,8 @@ export default function TasksPage() {
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
+                  );
+                }))}
               </tbody>
             </table>
           </div>
@@ -554,7 +591,7 @@ export default function TasksPage() {
               {renderPagination(taskPage, Math.ceil(taskData.length / taskPageSize), setTaskPage)}
             </div>
           )}
-        </>
+        </TooltipProvider>
       )}
     </div>
   );

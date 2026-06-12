@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import {
   Send,
   Loader2,
@@ -16,6 +16,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { MarkdownContent } from "@/components/chat-x/markdown-content";
 import type { AgentMessage, PendingEdit } from "@/hooks/use-agent";
+import { ReferenceDetailDialog } from "@/components/chat-x/reference-detail-dialog";
+import type { ReferenceEntry, CitationPayload } from "@/lib/chat-reference-tags";
 
 interface AgentChatProps {
   messages: AgentMessage[];
@@ -25,6 +27,7 @@ interface AgentChatProps {
   onAcceptEdit: (pendingId: string) => void;
   onRejectEdit: (pendingId: string) => void;
   onClear: () => void;
+  selectionInfo?: { text: string; from: number; to: number } | null;
 }
 
 // ==================== Diff helpers ====================
@@ -107,6 +110,33 @@ function wordDiff(oldText: string, newText: string): DiffSegment[] {
   return merged;
 }
 
+/**
+ * Split text into segments, isolating [KB{n}] / [WEB{n}] citation markers
+ */
+function splitWithCitations(
+  text: string
+): Array<{ type: "text" | "citation"; value: string; id?: string }> {
+  const parts: Array<{
+    type: "text" | "citation";
+    value: string;
+    id?: string;
+  }> = [];
+  const regex = /(\[(KB|WEB)\d+\])/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push({ type: "text", value: text.slice(lastIndex, match.index) });
+    }
+    parts.push({ type: "citation", value: match[1], id: match[1].slice(1, -1) });
+    lastIndex = match.index + match[1].length;
+  }
+  if (lastIndex < text.length) {
+    parts.push({ type: "text", value: text.slice(lastIndex) });
+  }
+  return parts;
+}
+
 // ==================== Sub-components ====================
 
 function ToolCallBubble({
@@ -122,7 +152,8 @@ function ToolCallBubble({
     getDocumentOutline: "正在查看文章大纲...",
     getSectionContent: "正在读取章节内容...",
     updateSectionContent: "正在生成修改建议...",
-    searchKnowledge: "正在搜索知识库...",
+    searchKnowledge: "正在搜索 Dify 知识库...",
+    searchLlmWiki: "正在搜索 LLM Wiki 知识库...",
   };
 
   let parsedContent = content;
@@ -158,13 +189,60 @@ function EditSuggestionCard({
   edit,
   onAccept,
   onReject,
+  onCitationClick,
 }: {
   edit: PendingEdit;
   onAccept: () => void;
   onReject: () => void;
+  onCitationClick?: (id: string) => void;
 }) {
   const [showDiff, setShowDiff] = useState(true);
   const segments = wordDiff(edit.oldContent, edit.newContent);
+
+  // Render diff segments with clickable citation markers
+  const renderDiffText = (text: string, segType: "same" | "added" | "removed") => {
+    const parts = splitWithCitations(text);
+    return parts.map((part, i) => {
+      if (part.type === "citation" && part.id) {
+        const hasData = edit.citations?.[part.id];
+        return (
+          <button
+            key={i}
+            type="button"
+            className={cn(
+              "mx-0.5 inline-flex cursor-pointer items-center rounded-md border px-1.5 py-0.5 align-baseline text-xs font-medium transition-colors",
+              segType === "added"
+                ? "border-green-400/50 bg-green-200/80 text-green-800 dark:border-green-700 dark:bg-green-800/60 dark:text-green-200"
+                : segType === "removed"
+                ? "border-red-400/50 bg-red-200/80 text-red-800 dark:border-red-700 dark:bg-red-800/60 dark:text-red-200"
+                : "border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
+            )}
+            title={hasData ? `查看引用 ${part.id}` : `引用 ${part.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (hasData) onCitationClick?.(part.id!);
+            }}
+          >
+            [{part.id}]
+          </button>
+        );
+      }
+      return (
+        <span
+          key={i}
+          className={
+            segType === "added"
+              ? "bg-green-200 dark:bg-green-900/40 text-green-900 dark:text-green-100"
+              : segType === "removed"
+              ? "bg-red-200 dark:bg-red-900/40 text-red-900 dark:text-red-100 line-through"
+              : undefined
+          }
+        >
+          {part.value}
+        </span>
+      );
+    });
+  };
 
   return (
     <div
@@ -183,7 +261,9 @@ function EditSuggestionCard({
       >
         <FileDiff className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
         <span className="font-medium">
-          修改建议：{edit.sectionId} {edit.sectionTitle}
+          {edit.sectionId
+            ? `修改建议：${edit.sectionId} ${edit.sectionTitle}`
+            : `${edit.sectionTitle}`}
         </span>
         {edit.applied && (
           <span className="ml-auto text-muted-foreground text-xs italic">
@@ -200,7 +280,7 @@ function EditSuggestionCard({
         )}
       </button>
 
-      {/* Diff content */}
+      {/* Diff content with clickable citations */}
       {showDiff && (
         <>
           <div className="mt-2 rounded border bg-muted/50 p-2 leading-relaxed max-h-48 overflow-auto">
@@ -208,16 +288,8 @@ function EditSuggestionCard({
               <span className="text-muted-foreground">内容无变化</span>
             )}
             {segments.map((seg, idx) => (
-              <span
-                key={idx}
-                className={cn(
-                  seg.type === "added" &&
-                    "bg-green-200 dark:bg-green-900/40 text-green-900 dark:text-green-100",
-                  seg.type === "removed" &&
-                    "bg-red-200 dark:bg-red-900/40 text-red-900 dark:text-red-100 line-through"
-                )}
-              >
-                {seg.text}
+              <span key={idx}>
+                {renderDiffText(seg.text, seg.type)}
               </span>
             ))}
           </div>
@@ -266,9 +338,37 @@ export default function AgentChat({
   onAcceptEdit,
   onRejectEdit,
   onClear,
+  selectionInfo,
 }: AgentChatProps) {
   const [input, setInput] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  // Citation dialog state
+  const [activeEntry, setActiveEntry] = useState<ReferenceEntry | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+
+  const handleCitationClick = useCallback((id: string) => {
+    // Find the citation data from any pending edit
+    for (const edit of pendingEdits) {
+      const data = edit.citations?.[id];
+      if (data) {
+        const entry: ReferenceEntry = {
+          kind: data.kind,
+          num: data.num,
+          title: data.title,
+          fullLine: `[${id}] ${data.title}`,
+          detailMarkdown: data.bodyMarkdown,
+          documentName: data.documentName,
+          score: data.score,
+          datasetId: data.datasetId,
+          documentId: data.documentId,
+        };
+        setActiveEntry(entry);
+        setDialogOpen(true);
+        return;
+      }
+    }
+  }, [pendingEdits]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -299,7 +399,7 @@ export default function AgentChat({
           if (msg.role === "tool") {
             // Check if this tool result is an updateSectionContent (show as edit card)
             const isUpdateEdit =
-              msg.toolName === "updateSectionContent";
+              msg.toolName === "updateSectionContent" || msg.toolName === "editSelection";
             if (isUpdateEdit) {
               // Find matching pending edit
               try {
@@ -315,6 +415,7 @@ export default function AgentChat({
                         edit={edit}
                         onAccept={() => onAcceptEdit(edit.id)}
                         onReject={() => onRejectEdit(edit.id)}
+                        onCitationClick={handleCitationClick}
                       />
                     );
                   }
@@ -366,6 +467,14 @@ export default function AgentChat({
         <div ref={bottomRef} />
       </div>
 
+      {/* Selection indicator */}
+      {selectionInfo && (
+        <div className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-muted-foreground">
+          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+          已选中 <span className="font-medium text-foreground">{selectionInfo.text.length}</span> 个字符
+        </div>
+      )}
+
       {/* Input area */}
       <div className="flex gap-2 border-t pt-3">
         <Textarea
@@ -403,6 +512,16 @@ export default function AgentChat({
           )}
         </div>
       </div>
+
+      {/* Citation detail dialog */}
+      <ReferenceDetailDialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) setActiveEntry(null);
+        }}
+        entry={activeEntry}
+      />
     </div>
   );
 }

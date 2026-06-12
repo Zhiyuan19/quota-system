@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
+import { ModelConfigService } from '../model-config/model-config.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UserService } from '../user/user.service';
 import { LoginDto, RegisterDto } from './dto/auth.dto';
@@ -20,6 +21,7 @@ export class AuthService {
     private userService: UserService,
     private prisma: PrismaService,
     private tokenService: TokenService,
+    private modelConfigService: ModelConfigService,
   ) {}
 
   async hashPassword(password: string): Promise<string> {
@@ -95,11 +97,30 @@ export class AuthService {
     }
 
     const passwordHash = await this.hashPassword(dto.password);
-    await this.userService.create({
+    const user = await this.userService.create({
       username: dto.username,
       passwordHash,
       nickname: dto.nickname,
     });
+
+    // 为新用户创建默认 Dify 模型配置
+    try {
+      const baseUrl = this.configService.get<string>('dify.baseUrl');
+      const apiKey = this.configService.get<string>('dify.chatApiKey');
+      if (baseUrl && apiKey) {
+        await this.modelConfigService.create(user.id, {
+          name: '默认模型',
+          provider: 'dify',
+          model: '',
+          baseUrl: `${baseUrl}/v1`,
+          apiKey: apiKey,
+          isDefault: true,
+        });
+      }
+    } catch (error) {
+      // 默认配置创建失败不影响注册
+      console.error('创建默认模型配置失败:', error);
+    }
 
     return { success: true };
   }

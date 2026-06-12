@@ -57,6 +57,7 @@ export default () => ({
   dify: {
     baseUrl: process.env.DIFY_BASE_URL || 'http://172.16.56.70',
     datasetToken: process.env.DIFY_DATASET_TOKEN,
+    chatApiKey: process.env.DIFY_CHAT_API_KEY,
     /**
      * 某些内网环境可能是自签名证书；如需跳过证书校验，设置为 true
      * 建议仅在受信任内网/测试环境使用

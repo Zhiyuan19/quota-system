@@ -2,12 +2,19 @@ import type { TocNode } from "@/types/consult";
 
 // ==================== TipTap JSON Types ====================
 
+/**
+ * Paragraph separator — used to preserve paragraph boundaries through
+ * the save/load cycle. Content is saved with paragraphs joined by this
+ * separator, then split back into separate <paragraph> nodes on load.
+ */
+export const PARA_SEP = "\n¶¶¶PARA¶¶¶\n";
+
 interface TipTapMark {
   type: string;
   attrs?: Record<string, unknown>;
 }
 
-interface TipTapNode {
+export interface TipTapNode {
   type: string;
   attrs?: Record<string, unknown>;
   content?: TipTapNode[];
@@ -17,13 +24,42 @@ interface TipTapNode {
 
 // ==================== Helpers ====================
 
+/**
+ * Parse [KB{n}] / [WEB{n}] markers into TipTap text nodes with citation marks,
+ * so they survive page refresh.
+ */
+function parseCitationText(text: string): TipTapNode[] {
+  const nodes: TipTapNode[] = [];
+  const regex = /\[(KB\d+|WEB\d+)\]/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push({ type: "text", text: text.slice(lastIndex, match.index) });
+    }
+    nodes.push({
+      type: "text",
+      text: match[0],
+      marks: [{ type: "citation", attrs: { id: match[1] } }],
+    });
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    nodes.push({ type: "text", text: text.slice(lastIndex) });
+  }
+  return nodes;
+}
+
 function getHeadingLevel(levelStr: string): number {
   const parts = levelStr.split(".").filter(Boolean);
   // "1." → heading level 2, "1.1." → level 3, "1.1.1." → level 4
   return Math.min(parts.length + 1, 6);
 }
 
-function processCatalogItem(item: TocNode): TipTapNode[] {
+function processCatalogItem(
+  item: TocNode,
+  richBlocks?: TipTapNode[]
+): TipTapNode[] {
   const nodes: TipTapNode[] = [];
   const headingLevel = getHeadingLevel(item.level);
 
@@ -45,19 +81,22 @@ function processCatalogItem(item: TocNode): TipTapNode[] {
     ],
   });
 
-  // Content paragraph
+  // Pre-serialized rich blocks (tables, etc.) — insert before text paragraphs
+  if (richBlocks && richBlocks.length > 0) {
+    nodes.push(...richBlocks);
+  }
+
+  // Text content paragraphs (may coexist with rich blocks)
   if (item.content) {
-    nodes.push({
-      type: "paragraph",
-      content: [
-        {
-          type: "text",
-          text: item.content,
-        },
-      ],
+    const paragraphs = item.content.split(PARA_SEP);
+    paragraphs.forEach((paraText) => {
+      nodes.push({
+        type: "paragraph",
+        content: parseCitationText(paraText),
+      });
     });
-  } else {
-    // Empty paragraph placeholder
+  } else if (!richBlocks?.length) {
+    // Empty paragraph placeholder only when there's no content at all
     nodes.push({
       type: "paragraph",
       content: [],
@@ -78,7 +117,8 @@ function processCatalogItem(item: TocNode): TipTapNode[] {
 
 export function catalogToTipTapJSON(
   articleTitle: string,
-  catalog: TocNode[]
+  catalog: TocNode[],
+  richBlockMap?: Map<string, TipTapNode[]>
 ): { type: "doc"; content: TipTapNode[] } {
   const content: TipTapNode[] = [];
 
@@ -100,7 +140,8 @@ export function catalogToTipTapJSON(
   }
 
   catalog.forEach((item) => {
-    content.push(...processCatalogItem(item));
+    const blocks = richBlockMap?.get(String(item.id));
+    content.push(...processCatalogItem(item, blocks));
   });
 
   return {

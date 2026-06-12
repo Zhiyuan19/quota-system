@@ -1,0 +1,136 @@
+# ==================== Docker Compose（开发/全栈部署用） ====================
+# 如果用独立部署请忽略此文件，各项目有各自 Dockerfile。
+#
+# 使用方式:
+#   cp docker-compose.env.example docker-compose.env
+#   # 编辑 docker-compose.env 填入实际值
+#   docker compose up -d
+#
+# 首次部署需要先初始化数据库:
+#   docker compose exec server npx prisma migrate deploy
+#
+# 独立部署参考:
+#   Server:   docker build -t telechat-server server/
+#             docker run -d --env-file server/.env.production -p 5000:5000 telechat-server
+#
+#   Frontend: docker build -t telechat-frontend \
+#               --build-arg NEXT_PUBLIC_API_URL=https://your-domain/api \
+#               --build-arg NEXT_PUBLIC_CONSULT_API_URL=https://your-domain:30001 \
+#               frontend/
+#             docker run -d -p 3000:3000 telechat-frontend
+
+services:
+  # ==================== 数据库 ====================
+  mysql:
+    image: mysql:8.0
+    container_name: telechat-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-telechat123}
+      MYSQL_DATABASE: telechat
+      MYSQL_USER: telechat
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-telechat123}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ==================== Redis ====================
+  redis:
+    image: redis:7-alpine
+    container_name: telechat-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # ==================== MinIO（对象存储） ====================
+  minio:
+    image: minio/minio:latest
+    container_name: telechat-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "9000:9000"   # API
+      - "9001:9001"   # Console
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ==================== NestJS 后端 ====================
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: telechat-server
+    restart: unless-stopped
+    ports:
+      - "${SERVER_PORT:-5000}:5000"
+    env_file:
+      - docker-compose.env
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      DATABASE_URL: mysql://telechat:${MYSQL_PASSWORD:-telechat123}@mysql:3306/telechat
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      # 如果希望服务器使用 MinIO 的公网地址签名 URL，覆盖 MINIO_ENDPOINT 为外网域名
+      # MINIO_USE_SSL: "false"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5000/api/health", "||", "exit", "0"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # ==================== Next.js 前端 ====================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5000/api}
+        NEXT_PUBLIC_CONSULT_API_URL: ${NEXT_PUBLIC_CONSULT_API_URL:-http://localhost:30001}
+        NEXT_PUBLIC_SEARCH_ENGINE_URL: ${NEXT_PUBLIC_SEARCH_ENGINE_URL:-}
+        NEXT_PUBLIC_LLM_URL: ${NEXT_PUBLIC_LLM_URL:-}
+    container_name: telechat-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+    depends_on:
+      - server
+
+volumes:
+  mysql-data:
+    driver: local
+  redis-data:
+    driver: local
+  minio-data:
+    driver: local

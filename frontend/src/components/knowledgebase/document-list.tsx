@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { Table, Input, Select, Button, Switch, Dropdown, message } from "antd";
 import type { TableColumnsType } from "antd";
 import { Search, Plus, MoreHorizontal } from "lucide-react";
@@ -10,6 +10,11 @@ import { useDifyDatasets } from "@/hooks/use-dify-datasets";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { difyApi } from "@/lib/api/dify";
 import type { DifyDocument } from "@/types/dify";
+import { FilePickerModal } from "./file-picker-modal";
+import {
+  upload_files_to_dify,
+} from "@/lib/api/consult";
+import { toast } from "sonner";
 
 export interface DocumentItem {
   id: string;
@@ -49,6 +54,8 @@ export function DocumentList({ datasetId }: DocumentListProps) {
   const [sortBy, setSortBy] = useState("uploadTime");
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const queryClient = useQueryClient();
 
   // 获取文档列表
@@ -357,10 +364,12 @@ export function DocumentList({ datasetId }: DocumentListProps) {
                     key: "delete",
                     label: "删除",
                     danger: true,
+                    disabled: true,
                   },
                   {
                     key: record.archived ? "unarchive" : "archive",
                     label: record.archived ? "撤销归档" : "归档",
+                    disabled: true,
                   },
                 ],
                 onClick: ({ key }) => {
@@ -393,9 +402,16 @@ export function DocumentList({ datasetId }: DocumentListProps) {
     },
   ];
 
-  const handleAddFile = () => {
-    console.log("Add file clicked");
-  };
+  const handleUploadSubmit = useCallback(async (fileIds: number[]) => {
+    const res = await upload_files_to_dify(datasetId, fileIds);
+    if (res) {
+      toast.success(`已上传 ${fileIds.length} 个文件`);
+      queryClient.invalidateQueries({ queryKey: ["dify", "documents", datasetId] });
+    } else {
+      toast.error("上传失败");
+      throw new Error("上传失败");
+    }
+  }, [datasetId, queryClient]);
 
   return (
     <div className="flex flex-col gap-4 px-6 pb-6">
@@ -435,7 +451,7 @@ export function DocumentList({ datasetId }: DocumentListProps) {
           ]}
         />
         <div className="flex-1" />
-        <ShadcnButton onClick={handleAddFile} className="gap-2" disabled>
+        <ShadcnButton onClick={() => setUploadModalOpen(true)} className="gap-2">
           <Plus className="h-4 w-4" />
           添加文件
         </ShadcnButton>
@@ -461,6 +477,14 @@ export function DocumentList({ datasetId }: DocumentListProps) {
           },
         }}
         scroll={{ x: "max-content" }}
+      />
+
+      <FilePickerModal
+        open={uploadModalOpen}
+        onOpenChange={setUploadModalOpen}
+        onSubmit={handleUploadSubmit}
+        title="添加文件"
+        confirmText="确认上传"
       />
     </div>
   );

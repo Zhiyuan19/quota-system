@@ -86,3 +86,21 @@ pnpm prisma studio  # Prisma 数据可视化
 - 使用 `pnpm prisma migrate deploy` 应用迁移
 - 配置生产环境的 `.env.production`
 - 修改默认账号密码或禁用默认账号
+
+## Docker 构建
+
+```bash
+docker build -f Dockerfile -t 172.16.52.17:8088/gpdi/telechat-server:v1.0.1 .
+```
+
+### 运行
+
+```bash
+docker run -d \
+  --name telechat-server \
+  -p 5000:5000 \
+  --env-file .env.production \
+  telechat-server
+```
+
+运行时通过 `--env-file` 传入 `.env.production` 环境变量（参考 `.env.example`）。

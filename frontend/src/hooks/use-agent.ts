@@ -8,7 +8,8 @@
 
 import { useState, useCallback, useRef } from "react";
 import type { Editor } from "@tiptap/react";
-import { search_project_knowledge } from "@/lib/api/consult";
+import { search_project_knowledge, search_llm_wiki } from "@/lib/api/consult";
+import type { CitationPayload } from "@/lib/chat-reference-tags";
 
 // ==================== Types ====================
 
@@ -38,6 +39,9 @@ export interface PendingEdit {
   newContent: string;
   applied: boolean;
   toolCallId: string;
+  citations?: Record<string, CitationPayload>;
+  selectionFrom?: number;
+  selectionTo?: number;
 }
 
 // ==================== Skills ====================
@@ -107,8 +111,62 @@ const TOOLS = [
   {
     type: "function" as const,
     function: {
+      name: "checkEditPermission",
+      description:
+        "检查当前用户对指定章节是否有编辑权限。执行修改前必须先调用此工具确认有权限！",
+      parameters: {
+        type: "object",
+        properties: {
+          sectionId: {
+            type: "string",
+            description: "章节编号，如 '1.'、'2.1.'",
+          },
+        },
+        required: ["sectionId"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
       name: "searchKnowledge",
       description: "搜索项目关联的知识库，获取相关资料和参考信息。",
+      parameters: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "搜索关键词或问题",
+          },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "editSelection",
+      description:
+        "修改当前选中的文字。根据用户的意图（润色、扩写、续写、改写、翻译等任意要求）生成替换文字，然后调用此工具提交修改。修改会生成建议（diff），用户确认后才会应用到编辑器中。当前选中的文字内容会通过上下文提供给你，你只需生成新的文字即可。",
+      parameters: {
+        type: "object",
+        properties: {
+          newText: {
+            type: "string",
+            description: "替换后的新文字内容，根据用户的要求对选中文字进行处理后的结果",
+          },
+        },
+        required: ["newText"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "searchLlmWiki",
+      description:
+        "搜索项目关联的 LLM Wiki 知识库，获取相关资料和参考信息。与 searchKnowledge 类似，但搜索的是 LLM Wiki 中的知识内容。",
       parameters: {
         type: "object",
         properties: {
@@ -130,15 +188,21 @@ const SYSTEM_PROMPT = `你是一个智能写作助手，内嵌在富文本编辑
 2. **查看结构**：调用 getDocumentOutline 查看文章大纲
 3. **阅读内容**：调用 getSectionContent 读取特定章节的内容
 4. **修改内容**：调用 updateSectionContent 修改/新增章节正文 —— 这是你最大的优势！
-5. **搜索资料**：调用 searchKnowledge 从知识库中查找参考资料
+5. **搜索资料**：调用 searchKnowledge 从 Dify 知识库中查找参考资料
+6. **搜索 LLM Wiki**：调用 searchLlmWiki 从项目的 LLM Wiki 知识库中查找参考资料（与 searchKnowledge 类似，但内容来源不同）
+7. **修改选中文字**：调用 editSelection 对当前选中的文字进行任意修改（润色、扩写、续写、改写、翻译等），根据用户的提示词自由处理，无模式限制
 
 重要规则：
 - 用户要求查看某章节时，先获取大纲确定结构，再读取具体内容
+- **修改内容前必须先调用 checkEditPermission 检查是否有权限！** 无权修改时告知用户"此章节由 XXX 负责，我无权修改"
 - **修改内容时绝对不要把修改后的正文写在对话里！必须调用 updateSectionContent 工具来提交修改！**
+- **当用户要求修改或处理选中的文字时**，调用 editSelection 工具，不要用 updateSectionContent。当前选中的文字已在上下文的 selectedText 字段中提供，你根据用户的提示词生成替换后的新文字传入 newText 参数即可。支持润色、扩写、续写、改写、翻译等任意用户要求
 - 你的对话回复里只需要简短说明修改了什么，不要在回复里重复输出完整的修改后内容
-- **你不能修改由其他成员负责的章节**（updateSectionContent 会返回权限错误）
+- **你不能修改由其他成员负责的章节**（checkEditPermission 会返回权限信息）
 - 写正文用专业、流畅的中文，段落之间用空行分隔（\\n\\n）
-- 修改内容后结果会以 diff 形式展示，用户可以点击确认或拒绝。告诉用户「已生成修改建议，请审核后点击确认」`;
+- 修改内容后结果会以 diff 形式展示，用户可以点击确认或拒绝。告诉用户「已生成修改建议，请审核后点击确认」
+- **引用知识库内容时**：使用 searchKnowledge（Dify）或 searchLlmWiki（LLM Wiki）搜索后，在正文中用 [KB1]、[KB2] 等标记标注引用来源，如：根据最新研究显示...[KB1]
+- [KB{n}] 标记会随 updateSectionContent 一起写入编辑器，不要写在对话回复里`;
 
 // ==================== Hook ====================
 
@@ -154,13 +218,15 @@ interface UseAgentParams {
   catalog: CatalogItem[];
   outlineId: string | null;
   datasetId: string | undefined;
+  llmWikiProjectId: string | undefined;
   projectId: string | null;
   docTitle: string;
   username: string;
+  selectionInfo?: { text: string; from: number; to: number } | null;
 }
 
 export function useAgent(params: UseAgentParams) {
-  const { editor, catalog, outlineId, datasetId, projectId, docTitle, username } =
+  const { editor, catalog, outlineId, datasetId, llmWikiProjectId, projectId, docTitle, username } =
     params;
 
   const [messages, setMessages] = useState<AgentMessage[]>([]);
@@ -175,6 +241,10 @@ export function useAgent(params: UseAgentParams) {
   messagesRef.current = messages;
   const isRunningRef = useRef(isRunning);
   isRunningRef.current = isRunning;
+
+  const [citationMap, setCitationMap] = useState<Record<string, CitationPayload>>({});
+  const citationMapRef = useRef(citationMap);
+  citationMapRef.current = citationMap;
 
   const generateId = () =>
     `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -289,6 +359,11 @@ export function useAgent(params: UseAgentParams) {
             }
           });
 
+          // Snapshot current citation map for this edit
+          const citationSnapshot = Object.keys(citationMapRef.current).length > 0
+            ? { ...citationMapRef.current }
+            : undefined;
+
           // Store as pending edit — don't apply yet
           const pendingId = `pe-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
           setPendingEdits((prev) => [
@@ -301,6 +376,7 @@ export function useAgent(params: UseAgentParams) {
               newContent,
               applied: false,
               toolCallId: "",
+              citations: citationSnapshot,
             },
           ]);
 
@@ -329,12 +405,203 @@ export function useAgent(params: UseAgentParams) {
               currentDatasetId
             );
             const body = result as Record<string, unknown>;
-            return JSON.stringify(body || { results: [] }, null, 2);
+
+            // Try to extract records from various response formats
+            let recordsArray: Array<Record<string, unknown>> = [];
+
+            // Format 1: { results: { records: [...] } } (used by AIAssistant)
+            const resultsContainer = body.results as Record<string, unknown> | undefined;
+            if (resultsContainer?.records) {
+              recordsArray = resultsContainer.records as Array<Record<string, unknown>>;
+            }
+            // Format 2: { records: [...] } (direct array)
+            if (!recordsArray.length && Array.isArray(body.records)) {
+              recordsArray = body.records as Array<Record<string, unknown>>;
+            }
+            // Format 3: { data: [...] }
+            if (!recordsArray.length && Array.isArray(body.data)) {
+              recordsArray = body.data as Array<Record<string, unknown>>;
+            }
+
+            if (!recordsArray.length) {
+              return `知识库搜索未找到与"${query}"相关的结果`;
+            }
+
+            const lines: string[] = [`知识库搜索结果（共 ${recordsArray.length} 条）：`, ""];
+            const newCitations: Record<string, CitationPayload> = {};
+
+            recordsArray.forEach((record, i) => {
+              const num = String(i + 1);
+              const id = `KB${num}`;
+              const segment = record.segment as Record<string, unknown> | undefined;
+              const doc = segment?.document as Record<string, unknown> | undefined;
+              const content = (
+                (segment?.content as string)
+                || (record.content as string)
+                || (record.text as string)
+                || ""
+              );
+              const score = typeof record.score === "number" ? record.score : undefined;
+              const title = (
+                (doc?.name as string)
+                || (record.title as string)
+                || (record.document_name as string)
+                || `知识库记录 ${num}`
+              );
+
+              newCitations[id] = {
+                kind: "kb",
+                num,
+                title,
+                bodyMarkdown: content.slice(0, 2000),
+                score,
+                documentName: title,
+              };
+
+              const scoreStr = score !== undefined
+                ? ` (匹配度: ${(score * 100).toFixed(1)}%)`
+                : "";
+              lines.push(
+                `[${id}]${scoreStr}\n标题: ${title}\n内容：${content.slice(0, 300)}`
+              );
+            });
+
+            // Merge into citation map for detail dialog
+            const merged = { ...citationMapRef.current, ...newCitations };
+            citationMapRef.current = merged;
+            setCitationMap(merged);
+
+            return lines.join("\n\n");
           } catch (error: unknown) {
+            return `[知识库搜索] 搜索失败: ${(error as Error)?.message || "未知错误"}`;
+          }
+        }
+
+        case "searchLlmWiki": {
+          const query = args.query as string;
+          const currentProjectId = Number(paramsRef.current.projectId);
+          const currentLlmWikiId = paramsRef.current.llmWikiProjectId;
+
+          if (!currentProjectId || !currentLlmWikiId) {
+            return JSON.stringify({ error: "项目未关联 LLM Wiki 知识库" });
+          }
+
+          try {
+            const result = await search_llm_wiki(currentProjectId, query);
+            const body = result as Record<string, unknown>;
+
+            // LLM Wiki 返回格式: { success, results: [...] }
+            const resultsArray = (body.results as Array<Record<string, unknown>>) || [];
+
+            if (!resultsArray.length) {
+              return `LLM Wiki 搜索未找到与"${query}"相关的结果`;
+            }
+
+            const lines: string[] = [`LLM Wiki 搜索结果（共 ${resultsArray.length} 条）：`, ""];
+            const newCitations: Record<string, CitationPayload> = {};
+
+            resultsArray.forEach((item, i) => {
+              const num = String(i + 1);
+              const id = `KB${num}`;
+              const title = (item.title as string) || "未命名";
+              const content = (item.content as string) || (item.snippet as string) || "";
+              const score = typeof item.score === "number" ? item.score : undefined;
+
+              newCitations[id] = {
+                kind: "kb",
+                num,
+                title,
+                bodyMarkdown: content.slice(0, 2000),
+                score,
+                documentName: title,
+                datasetId: currentLlmWikiId,
+              };
+
+              const scoreStr = score !== undefined
+                ? ` (分数: ${score.toFixed(4)})`
+                : "";
+              lines.push(
+                `[${id}]${scoreStr}\n标题: ${title}\n路径: ${item.path || "-"}\n内容：${content.slice(0, 300)}`
+              );
+            });
+
+            const merged = { ...citationMapRef.current, ...newCitations };
+            citationMapRef.current = merged;
+            setCitationMap(merged);
+
+            return lines.join("\n\n");
+          } catch (error: unknown) {
+            return `[LLM Wiki 搜索] 搜索失败: ${(error as Error)?.message || "未知错误"}`;
+          }
+        }
+
+        case "checkEditPermission": {
+          const sectionId = args.sectionId as string;
+          const currentCatalog = paramsRef.current.catalog;
+          const sectionInfo = currentCatalog.find(
+            (c) => c.level === sectionId
+          );
+          if (!sectionInfo) {
             return JSON.stringify({
-              error: `知识库搜索失败: ${(error as Error)?.message || "未知错误"}`,
+              hasPermission: false,
+              message: `未找到章节 ${sectionId}`,
             });
           }
+          if (
+            sectionInfo.assignee &&
+            sectionInfo.assignee !== paramsRef.current.username
+          ) {
+            return JSON.stringify({
+              hasPermission: false,
+              sectionId,
+              assignee: sectionInfo.assignee,
+              message: `此章节由 ${sectionInfo.assignee} 负责，当前用户 ${paramsRef.current.username} 无权修改`,
+            });
+          }
+          return JSON.stringify({
+            hasPermission: true,
+            sectionId,
+            message: "有权限修改此章节",
+          });
+        }
+
+        case "editSelection": {
+          const newText = args.newText as string;
+          const currentEditor = paramsRef.current.editor;
+          const currentSelection = paramsRef.current.selectionInfo;
+
+          if (!currentEditor) {
+            return JSON.stringify({ error: "编辑器未初始化" });
+          }
+
+          if (!currentSelection || !currentSelection.text) {
+            return JSON.stringify({ error: "请先在编辑器中选择需要处理的文字" });
+          }
+
+          const { text: selectedText, from, to } = currentSelection;
+          const pendingId = `pe-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+          setPendingEdits((prev) => [
+            ...prev,
+            {
+              id: pendingId,
+              sectionId: "",
+              sectionTitle: "文字修改建议",
+              oldContent: selectedText,
+              newContent: newText,
+              applied: false,
+              toolCallId: "",
+              selectionFrom: from,
+              selectionTo: to,
+            },
+          ]);
+
+          return JSON.stringify({
+            ok: true,
+            pending: true,
+            pendingId,
+            message: "已生成修改建议，请用户确认或拒绝。",
+          });
         }
 
         default:
@@ -375,6 +642,7 @@ export function useAgent(params: UseAgentParams) {
           docTitle: paramsRef.current.docTitle || "未命名文档",
           totalSections: paramsRef.current.catalog.length,
           outlineId: paramsRef.current.outlineId,
+          selectedText: paramsRef.current.selectionInfo?.text || null,
         };
         llmMessages.push({
           role: "system",
@@ -494,10 +762,71 @@ export function useAgent(params: UseAgentParams) {
   const clearMessages = useCallback(() => {
     setMessages([]);
     setPendingEdits([]);
+    setCitationMap({});
+    citationMapRef.current = {};
     abortControllerRef.current?.abort();
   }, []);
 
   // ==================== Accept / Reject Edits ====================
+
+  type CitationNodeAttrs = {
+    id: string;
+    kind?: string | null;
+    title?: string | null;
+    bodyMarkdown?: string | null;
+    score?: number | null;
+    documentName?: string | null;
+    datasetId?: string | null;
+    documentId?: string | null;
+  };
+
+  /**
+   * Parse [KB{n}] markers in text into TipTap JSON nodes with citation marks,
+   * embedding full citation payload from citationMapRef so marks are self-contained.
+   */
+  function textToCitationNodes(
+    text: string
+  ): Array<{
+    type: "text";
+    text: string;
+    marks?: Array<{ type: "citation"; attrs: CitationNodeAttrs }>;
+  }> {
+    const nodes: Array<{
+      type: "text";
+      text: string;
+      marks?: Array<{ type: "citation"; attrs: CitationNodeAttrs }>;
+    }> = [];
+    const regex = /\[(KB\d+)\]/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        nodes.push({ type: "text", text: text.slice(lastIndex, match.index) });
+      }
+      const id = match[1];
+      const payload = citationMapRef.current[id];
+      const attrs: CitationNodeAttrs = { id };
+      if (payload) {
+        attrs.kind = payload.kind;
+        attrs.title = payload.title;
+        attrs.bodyMarkdown = payload.bodyMarkdown;
+        attrs.score = payload.score ?? null;
+        attrs.documentName = payload.documentName ?? null;
+        attrs.datasetId = payload.datasetId ?? null;
+        attrs.documentId = payload.documentId ?? null;
+      }
+      nodes.push({
+        type: "text",
+        text: match[0],
+        marks: [{ type: "citation", attrs }],
+      });
+      lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < text.length) {
+      nodes.push({ type: "text", text: text.slice(lastIndex) });
+    }
+    return nodes;
+  }
 
   const acceptEdit = useCallback(
     (pendingId: string) => {
@@ -506,6 +835,21 @@ export function useAgent(params: UseAgentParams) {
 
       const currentEditor = paramsRef.current.editor;
       if (!currentEditor) return;
+
+      // Handle text selection based edits (polish/expand/continue)
+      if (edit.selectionFrom !== undefined && edit.selectionTo !== undefined) {
+        currentEditor
+          .chain()
+          .focus()
+          .deleteRange({ from: edit.selectionFrom, to: edit.selectionTo })
+          .insertContentAt(edit.selectionFrom, edit.newContent)
+          .run();
+
+        setPendingEdits((prev) =>
+          prev.map((e) => (e.id === pendingId ? { ...e, applied: true } : e))
+        );
+        return;
+      }
 
       // Apply the edit to editor
       currentEditor.state.doc.descendants((node, pos) => {
@@ -532,7 +876,7 @@ export function useAgent(params: UseAgentParams) {
             currentEditor!.chain().deleteRange(deleteRanges[i]).run();
           }
 
-          // Insert new paragraphs
+          // Insert new paragraphs with citation mark support
           const paragraphs = edit.newContent
             ? edit.newContent
                 .split(/\n\s*\n/)
@@ -544,7 +888,7 @@ export function useAgent(params: UseAgentParams) {
             paragraphs.length > 0
               ? paragraphs.map((text) => ({
                   type: "paragraph" as const,
-                  content: [{ type: "text" as const, text }],
+                  content: textToCitationNodes(text),
                 }))
               : [{ type: "paragraph" as const, content: [] }];
 
@@ -574,6 +918,7 @@ export function useAgent(params: UseAgentParams) {
   return {
     messages,
     pendingEdits,
+    citationMap,
     isRunning,
     sendMessage,
     acceptEdit,

@@ -1,10 +1,11 @@
 "use client";
 
 import { useForm } from "react-hook-form";
+import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Loader2 } from "lucide-react";
+import { Loader2, Eye, EyeOff } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,7 @@ const itemVariants = {
 
 export default function RegisterPage() {
   const { register: registerUser, isRegistering } = useAuth();
+  const [showPassword, setShowPassword] = useState(false);
 
   const {
     register,
@@ -136,15 +138,25 @@ export default function RegisterPage() {
 
             <motion.div variants={itemVariants} className="space-y-2">
               <Label htmlFor="password">密码</Label>
-              <Input
-                id="password"
-                type="password"
-                placeholder="至少6个字符"
-                autoComplete="new-password"
-                disabled={isRegistering}
-                className="h-11 bg-background/50 transition-colors focus:bg-background"
-                {...register("password")}
-              />
+              <div className="relative">
+                <Input
+                  id="password"
+                  type={showPassword ? "text" : "password"}
+                  placeholder="至少6个字符"
+                  autoComplete="new-password"
+                  disabled={isRegistering}
+                  className="h-11 bg-background/50 pr-10 transition-colors focus:bg-background"
+                  {...register("password")}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  tabIndex={-1}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
               {errors.password && (
                 <motion.p
                   initial={{ opacity: 0, y: -5 }}
