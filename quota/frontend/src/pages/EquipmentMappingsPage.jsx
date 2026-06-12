@@ -10,11 +10,13 @@ import api from '../api';
 
 const EQUIPMENT_TYPES = [
   { label: '服务器', value: 'server' },
+  { label: '服务器板卡', value: 'server_card' },
   { label: '交换机', value: 'switch' },
   { label: '交换机板卡', value: 'switch_card' },
-  { label: '光模块', value: 'optical_module' },
   { label: '路由器', value: 'router' },
+  { label: '路由器板卡', value: 'router_card' },
   { label: '安全设备', value: 'security' },
+  { label: '光模块', value: 'optical_module' },
   { label: '光保护器', value: 'optical_protector' },
   { label: '存储', value: 'storage' },
   { label: '机柜', value: 'cabinet' },

@@ -1,14 +1,17 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
   Card, Button, Input, InputNumber, Upload, message, Spin, Modal,
-  Typography, Space, Alert, Tag, Table, Select, Dropdown, Collapse,
+  Typography, Space, Alert, Tag, Table, Select, Collapse, Tooltip,
 } from 'antd';
 import {
   UploadOutlined, SendOutlined, RobotOutlined, UserOutlined,
-  FileExcelOutlined, DownloadOutlined, PlusOutlined, CloseOutlined,
-  CheckOutlined, EditOutlined, HistoryOutlined,
+  FileExcelOutlined, DownloadOutlined, PlusOutlined,
+  CloseOutlined, CheckOutlined, EditOutlined,
+  MenuFoldOutlined, MenuUnfoldOutlined,
 } from '@ant-design/icons';
+import * as XLSX from 'xlsx';
 import api from '../api';
+import { useSession } from '../context/SessionContext';
 
 const { Text, Title, Paragraph } = Typography;
 
@@ -17,6 +20,14 @@ const GRADE_OPTIONS = [
   { value: 'mid', label: '中端' },
   { value: 'low', label: '低端' },
 ];
+
+const getGradeOptions = (equipmentType) => {
+  const base = [...GRADE_OPTIONS];
+  if (equipmentType === 'router') {
+    base.push({ value: 'low_integrated', label: '低端（整机型）' });
+  }
+  return base;
+};
 
 const PURCHASE_OPTIONS = [
   { value: 'new', label: '新购' },
@@ -35,8 +46,7 @@ const COMMISSIONING_METHOD_OPTIONS = [
 ];
 
 const AgentChatPage = () => {
-  const [sessions, setSessions] = useState([]);
-  const [activeSession, setActiveSession] = useState(null);
+  const { sessions, activeSession, setActiveSession, loadSessions } = useSession();
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -55,15 +65,148 @@ const AgentChatPage = () => {
   const [installMethodData, setInstallMethodData] = useState({});
   const [installMethodsSubmitted, setInstallMethodsSubmitted] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [rightWidth, setRightWidth] = useState(580);
+  const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [rightPanelMode, setRightPanelMode] = useState('tables'); // 'tables' | 'budget'
+  const [budgetData, setBudgetData] = useState(null); // parsed xlsx data
+  const dragRef = useRef(null);
+  // 拖拽调整宽度
+  const handleMouseDown = (e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = rightWidth;
+    const onMove = (ev) => {
+      const diff = startX - ev.clientX;
+      const newW = Math.max(400, Math.min(1200, startW + diff));
+      setRightWidth(newW);
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  };
+  const ANALYSIS_KEYWORDS = ['quota_parse_diagram', 'quota_infer_rooms', 'quota_count_boards'];
+  const filterAnalysisMsg = (msg) => !(msg.role === 'user' && ANALYSIS_KEYWORDS.some(kw => msg.content?.includes(kw)));
+  const [pollingSessionId, setPollingSessionId] = useState(null);
+  const pollRef = useRef(null);
+  const lastMsgCount = useRef(0);
   const chatEndRef = useRef(null);
+
+  // 轮询消息：后台分析时实时显示 agent 对话，逐条追加（不检测完成，由 POST /chat 返回触发）
+  useEffect(() => {
+    if (!pollingSessionId) return;
+    const sid = pollingSessionId;
+    pollRef.current = setInterval(async () => {
+      try {
+        const msgRes = await api.get(`/agent/sessions/${sid}/messages`);
+        const allMsgs = (msgRes.data || []).filter(filterAnalysisMsg);
+        console.log('[poll] msgs:', msgRes.data?.length, 'filtered:', allMsgs.length, 'lastCount:', lastMsgCount.current);
+        if (allMsgs.length > lastMsgCount.current) {
+          setMessages(prev => [...prev, ...allMsgs.slice(lastMsgCount.current)]);
+          lastMsgCount.current = allMsgs.length;
+          console.log('[poll] appended, now:', lastMsgCount.current);
+        }
+      } catch (_) {}
+    }, 2000);
+    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+  }, [pollingSessionId]);
 
   useEffect(() => {
     loadSessions();
+    // 自动加载上次分析的会话
+    const lastId = localStorage.getItem('quota_last_session');
+    if (lastId) {
+      localStorage.removeItem('quota_last_session');
+      loadSession(Number(lastId));
+    }
   }, []);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  // 侧边栏点击历史会话后，同步加载页面状态
+  const loadedSessionRef = useRef(null);
+  useEffect(() => {
+    if (!activeSession || activeSession.id === loadedSessionRef.current) return;
+    loadedSessionRef.current = activeSession.id;
+    setLoading(true);
+    setBudgetReady(false);
+    setSessionStatus(activeSession.status);
+    setEquipment(activeSession.equipment_raw || []);
+    (async () => {
+      try {
+        const [sessionRes, msgRes] = await Promise.all([
+          api.get(`/agent/sessions/${activeSession.id}`),
+          api.get(`/agent/sessions/${activeSession.id}/messages`),
+        ]);
+        setMessages(msgRes.data.filter(filterAnalysisMsg));
+        if (sessionRes.data.status === 'done') {
+          setBudgetReady(true);
+          setBudgetUrl(`/api/agent/sessions/${activeSession.id}/download`);
+        }
+        const alreadyConfirmed = sessionRes.data.equipment_confirmed?.length > 0;
+        setTableEditable(!alreadyConfirmed);
+        initEditableData(
+          sessionRes.data.equipment_raw || [],
+          sessionRes.data.equipment_confirmed || [],
+        );
+        initMaterialsData(
+          sessionRes.data.materials_raw || [],
+          sessionRes.data.materials_confirmed || {},
+        );
+        initInstallMethodData(sessionRes.data.equipment_confirmed || []);
+      } catch (e) {
+        message.error('加载会话失败');
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [activeSession?.id]);
+
+  // 加载 session 后，如果发现没有分析结果但 session 需要分析（有 raw 无 confirmed），自动轮询等待
+  const checkRef = useRef(null);
+  useEffect(() => {
+    if (!activeSession || sending) return;
+    const raw = activeSession.equipment_raw || [];
+    const confirmed = activeSession.equipment_confirmed || [];
+    if (raw.length === 0 || confirmed.length > 0) return;
+    if (activeSession.status === 'done') return;
+
+    // 锁住表格，显示正在分析
+    setTableEditable(false);
+    setAnalyzing(true);
+    setMessages(prev => {
+      if (prev.find(m => m.id === "loading-analyze")) return prev;
+      return [...prev, { id: "loading-analyze", role: "assistant", content: "⏳ 正在分析设备采购状态..." }];
+    });
+
+    const sid = activeSession.id;
+    checkRef.current = setInterval(async () => {
+      try {
+        const res = await api.get(`/agent/sessions/${sid}`);
+        const c = res.data.equipment_confirmed || [];
+        if (c.length > 0) {
+          clearInterval(checkRef.current);
+          checkRef.current = null;
+          setActiveSession(res.data);
+          setSessionStatus(res.data.status);
+          setEquipment(res.data.equipment_raw || []);
+          setTableEditable(false);
+          setAnalyzing(false);
+          // 去掉 loading 消息，加载真实消息
+          const msgRes = await api.get(`/agent/sessions/${sid}/messages`);
+          setMessages(msgRes.data.filter(filterAnalysisMsg));
+          initEditableData(res.data.equipment_raw || [], c);
+          initMaterialsData(res.data.materials_raw || [], res.data.materials_confirmed || {});
+          initInstallMethodData(c);
+        }
+      } catch (_) {}
+    }, 2000);
+    return () => { if (checkRef.current) clearInterval(checkRef.current); };
+  }, [activeSession?.id]);
 
   const initEditableData = (raw, confirmed) => {
     const data = {};
@@ -93,15 +236,6 @@ const AgentChatPage = () => {
     setMaterialsConfirmed(hasConfirmed);
   };
 
-  const loadSessions = async () => {
-    try {
-      const res = await api.get('/agent/sessions');
-      setSessions(res.data);
-    } catch (e) {
-      // not logged in or no sessions
-    }
-  };
-
   const loadSession = async (id) => {
     setLoading(true);
     setBudgetReady(false);
@@ -111,7 +245,7 @@ const AgentChatPage = () => {
         api.get(`/agent/sessions/${id}/messages`),
       ]);
       setActiveSession(sessionRes.data);
-      setMessages(msgRes.data);
+      setMessages(msgRes.data.filter(filterAnalysisMsg));
       setEquipment(sessionRes.data.equipment_raw || []);
       setSessionStatus(sessionRes.data.status);
       if (sessionRes.data.status === 'done') {
@@ -143,41 +277,37 @@ const AgentChatPage = () => {
     setLoading(true);
     try {
       const res = await api.post('/agent/sessions', formData);
-      message.success('装架图解析完成！');
+      message.success('装架图上传成功！后台正在解析分析...');
       setActiveSession(res.data);
       setSessionStatus(res.data.status);
-      setEquipment(res.data.equipment_raw || []);
-      setTableEditable(true);
-      initEditableData(res.data.equipment_raw || [], []);
-      initMaterialsData(res.data.materials_raw || [], []);
+      setEquipment([]);
+      setTableEditable(false);
+      initEditableData([], []);
+      initMaterialsData([], []);
 
       const msgRes = await api.get(`/agent/sessions/${res.data.id}/messages`);
-      setMessages(msgRes.data);
+      setMessages(msgRes.data.filter(filterAnalysisMsg));
       await loadSessions();
 
+      // 轮询显示 agent 消息
       setAnalyzing(true);
-      setTableEditable(false);
-      setMessages(function(prev){return prev.concat([{ id: "loading-analyze", role: "assistant", content: "⏳ 正在分析设备采购状态..." }])});
+      lastMsgCount.current = msgRes.data.filter(filterAnalysisMsg).length;
+      setPollingSessionId(res.data.id);
+
+      // 启动分析并等待完成（期间轮询实时显示对话）
+      const analysisPrompt = "严格按照步骤执行：\n1. 调用 quota_parse_diagram 解析装架图\n2. 分析采购状态：查看设备 raw_spec 中的采购标识。**重要：如果 relocation_devices 中包含某设备名称（表示该设备是搬迁设备），则其 purchase_status 必须设为 relocation，不得设为 existing（利旧）。其他设备按 raw_spec 中的标识设为 new/existing。**\n3. 调用 quota_infer_rooms 推断机房\n4. 调用 quota_count_boards 统计接口板\n5. 调用 quota_check_odf 识别接 ODF 的光纤\n6. 调用 quota_get_session_state 确认\n不要问用户是否同意，直接执行。每一步用一句话说明进展。";
+      let finalContent = "";
       try {
-        const analysisRes = await api.post(`/agent/sessions/${res.data.id}/chat`, { message: "请分析设备采购状态，并在回复中说清楚解析出的设备数量和耗材数量" });
-        if (analysisRes.data) {
-          const sessionRes = await api.get(`/agent/sessions/${res.data.id}`);
-          setActiveSession(sessionRes.data);
-          setEquipment(sessionRes.data.equipment_raw || []);
-          const confirmed = sessionRes.data.equipment_confirmed || [];
-          if (confirmed.length > 0) {
-            const newData = {};
-            confirmed.forEach((item, idx) => {
-              if (item._confirmed) {
-                newData[idx] = { room: item.room || "", equipment_type: item.equipment_type || "", grade: item.grade || "mid", purchase_status: item.purchase_status || "new", include_in_budget: item.include_in_budget !== undefined ? item.include_in_budget : true, board_total: item.board_total !== undefined ? item.board_total : undefined };
-              }
-            });
-            setEditableData(function(p){return Object.assign({}, p, newData)});
-          }
-          setMessages(function(prev){return prev.filter(function(m){return m.id !== "loading-analyze"}).concat([{ id: Date.now(), role: "assistant", content: analysisRes.data.content || "采购状态分析完成！" }])});
-        }
-      } catch (_) { setTableEditable(true); setMessages(function(prev){return prev.filter(function(m){return m.id !== "loading-analyze"}).concat([{ id: Date.now(), role: "assistant", content: "装架图解析完成，请查看右侧表格并确认设备信息。" }])}); }
-      finally { setTableEditable(true); setAnalyzing(false); }
+        const chatResp = await api.post(`/agent/sessions/${res.data.id}/chat`, { message: analysisPrompt });
+        finalContent = chatResp.data?.content || "";
+      } catch (_) {}
+      // 分析完成 - 延迟2秒后刷新页面，确保 DB 已完全写入
+      clearInterval(pollRef.current);
+      setPollingSessionId(null);
+      setAnalyzing(false);
+      setTableEditable(true);
+      localStorage.setItem('quota_last_session', String(res.data.id));
+      setTimeout(() => window.location.reload(), 2000);
     } catch (e) {
       message.error(e.response?.data?.detail || '上传失败');
     } finally {
@@ -194,6 +324,12 @@ const AgentChatPage = () => {
     try { await api.post(`/agent/sessions/${activeSession.id}/install-methods`, { items }); } catch (_) {}
   };
 
+  const syncEditableToBackend = async () => {
+    const items = Object.entries(editableData).map(([idx, d]) => ({ index: parseInt(idx), ...d }));
+    if (items.length === 0) return;
+    try { await api.post(`/agent/sessions/${activeSession.id}/sync-editable`, { items }); } catch (_) {}
+  };
+
   const handleSend = async () => {
     if (!input.trim() || !activeSession || sending) return;
 
@@ -202,7 +338,8 @@ const AgentChatPage = () => {
     setInput('');
     setSending(true);
 
-    // 聊天前同步当前安装/调测方式到后端，确保 LLM 读到最新数据
+    // 聊天前同步前端编辑和安装/调测方式到后端
+    await syncEditableToBackend();
     await syncInstallMethodsToBackend();
 
     try {
@@ -221,11 +358,8 @@ const AgentChatPage = () => {
         setBudgetUrl(res.data.budget_url);
         setSessionStatus('done');
       }
-      // Refresh equipment + materials data (LLM might have modified via tool calls)
-      const sessionRes = await api.get(`/agent/sessions/${activeSession.id}`);
-      setActiveSession(sessionRes.data);
-      setEquipment(sessionRes.data.equipment_raw || []);
-      const confirmed = sessionRes.data.equipment_confirmed || [];
+      // 优先用 chat 响应中的 equipment_confirmed（最新数据，无 GET 时序问题）
+      const confirmed = res.data.equipment_confirmed || [];
       if (confirmed.length > 0) {
         const newData = {};
         confirmed.forEach((item, idx) => {
@@ -241,13 +375,22 @@ const AgentChatPage = () => {
           }
         });
         setEditableData(prev => ({ ...prev, ...newData }));
-        initInstallMethodData(confirmed);
+        // 只在 agent 确实修改了安装/调测方式时才更新弹窗
+        if (res.data.install_methods_updated) {
+          initInstallMethodData(confirmed);
+        }
+        // 更新 equipment 列表
+        setEquipment(res.data.equipment_list || []);
       }
-      // Refresh materials (agent might have modified via update_material_info)
-      initMaterialsData(
-        sessionRes.data.materials_raw || [],
-        sessionRes.data.materials_confirmed || {},
-      );
+      // 补充刷新 session（materials 等）
+      try {
+        const sessionRes = await api.get(`/agent/sessions/${activeSession.id}`);
+        setActiveSession(sessionRes.data);
+        initMaterialsData(
+          sessionRes.data.materials_raw || [],
+          sessionRes.data.materials_confirmed || {},
+        );
+      } catch (_) {}
     } catch (e) {
       message.error('发送失败');
     } finally {
@@ -349,12 +492,10 @@ const AgentChatPage = () => {
   const initInstallMethodData = (confirmed) => {
     const data = {};
     (confirmed || []).forEach((item, idx) => {
-      if (item._confirmed) {
-        data[idx] = {
-          install_method: item.install_method || '工程队安装',
-          commissioning_method: item.commissioning_method || '工程队调测',
-        };
-      }
+      data[idx] = {
+        install_method: item.install_method || '工程队安装',
+        commissioning_method: item.commissioning_method || '工程队调测',
+      };
     });
     setInstallMethodData(data);
     const hasAny = Object.values(data).some(v => v.install_method);
@@ -406,9 +547,22 @@ const AgentChatPage = () => {
       const res = await api.post(`/agent/sessions/${activeSession.id}/generate`, {
           install_methods: Object.entries(installMethodData).map(([idx, d]) => ({ index: parseInt(idx), install_method: d.install_method, commissioning_method: d.commissioning_method }))
         });
-      message.success(res.data.message);
       setBudgetReady(true);
       setSessionStatus('done');
+      setRightPanelMode('budget');
+      setRightCollapsed(false);
+      // 获取并解析预算表
+      try {
+        const dl = await api.get(`/agent/sessions/${activeSession.id}/download`, { responseType: 'arraybuffer' });
+        const wb = XLSX.read(new Uint8Array(dl.data), { type: 'array' });
+        const sheets = {};
+        wb.SheetNames.forEach(name => {
+          sheets[name] = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false });
+        });
+        setBudgetData(sheets);
+      } catch (e) {
+        console.warn('Budget preview parse failed:', e);
+      }
     } catch (e) {
       message.error(e.response?.data?.detail || '预算生成失败');
     } finally {
@@ -514,9 +668,11 @@ const AgentChatPage = () => {
           onChange={v => handleFieldChange(idx, 'equipment_type', v)}
           options={[
             { value: 'server', label: '服务器' },
+            { value: 'server_card', label: '服务器板卡' },
             { value: 'switch', label: '交换机' },
             { value: 'switch_card', label: '交换机板卡' },
             { value: 'optical_module', label: '光模块' },
+            { value: 'router_card', label: '路由器板卡' },
             { value: 'router', label: '路由器' },
             { value: 'security', label: '安全设备' },
             { value: 'optical_protector', label: '光保护器' },
@@ -570,9 +726,9 @@ const AgentChatPage = () => {
           size="small"
           value={editableData[idx]?.grade ?? 'mid'}
           onChange={v => handleFieldChange(idx, 'grade', v)}
-          options={GRADE_OPTIONS}
+          options={getGradeOptions(editableData[idx]?.equipment_type)}
           disabled={!tableEditable}
-          style={{ width: 80 }}
+          style={{ width: 100 }}
         />
       ),
     },
@@ -613,7 +769,7 @@ const AgentChatPage = () => {
           size="small"
           value={materialsData[idx]?.type || ''}
           onChange={e => handleMaterialsFieldChange(idx, 'type', e.target.value)}
-          disabled={materialsConfirmed}
+          disabled={materialsConfirmed || analyzing}
         />
       ),
     },
@@ -624,7 +780,7 @@ const AgentChatPage = () => {
           size="small"
           value={materialsData[idx]?.spec || ''}
           onChange={e => handleMaterialsFieldChange(idx, 'spec', e.target.value)}
-          disabled={materialsConfirmed}
+          disabled={materialsConfirmed || analyzing}
         />
       ),
     },
@@ -636,7 +792,7 @@ const AgentChatPage = () => {
           type="number"
           value={materialsData[idx]?.quantity ?? 1}
           onChange={e => handleMaterialsFieldChange(idx, 'quantity', parseFloat(e.target.value) || 0)}
-          disabled={materialsConfirmed}
+          disabled={materialsConfirmed || analyzing}
           style={{ width: 60 }}
         />
       ),
@@ -648,7 +804,7 @@ const AgentChatPage = () => {
           size="small"
           value={materialsData[idx]?.unit || ''}
           onChange={e => handleMaterialsFieldChange(idx, 'unit', e.target.value)}
-          disabled={materialsConfirmed}
+          disabled={materialsConfirmed || analyzing}
           style={{ width: 60 }}
         />
       ),
@@ -664,7 +820,7 @@ const AgentChatPage = () => {
             { value: true, label: '是' },
             { value: false, label: '否' },
           ]}
-          disabled={materialsConfirmed}
+          disabled={materialsConfirmed || analyzing}
           style={{ width: 65 }}
         />
       ),
@@ -688,55 +844,7 @@ const AgentChatPage = () => {
 
   return (
     <div style={{ display: 'flex', height: 'calc(100vh - 120px)', gap: 16 }}>
-      {/* Session history sidebar */}
-      <Card
-        title={<><HistoryOutlined /> 历史会话</>}
-        style={{ width: 220, display: 'flex', flexDirection: 'column', minHeight: 0 }}
-        styles={{ body: { flex: 1, overflow: 'auto', padding: 8 } }}
-      >
-        {sessions.length === 0 && (
-          <Text type="secondary" style={{ display: 'block', textAlign: 'center', padding: 20 }}>
-            暂无记录
-          </Text>
-        )}
-        {sessions.map(s => (
-          <Dropdown
-            key={s.id}
-            trigger={['contextMenu']}
-            menu={{
-              items: [{
-                key: 'delete',
-                danger: true,
-                label: '删除会话',
-                onClick: () => handleDeleteSession(s.id),
-              }],
-            }}
-          >
-            <div
-              onClick={() => loadSession(s.id)}
-              style={{
-                padding: '8px 10px',
-                borderRadius: 6,
-                cursor: 'pointer',
-                marginBottom: 4,
-                background: activeSession?.id === s.id ? '#e6f4ff' : 'transparent',
-                border: activeSession?.id === s.id ? '1px solid #91caff' : '1px solid transparent',
-              }}
-            >
-            <div title={s.project_name || '未命名项目'} style={{ fontSize: 13, fontWeight: 500, marginBottom: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {s.project_name || '未命名项目'}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              {statusLabel[s.status] || <Tag style={{ margin: 0 }}>—</Tag>}
-              <Text type="secondary" style={{ fontSize: 11 }}>{s.total_items || '?'}项</Text>
-              <Text type="secondary" style={{ fontSize: 10, marginLeft: 'auto' }}>
-                {s.created_at ? new Date(s.created_at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}
-              </Text>
-            </div>
-          </div>
-          </Dropdown>
-        ))}
-      </Card>
+      {/* Session list now in AppLayout sidebar */}
 
       {/* Chat area */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
@@ -831,116 +939,188 @@ const AgentChatPage = () => {
 
       </div>
 
-      {/* Right sidebar: Tables */}
+      {/* 拖拽分隔条 */}
       {activeSession && (
+        <div
+          onMouseDown={handleMouseDown}
+          style={{ width: 5, cursor: 'col-resize', background: 'transparent', flexShrink: 0 }}
+        />
+      )}
+
+      {/* 折叠状态：只显示展开按钮 */}
+      {activeSession && rightCollapsed && (
+        <div
+          onClick={() => setRightCollapsed(false)}
+          style={{
+            width: 28, cursor: 'pointer', background: '#f5f5f5',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            borderLeft: '1px solid #e8e8e8', color: '#999',
+            userSelect: 'none', flexShrink: 0,
+          }}
+        >
+          <Tooltip title="展开右侧面板"><MenuUnfoldOutlined style={{ fontSize: 14 }} /></Tooltip>
+        </div>
+      )}
+
+      {/* Right sidebar: Tables / Budget Preview */}
+      {activeSession && !rightCollapsed && (
         <Card
-          title="设备与耗材"
-          style={{ width: 840, display: 'flex', flexDirection: 'column', minHeight: 0 }}
+          title={
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+              <span>{rightPanelMode === 'budget' ? '预算预览' : '设备与耗材'}</span>
+              <Space>
+                {budgetReady && (
+                  <Button size="small"
+                    type={rightPanelMode === 'budget' ? 'primary' : 'default'}
+                    onClick={async () => {
+                      if (rightPanelMode === 'budget') { setRightPanelMode('tables'); return; }
+                      setRightPanelMode('budget');
+                      if (!budgetData) {
+                        try {
+                          const dl = await api.get(`/agent/sessions/${activeSession.id}/download`, { responseType: 'arraybuffer' });
+                          const wb = XLSX.read(new Uint8Array(dl.data), { type: 'array' });
+                          const sheets = {};
+                          wb.SheetNames.forEach(name => { sheets[name] = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false }); });
+                          setBudgetData(sheets);
+                        } catch (e) {
+                          console.warn('Budget preview fetch failed:', e);
+                        }
+                      }
+                    }}
+                  >
+                    {rightPanelMode === 'budget' ? '← 返回表格' : '预览预算'}
+                  </Button>
+                )}
+                <Tooltip title="折叠右侧面板">
+                <Button size="small" type="text" icon={<MenuFoldOutlined />} onClick={() => setRightCollapsed(true)} style={{ color: '#999' }} />
+              </Tooltip>
+              </Space>
+            </div>
+          }
+          style={{ width: rightWidth, display: 'flex', flexDirection: 'column', minHeight: 0, flexShrink: 0 }}
           styles={{ body: { flex: 1, overflow: 'auto', padding: 12 } }}
         >
-          {/* Equipment table — collapsible */}
-          <Collapse
-            defaultActiveKey={tableEditable ? ['equipment'] : []}
-            items={[
-              {
-                key: 'equipment',
-                label: (
-                  <Text strong>
-                    设备信息表
-                    {!tableEditable && <Text type="secondary" style={{ fontWeight: 'normal', marginLeft: 8 }}>（只读）</Text>}
-                  </Text>
-                ),
-                children: (
-                  <div style={{ display: 'flex', flexDirection: 'column' }}>
-                    <div style={{ overflow: 'auto', minHeight: 0, maxHeight: 300 }}>
-                      <Table
-                        dataSource={equipment.map((item, idx) => ({ ...item, key: idx }))}
-                        columns={equipmentColumns}
-                        pagination={false}
-                        size="small"
-                        bordered
-                      />
-                    </div>
-                    <div style={{ marginTop: 12, textAlign: 'right', flexShrink: 0 }}>
-                      {tableEditable ? (
-                        <>
-                          <Button
-                            type="primary"
-                            icon={<CheckOutlined />}
-                            onClick={handleConfirmEquipment}
-                            loading={submitting}
-                          >
-                            确认全部设备信息
-                          </Button>
-                        </>
-                      ) : !analyzing ? (
-                        <Space>
-                          <Button icon={<EditOutlined />} onClick={handleReEdit}>
-                            重新编辑
-                          </Button>
-                          <Button onClick={() => setInstallMethodsVisible(true)}>
-                            设置安装/调测方式
-                          </Button>
-                        </Space>
-                      ) : null}
+          {rightPanelMode === 'budget' ? (
+            <div>
+              <Space style={{ marginBottom: 12 }}>
+                <Button type="primary" icon={<DownloadOutlined />} onClick={handleDownload} size="small">下载预算表</Button>
+              </Space>
+              {budgetData ? Object.entries(budgetData).map(([sheetName, rows]) => {
+                const hdr = rows.find(r => r.length > 0 && String(r[0]).includes('序号')) || rows[4] || [];
+                const hdrIdx = rows.indexOf(hdr);
+                const dataRows = rows.slice(hdrIdx + 1).filter(r => r.length > 0);
+                const cols = hdr.slice(0, 10).map((_, ci) => ({
+                  key: ci,
+                  title: String(hdr[ci] || ''),
+                  dataIndex: 'cells',
+                  width: 100,
+                  render: (cells) => (cells || [])[ci] ?? '',
+                  ellipsis: true,
+                }));
+                return (
+                  <div key={sheetName} style={{ marginBottom: 16 }}>
+                    <Text strong style={{ fontSize: 14 }}>{sheetName}</Text>
+                    <div style={{ maxHeight: 400, overflow: 'auto' }}>
+                      <Table dataSource={dataRows.map((r, i) => ({ key: i, cells: r }))} columns={cols} pagination={false} size="small" bordered />
                     </div>
                   </div>
-                ),
-              },
-            ]}
-          />
-          {/* Materials table — collapsible */}
-          {materialsData.length > 0 && (
-            <Collapse
-              style={{ marginTop: 8 }}
-              defaultActiveKey={!materialsConfirmed ? ['materials'] : []}
-              items={[
-                {
-                  key: 'materials',
-                  label: (
-                    <Text strong>
-                      耗材信息表
-                      {materialsConfirmed && <Text type="secondary" style={{ fontWeight: 'normal', marginLeft: 8 }}>（已确认）</Text>}
-                    </Text>
-                  ),
-                  children: (
-                    <div style={{ display: 'flex', flexDirection: 'column' }}>
-                      <div style={{ overflow: 'auto', minHeight: 0, maxHeight: 200 }}>
-                        <Table
-                          dataSource={materialsData.map((item, idx) => ({ ...item, key: idx }))}
-                          columns={materialsColumns}
-                          pagination={false}
-                          size="small"
-                          bordered
-                        />
+                );
+              }) : <Text type="secondary">预算已生成，下载Excel文件查看详细内容</Text>}
+            </div>
+          ) : (
+            <>
+              <Collapse
+                defaultActiveKey={tableEditable ? ['equipment'] : []}
+                items={[
+                  {
+                    key: 'equipment',
+                    label: (
+                      <Text strong>
+                        设备信息表
+                        {!tableEditable && <Text type="secondary" style={{ fontWeight: 'normal', marginLeft: 8 }}>（只读）</Text>}
+                      </Text>
+                    ),
+                    children: (
+                      <div style={{ display: 'flex', flexDirection: 'column' }}>
+                        <div style={{ overflow: 'auto', minHeight: 0, maxHeight: 300 }}>
+                          <Table
+                            dataSource={equipment.map((item, idx) => ({ ...item, key: idx }))}
+                            columns={equipmentColumns}
+                            pagination={false}
+                            size="small"
+                            bordered
+                          />
+                        </div>
+                        <div style={{ marginTop: 12, textAlign: 'right', flexShrink: 0 }}>
+                          {tableEditable ? (
+                            <>
+                              <Button
+                                type="primary"
+                                icon={<CheckOutlined />}
+                                onClick={handleConfirmEquipment}
+                                loading={submitting}
+                              >
+                                                                确认全部设备信息
+                              </Button>
+                            </>
+                          ) : !analyzing ? (
+                            <Space>
+                              <Button icon={<EditOutlined />} onClick={handleReEdit}>
+                                重新编辑
+                              </Button>
+                              <Button onClick={() => setInstallMethodsVisible(true)}>
+                                设置安装/调测方式
+                              </Button>
+                            </Space>
+                          ) : null}
+                        </div>
                       </div>
-                      {!materialsConfirmed && (
-                        <div style={{ marginTop: 12, textAlign: 'right', flexShrink: 0 }}>
-                          <Button
-                            type="primary"
-                            icon={<CheckOutlined />}
-                            onClick={handleConfirmMaterials}
-                            loading={submitting}
-                          >
-                            确认耗材信息
-                          </Button>
+                    ),
+                  },
+                ]}
+              />
+              {materialsData.length > 0 && (
+                <Collapse
+                  style={{ marginTop: 8 }}
+                  defaultActiveKey={!installMethodsSubmitted ? ['materials'] : []}
+                  items={[
+                    {
+                      key: 'materials',
+                      label: (
+                        <Text strong>
+                          耗材信息表
+                          {materialsConfirmed && <Text type="secondary" style={{ fontWeight: 'normal', marginLeft: 8 }}>（已确认）</Text>}
+                        </Text>
+                      ),
+                      children: (
+                        <div style={{ display: 'flex', flexDirection: 'column' }}>
+                          <div style={{ overflow: 'auto', minHeight: 0, maxHeight: 200 }}>
+                            <Table
+                              dataSource={materialsData.map((item, idx) => ({ ...item, key: idx }))}
+                              columns={materialsColumns}
+                              pagination={false}
+                              size="small"
+                              bordered
+                            />
+                          </div>
+                          <div style={{ marginTop: 8, textAlign: 'right', flexShrink: 0 }}>
+                            {materialsConfirmed ? (
+                              <Button icon={<EditOutlined />} onClick={handleMaterialsReEdit}>重新编辑</Button>
+                            ) : (
+                              <Button type="primary" onClick={handleConfirmMaterials} loading={submitting}>
+                                确认耗材信息
+                              </Button>
+                            )}
+                          </div>
                         </div>
-                      )}
-                      {materialsConfirmed && (
-                        <div style={{ marginTop: 12, textAlign: 'right', flexShrink: 0 }}>
-                          <Button icon={<EditOutlined />} onClick={handleMaterialsReEdit}>
-                            重新编辑
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  ),
-                },
-              ]}
-            />
+                      ),
+                    },
+                  ]}
+                />
+              )}
+            </>
           )}
 
-          {/* 安装/调测方式确认弹窗 */}
           <Modal
             title="设置安装方式与调测方式"
             open={installMethodsVisible}
@@ -952,7 +1132,7 @@ const AgentChatPage = () => {
               </Button>,
             ]}
             width={700}
-            destroyOnClose
+            destroyOnHidden
           >
             <Table
               dataSource={Object.keys(installMethodData).map(idx => {
@@ -963,7 +1143,7 @@ const AgentChatPage = () => {
                 { title: '#', key: 'idx', width: 40, render: (_, __, idx) => idx + 1 },
                 { title: '设备名称', dataIndex: 'name', width: 160, ellipsis: true },
                 { title: '规格', dataIndex: 'spec', width: 120, ellipsis: true, render: v => v?.length > 25 ? v.slice(0, 25) + '...' : v || '—' },
-                { title: '机房', dataIndex: 'room', width: 140, ellipsis: true },
+                { title: '机房', key: 'room', width: 140, ellipsis: true, render: (_, record) => editableData[record.key]?.room || record.room || '—' },
                 {
                   title: '安装方式', key: 'install', width: 110,
                   render: (_, record) => (
@@ -998,6 +1178,7 @@ const AgentChatPage = () => {
               bordered
             />
           </Modal>
+ 
         </Card>
       )}
     </div>

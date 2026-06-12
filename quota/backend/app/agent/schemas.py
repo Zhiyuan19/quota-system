@@ -49,6 +49,8 @@ class AgentChatResponse(BaseModel):
     need_input: bool  # 是否等待用户输入
     current_item: Optional[AgentEquipmentItem] = None
     equipment_list: list = []
+    equipment_confirmed: list = []  # 最新的 confirmed 数据（含安装/调测方式）
+    install_methods_updated: bool = False  # 本轮是否修改了安装/调测方式
     done: bool = False  # 所有信息已确认
     budget_ready: bool = False  # 预算表是否已生成
     budget_url: str = ""  # 预算表下载链接

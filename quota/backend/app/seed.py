@@ -17,12 +17,25 @@ SEED_INSTALL_CHAINS = {
             {"quota_no": "TSY3-040", "suffix": "服务器安装", "unit": "台", "step_type": "install"},
             {"quota_no": "TSY3-043", "suffix": "服务器调测", "unit": "台", "step_type": "commission"},
         ]},
+        {"conditions": {"grade": "mid"}, "steps": [
+            {"quota_no": "TSY3-039", "suffix": "服务器安装", "unit": "台", "step_type": "install"},
+            {"quota_no": "TSY3-042", "suffix": "服务器调测", "unit": "台", "step_type": "commission"},
+        ]},
+        {"conditions": {"grade": "low"}, "steps": [
+            {"quota_no": "TSY3-038", "suffix": "服务器安装", "unit": "台", "step_type": "install"},
+            {"quota_no": "TSY3-041", "suffix": "服务器调测", "unit": "台", "step_type": "commission"},
+        ]},
     ],
     "switch": [
         {"conditions": {"grade": "high"}, "steps": [
             {"quota_no": "TSY3-032", "suffix": "高端交换机机箱安装", "unit": "台", "step_type": "install"},
             {"quota_no": "TSY3-033", "suffix": "高端交换机接口板安装", "unit": "块", "per_device": 4, "step_type": "install"},
             {"quota_no": "TSY3-035", "suffix": "高端交换机调测", "unit": "台", "step_type": "commission"},
+        ]},
+        {"conditions": {"grade": "mid"}, "steps": [
+            {"quota_no": "TSY3-032", "suffix": "中端交换机机箱安装", "unit": "台", "step_type": "install"},
+            {"quota_no": "TSY3-033", "suffix": "中端交换机接口板安装", "unit": "块", "per_device": 4, "step_type": "install"},
+            {"quota_no": "TSY3-035", "suffix": "中端交换机调测", "unit": "台", "step_type": "commission"},
         ]},
         {"conditions": {"grade": "low"}, "steps": [
             {"quota_no": "TSY3-031", "suffix": "低端交换机安装", "unit": "台", "step_type": "install"},
@@ -34,20 +47,58 @@ SEED_INSTALL_CHAINS = {
             {"quota_no": "TSY3-037", "suffix": "交换机板卡扩容", "unit": "块", "per_device": 2, "step_type": "install"},
         ]},
     ],
+    "server_card": [
+        {"conditions": {}, "steps": [
+            {"quota_no": "TSY3-044", "suffix": "服务器板卡扩容", "unit": "块", "step_type": "install"},
+        ]},
+    ],
+    "router_card": [
+        {"conditions": {}, "steps": [
+            {"quota_no": "TSY3-024", "suffix": "路由器板卡扩容", "unit": "块", "step_type": "install"},
+        ]},
+    ],
     "optical_module": [
         {"conditions": {}, "steps": [
             {"quota_no": "TSY2-003", "suffix": "光模块安装", "unit": "个", "step_type": "install"},
         ]},
     ],
     "router": [
+        {"conditions": {"grade": "high", "commissioning_method": "厂家调测"}, "steps": [
+            {"quota_no": "TSY3-025", "suffix": "路由器机箱安装", "unit": "台", "step_type": "install"},
+            {"quota_no": "TSY3-026", "suffix": "路由器接口板安装", "unit": "块", "per_device": 2, "step_type": "install"},
+            {"quota_no": "TSY3-030", "suffix": "路由器调测(厂家)", "unit": "套", "step_type": "commission"},
+        ]},
+        {"conditions": {"grade": "high", "commissioning_method": "工程队调测"}, "steps": [
+            {"quota_no": "TSY3-025", "suffix": "路由器机箱安装", "unit": "台", "step_type": "install"},
+            {"quota_no": "TSY3-026", "suffix": "路由器接口板安装", "unit": "块", "per_device": 2, "step_type": "install"},
+            {"quota_no": "TSY3-029", "suffix": "路由器调测(工程队)", "unit": "套", "step_type": "commission"},
+        ]},
         {"conditions": {"grade": "mid", "commissioning_method": "厂家调测"}, "steps": [
-            {"quota_no": "TSY3-022", "suffix": "路由器机箱安装(厂家调测)", "unit": "台", "step_type": "install"},
-            {"quota_no": "TSY3-023", "suffix": "路由器接口板安装(厂家调测)", "unit": "块", "per_device": 2, "step_type": "install"},
+            {"quota_no": "TSY3-022", "suffix": "路由器机箱安装", "unit": "台", "step_type": "install"},
+            {"quota_no": "TSY3-023", "suffix": "路由器接口板安装", "unit": "块", "per_device": 2, "step_type": "install"},
             {"quota_no": "TSY3-030", "suffix": "路由器调测(厂家)", "unit": "套", "step_type": "commission"},
         ]},
         {"conditions": {"grade": "mid", "commissioning_method": "工程队调测"}, "steps": [
-            {"quota_no": "TSY3-022", "suffix": "路由器机箱安装(工程队调测)", "unit": "台", "step_type": "install"},
-            {"quota_no": "TSY3-023", "suffix": "路由器接口板安装(工程队调测)", "unit": "块", "per_device": 2, "step_type": "install"},
+            {"quota_no": "TSY3-022", "suffix": "路由器机箱安装", "unit": "台", "step_type": "install"},
+            {"quota_no": "TSY3-023", "suffix": "路由器接口板安装", "unit": "块", "per_device": 2, "step_type": "install"},
+            {"quota_no": "TSY3-027", "suffix": "路由器调测(工程队)", "unit": "台", "step_type": "commission"},
+        ]},
+        {"conditions": {"grade": "low", "commissioning_method": "厂家调测"}, "steps": [
+            {"quota_no": "TSY3-020", "suffix": "路由器机箱安装", "unit": "台", "step_type": "install"},
+            {"quota_no": "TSY3-021", "suffix": "路由器接口板安装", "unit": "块", "per_device": 2, "step_type": "install"},
+            {"quota_no": "TSY3-030", "suffix": "路由器调测(厂家)", "unit": "套", "step_type": "commission"},
+        ]},
+        {"conditions": {"grade": "low", "commissioning_method": "工程队调测"}, "steps": [
+            {"quota_no": "TSY3-020", "suffix": "路由器机箱安装", "unit": "台", "step_type": "install"},
+            {"quota_no": "TSY3-021", "suffix": "路由器接口板安装", "unit": "块", "per_device": 2, "step_type": "install"},
+            {"quota_no": "TSY3-027", "suffix": "路由器调测(工程队)", "unit": "台", "step_type": "commission"},
+        ]},
+        {"conditions": {"grade": "low_integrated", "commissioning_method": "厂家调测"}, "steps": [
+            {"quota_no": "TSY3-019", "suffix": "路由器整机安装", "unit": "台", "step_type": "install"},
+            {"quota_no": "TSY3-030", "suffix": "路由器调测(厂家)", "unit": "套", "step_type": "commission"},
+        ]},
+        {"conditions": {"grade": "low_integrated", "commissioning_method": "工程队调测"}, "steps": [
+            {"quota_no": "TSY3-019", "suffix": "路由器整机安装", "unit": "台", "step_type": "install"},
             {"quota_no": "TSY3-027", "suffix": "路由器调测(工程队)", "unit": "台", "step_type": "commission"},
         ]},
     ],
@@ -92,14 +143,29 @@ SEED_DEMOLITION_CHAINS = {
             {"quota_no": "TSY3-032", "suffix": "拆除高端交换机机箱及电源模块", "unit": "台", "factor": 0.3},
             {"quota_no": "TSY3-033", "suffix": "拆除高端交换机接口板", "unit": "块", "per_device": 4, "factor": 0.3},
         ]},
+        {"conditions": {"grade": "mid"}, "steps": [
+            {"quota_no": "TSY3-032", "suffix": "拆除中端交换机机箱及电源模块", "unit": "台", "factor": 0.3},
+            {"quota_no": "TSY3-033", "suffix": "拆除中端交换机接口板", "unit": "块", "per_device": 4, "factor": 0.3},
+        ]},
         {"conditions": {"grade": "low"}, "steps": [
             {"quota_no": "TSY3-031", "suffix": "拆除低端交换机", "unit": "台", "factor": 0.3},
         ]},
     ],
     "router": [
+        {"conditions": {"grade": "high"}, "steps": [
+            {"quota_no": "TSY3-025", "suffix": "拆除高端路由器机箱及电源模块", "unit": "台", "factor": 0.3},
+            {"quota_no": "TSY3-026", "suffix": "拆除高端路由器接口母版", "unit": "块", "per_device": 2, "factor": 0.3},
+        ]},
         {"conditions": {"grade": "mid"}, "steps": [
             {"quota_no": "TSY3-022", "suffix": "拆除路由器机箱及电源模块", "unit": "台", "factor": 0.3},
             {"quota_no": "TSY3-023", "suffix": "拆除路由器接口母版", "unit": "块", "per_device": 2, "factor": 0.3},
+        ]},
+        {"conditions": {"grade": "low"}, "steps": [
+            {"quota_no": "TSY3-020", "suffix": "拆除低端路由器机箱及电源模块", "unit": "台", "factor": 0.3},
+            {"quota_no": "TSY3-021", "suffix": "拆除低端路由器接口母板", "unit": "块", "per_device": 2, "factor": 0.3},
+        ]},
+        {"conditions": {"grade": "low_integrated"}, "steps": [
+            {"quota_no": "TSY3-019", "suffix": "拆除低端整机型路由器", "unit": "台", "factor": 0.3},
         ]},
     ],
     "security": [
@@ -111,52 +177,65 @@ SEED_DEMOLITION_CHAINS = {
 
 
 async def seed_equipment_mappings(db: AsyncSession):
-    """向 equipment_mappings 表写入种子数据（仅当表为空时）"""
-    result = await db.execute(select(EquipmentMapping).limit(1))
-    if result.scalar_one_or_none() is not None:
-        return
+    """向 equipment_mappings 表写入种子数据（逐行检查，缺失才插入，幂等）"""
 
-    rows = []
+    def _build_rows() -> list[EquipmentMapping]:
+        rows = []
+        for eq_type, chains in SEED_INSTALL_CHAINS.items():
+            for chain in chains:
+                cond_str = json.dumps(chain["conditions"], ensure_ascii=False)
+                for idx, step in enumerate(chain["steps"]):
+                    rows.append(EquipmentMapping(
+                        equipment_type=eq_type,
+                        grade=chain["conditions"].get("grade", ""),
+                        conditions=cond_str,
+                        process_name=step["suffix"],
+                        quota_no=step["quota_no"],
+                        unit=step["unit"],
+                        per_device=step.get("per_device", 1.0),
+                        factor=step.get("factor", 1.0),
+                        sort_order=idx,
+                        is_demolition=False,
+                        step_type=step.get("step_type", ""),
+                    ))
+        for eq_type, chains in SEED_DEMOLITION_CHAINS.items():
+            for chain in chains:
+                cond_str = json.dumps(chain["conditions"], ensure_ascii=False)
+                for idx, step in enumerate(chain["steps"]):
+                    rows.append(EquipmentMapping(
+                        equipment_type=eq_type,
+                        grade=chain["conditions"].get("grade", ""),
+                        conditions=cond_str,
+                        process_name=step["suffix"],
+                        quota_no=step["quota_no"],
+                        unit=step["unit"],
+                        per_device=step.get("per_device", 1.0),
+                        factor=step.get("factor", 0.3),
+                        sort_order=idx,
+                        is_demolition=True,
+                    ))
+        return rows
 
-    for eq_type, chains in SEED_INSTALL_CHAINS.items():
-        for chain in chains:
-            cond_str = json.dumps(chain["conditions"], ensure_ascii=False)
-            for idx, step in enumerate(chain["steps"]):
-                rows.append(EquipmentMapping(
-                    equipment_type=eq_type,
-                    grade=chain["conditions"].get("grade", ""),
-                    conditions=cond_str,
-                    process_name=step["suffix"],
-                    quota_no=step["quota_no"],
-                    unit=step["unit"],
-                    per_device=step.get("per_device", 1.0),
-                    factor=step.get("factor", 1.0),
-                    sort_order=idx,
-                    is_demolition=False,
-                    step_type=step.get("step_type", ""),
-                ))
+    seed_rows = _build_rows()
+    inserted = 0
+    for row in seed_rows:
+        result = await db.execute(
+            select(EquipmentMapping).where(
+                EquipmentMapping.equipment_type == row.equipment_type,
+                EquipmentMapping.conditions == row.conditions,
+                EquipmentMapping.quota_no == row.quota_no,
+                EquipmentMapping.is_demolition == row.is_demolition,
+            )
+        )
+        if result.scalar_one_or_none() is None:
+            db.add(row)
+            inserted += 1
 
-    for eq_type, chains in SEED_DEMOLITION_CHAINS.items():
-        for chain in chains:
-            cond_str = json.dumps(chain["conditions"], ensure_ascii=False)
-            for idx, step in enumerate(chain["steps"]):
-                rows.append(EquipmentMapping(
-                    equipment_type=eq_type,
-                    grade=chain["conditions"].get("grade", ""),
-                    conditions=cond_str,
-                    process_name=step["suffix"],
-                    quota_no=step["quota_no"],
-                    unit=step["unit"],
-                    per_device=step.get("per_device", 1.0),
-                    factor=step.get("factor", 0.3),
-                    sort_order=idx,
-                    is_demolition=True,
-                ))
-
-    for row in rows:
-        db.add(row)
-    await db.commit()
-    print(f"[种子数据] 已写入 {len(rows)} 条设备映射规则")
+    if inserted:
+        await db.commit()
+        print(f"[种子数据] 已写入 {inserted} 条新设备映射规则")
+    else:
+        print(f"[种子数据] 设备映射规则已存在，跳过")
 
 
 # ── 耗材映射种子数据 ──

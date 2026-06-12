@@ -554,6 +554,8 @@ class RackParser:
             col1 = str(row.iloc[1]) if len(row) > 1 and pd.notna(row.iloc[1]) else ""
             col2 = str(row.iloc[2]) if len(row) > 2 and pd.notna(row.iloc[2]) else ""
             col3 = str(row.iloc[3]) if len(row) > 3 and pd.notna(row.iloc[3]) else ""
+            col4 = str(row.iloc[4]).strip() if len(row) > 4 and pd.notna(row.iloc[4]) else ""
+            col5 = str(row.iloc[5]).strip() if len(row) > 5 and pd.notna(row.iloc[5]) else ""
 
             if re.match(r"^\d+$", col0):
                 # 检查备注列（col6+）是否含机房信息
@@ -563,9 +565,13 @@ class RackParser:
                         remarks += str(row.iloc[ci])
                 room = self._infer_room(remarks, device_name=col1) if remarks.strip() else ""
 
+                # spec = 厂家 + 型号（简洁展示），raw_spec = 完整行用于工具匹配
+                spec = f"{col4} {col5}".strip() if col4 or col5 else row_text
+
                 equipments.append({
                     "name": col1,
-                    "spec": row_text,
+                    "spec": spec,
+                    "raw_spec": row_text,
                     "category": current_category,
                     "unit": col2,
                     "quantity": self._parse_qty(col3),
@@ -1139,6 +1145,9 @@ class MappingGenerator:
                 used_quotas.add(qn)
                 unit = mm["unit"]
                 qty = mat["quantity"]
+                # ODF 线路端对测仅测本站端，数量减半
+                if qn == "TSY2-059":
+                    qty = round(qty / 2, 0)
                 if unit == "百米条":
                     length = self.extract_length_from_spec(mat["spec"])
                     if length:
@@ -1422,6 +1431,117 @@ def generate_table_3c(mappings: list[dict], db: QuotaDB, wb: Workbook, project_n
 
 
 # ═══════════════════════════════════════════════════════════════
+# 第六部分：公式缓存值处理（Excel 保留公式，预览可读数值）
+# ═══════════════════════════════════════════════════════════════
+
+def _add_cached_values(filepath: str):
+    """为 XLSX 中所有公式单元格添加缓存值，使前端 xlsx 库能直接读取"""
+    import re, zipfile, io, copy
+    from xml.etree.ElementTree import fromstring, tostring, SubElement
+
+    with zipfile.ZipFile(filepath, 'r') as zin:
+        files = {}
+        for name in zin.namelist():
+            files[name] = zin.read(name)
+
+    ns = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+
+    for name in files:
+        if not name.startswith('xl/worksheets/sheet') or not name.endswith('.xml'):
+            continue
+
+        xml = files[name].decode('utf-8')
+        try:
+            tree = fromstring(xml)
+        except Exception:
+            continue
+
+        # 构建单元格值映射 cell_ref → numeric_value
+        values: dict[str, float] = {}
+        formula_cells: list[dict] = []
+
+        for row in tree.iter(f'{ns}row'):
+            for c in row.findall(f'{ns}c'):
+                ref = c.get('r', '')
+                v_elem = c.find(f'{ns}v')
+                f_elem = c.find(f'{ns}f')
+                if f_elem is not None:
+                    formula_text = f_elem.text or ''
+                    cached = float(v_elem.text) if v_elem is not None and v_elem.text else None
+                    formula_cells.append({'ref': ref, 'formula': formula_text, 'cached': cached, 'elem': c, 'v_elem': v_elem})
+                elif v_elem is not None and v_elem.text:
+                    try:
+                        values[ref] = float(v_elem.text)
+                    except ValueError:
+                        pass
+
+        # 计算公式缓存值
+        for fc in formula_cells:
+            if fc['cached'] is not None:
+                continue  # 已有缓存值
+            formula = fc['formula']
+            ref = fc['ref']
+            import re as _re
+            result = None
+
+            # 处理 =F{row}*E{row} 和 =G{row}*E{row}
+            m = _re.match(r'^([A-Z]+)(\d+)\*([A-Z]+)(\d+)$', formula)
+            if m:
+                col1, row1, col2, row2 = m.group(1), m.group(2), m.group(3), m.group(4)
+                if row1 == row2:
+                    v1 = values.get(f'{col1}{row1}')
+                    v2 = values.get(f'{col2}{row2}')
+                    if v1 is not None and v2 is not None:
+                        result = v1 * v2
+
+            # 处理 =I{row}*H{row}
+            if result is None:
+                m = _re.match(r'^([A-Z]+)(\d+)\*([A-Z]+)(\d+)$', formula)
+                if m:
+                    col1, row1, col2, row2 = m.group(1), m.group(2), m.group(3), m.group(4)
+                    if row1 == row2:
+                        v1 = values.get(f'{col1}{row1}')
+                        v2 = values.get(f'{col2}{row2}')
+                        if v1 is not None and v2 is not None:
+                            result = v1 * v2
+
+            # 处理 =SUM(H{start}:H{end}) 和 =SUM(J{start}:J{end})
+            if result is None:
+                m = _re.match(r'^SUM\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)$', formula)
+                if m:
+                    col, start_row, _, end_row = m.group(1), int(m.group(2)), m.group(3), int(m.group(4))
+                    total = 0
+                    all_found = True
+                    for r in range(start_row, end_row + 1):
+                        v = values.get(f'{col}{r}')
+                        if v is not None:
+                            total += v
+                    if all_found:
+                        result = total
+
+            if result is not None:
+                result = round(result, 2)
+                v_elem = fc.get('v_elem')
+                if v_elem is not None:
+                    v_elem.text = str(result)
+                else:
+                    v_elem = SubElement(fc['elem'], f'{ns}v')
+                    v_elem.text = str(result)
+                values[ref] = result
+
+        if formula_cells:
+            files[name] = tostring(tree, encoding='unicode', xml_declaration=False).encode('utf-8')
+
+    # 写回 ZIP
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zout:
+        for name, data in files.items():
+            zout.writestr(name, data)
+    with open(filepath, 'wb') as f:
+        f.write(buf.getvalue())
+
+
+# ═══════════════════════════════════════════════════════════════
 # 第七部分：主入口
 # ═══════════════════════════════════════════════════════════════
 
@@ -1456,7 +1576,7 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # ── 决定数据来源模式 ──
-    use_confirmed_only = not args.rack and args.confirmed and args.materials
+    use_confirmed_only = args.confirmed and args.materials
 
     if use_confirmed_only:
         # ── 确认数据模式：直接从已确认的 JSON 加载，跳过装架图 ──
@@ -1475,15 +1595,52 @@ def main():
 
         # 从 purchase_status=relocation 提取拆除数据
         demolition_items = []
+        # 如果有原文件，读取搬迁前对照信息获取旧机房
+        relocation_map: dict[str, str] = {}
+        if args.rack and Path(args.rack).exists():
+            try:
+                rp = RackParser(args.rack)
+                reloc_data = rp.get_relocation_equipment()
+                for d in reloc_data:
+                    name = d["name"].replace("\n", "").strip()
+                    if d.get("room"):
+                        relocation_map[name] = d["room"]
+                # 也读取搬迁前后对照表的新名称→旧机房映射
+                if "2台Spine交换机搬迁前后对照表" in pd.ExcelFile(args.rack).sheet_names:
+                    df = pd.read_excel(args.rack, sheet_name="2台Spine交换机搬迁前后对照表", header=None)
+                    for _, row in df.iterrows():
+                        col0 = str(row.iloc[0]) if len(row) > 0 and pd.notna(row.iloc[0]) else ""
+                        if col0.isdigit() and int(col0) > 0:
+                            new_name = str(row.iloc[9]).strip().split("\n")[0] if len(row) > 9 and pd.notna(row.iloc[9]) else ""
+                            old_room_cell = str(row.iloc[1]) if len(row) > 1 and pd.notna(row.iloc[1]) else ""
+                            if new_name and old_room_cell:
+                                relocation_map[new_name] = old_room_cell
+            except Exception as e:
+                print(f"  [警告] 读取搬迁信息失败: {e}")
+
         for eq in budget_equipments:
             if eq.get("purchase_status") == "relocation":
+                eq_name = eq["name"].replace("\n", "").strip()
+                # 拆除工日放在搬迁前机房，其他工日放在搬迁后机房
+                old_room = ""
+                for rname, rroom in relocation_map.items():
+                    rname_clean = rname.replace("\n", "").strip()
+                    # 关键词匹配：提取共同关键词
+                    if rname_clean in eq_name or eq_name in rname_clean:
+                        old_room = rroom
+                        break
+                    # 模糊匹配：去除特殊后缀后比较
+                    base = re.sub(r'[-–—][\d]+.*$|（\d+楼）', '', rname_clean).strip()
+                    if base and (base in eq_name or eq_name in base):
+                        old_room = rroom
+                        break
                 demolition_items.append({
                     "name": eq["name"],
                     "equipment_type": eq.get("equipment_type", ""),
                     "grade": eq.get("grade", ""),
                     "quantity": eq["quantity"],
                     "location": "",
-                    "room": eq.get("room", ""),
+                    "room": old_room or eq.get("room", ""),
                 })
         if demolition_items:
             print(f"  [拆除设备] {len(demolition_items)} 种，共 {sum(d['quantity'] for d in demolition_items)} 台")
@@ -1620,6 +1777,7 @@ def main():
     wb = generate_table_3a(generator.mappings, args.project_name)
     generate_table_3c(generator.mappings, db, wb, args.project_name)
     wb.save(str(output_path))
+    _add_cached_values(str(output_path))
     print(f"  已保存: {output_path}")
 
     db.close()
