@@ -41,6 +41,10 @@ async def init_db():
                     conn.execute(text(
                         "ALTER TABLE agent_sessions ADD COLUMN materials_confirmed TEXT DEFAULT '[]'"
                     ))
+                if "equipment_budget_config" not in cols:
+                    conn.execute(text(
+                        "ALTER TABLE agent_sessions ADD COLUMN equipment_budget_config TEXT DEFAULT '{}'"
+                    ))
             if "equipment_mappings" in tables:
                 cols = [row[1] for row in conn.execute(
                     text("PRAGMA table_info(equipment_mappings)")
@@ -129,4 +133,49 @@ async def init_db():
                         # 有数据的情况需要更复杂迁移（手动 review）；当前打 warning
                         print(f"[migration WARNING] budget_entries 有 {row_count} 行数据，"
                               "project_id 仍是 NOT NULL，需要人工迁移")
+
+            # ── 表四：主材表 ──
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS budget_material_entries ("
+                "id INTEGER PRIMARY KEY,"
+                "agent_session_id INTEGER REFERENCES agent_sessions(id),"
+                "material_name VARCHAR(512) NOT NULL,"
+                "material_spec VARCHAR(512) DEFAULT '',"
+                "unit VARCHAR(32) DEFAULT '',"
+                "quantity FLOAT DEFAULT 0,"
+                "unit_price FLOAT DEFAULT 0,"
+                "supply_type VARCHAR(16) DEFAULT '甲供材料',"
+                "material_category VARCHAR(16) DEFAULT '其他',"
+                "remark VARCHAR(512) DEFAULT '',"
+                "sort_order INTEGER DEFAULT 0,"
+                "created_at TIMESTAMP"
+                ")"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_budget_material_entries_agent_session_id "
+                "ON budget_material_entries (agent_session_id)"
+            ))
+
+            # ── 表四：设备表 ──
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS budget_equipment_entries ("
+                "id INTEGER PRIMARY KEY,"
+                "agent_session_id INTEGER REFERENCES agent_sessions(id),"
+                "equipment_name VARCHAR(512) NOT NULL,"
+                "equipment_spec VARCHAR(512) DEFAULT '',"
+                "unit VARCHAR(32) DEFAULT '',"
+                "quantity FLOAT DEFAULT 0,"
+                "unit_price FLOAT DEFAULT 0,"
+                "material_code VARCHAR(64) DEFAULT '',"
+                "needs_installation BOOLEAN DEFAULT 1,"
+                "category_group VARCHAR(16) DEFAULT '',"
+                "remark VARCHAR(512) DEFAULT '',"
+                "sort_order INTEGER DEFAULT 0,"
+                "created_at TIMESTAMP"
+                ")"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_budget_equipment_entries_agent_session_id "
+                "ON budget_equipment_entries (agent_session_id)"
+            ))
         await conn.run_sync(_migrate)
