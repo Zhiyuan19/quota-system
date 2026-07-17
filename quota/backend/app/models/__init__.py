@@ -240,11 +240,18 @@ class ItemMatch(Base):
 
 
 class BudgetEntry(Base):
-    """预算条目（计算结果）"""
+    """预算条目（计算结果）
+
+    支持两种隔离维度：
+    - project_id：Project 路径（services/budget.py）
+    - agent_session_id：Agent 会话路径（generate_budget.py + Univer 编辑器）
+    两者二选一（或都为空，旧数据兼容）。
+    """
     __tablename__ = "budget_entries"
 
     id = Column(Integer, primary_key=True, index=True)
-    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=True)
+    agent_session_id = Column(Integer, ForeignKey("agent_sessions.id"), nullable=True, index=True)
     quota_no = Column(String(32), nullable=False)
     quota_name = Column(String(512), nullable=False)
     unit = Column(String(32), nullable=False)
@@ -257,6 +264,10 @@ class BudgetEntry(Base):
     instrument_cost = Column(Float, default=0)  # 仪表费
     total_cost = Column(Float, default=0)  # 合计
     budget_type = Column(String(16), default="construction")  # construction / instrument
+    # 表三丙明细字段（每行对应一台仪表）
+    machine_name = Column(String(256), default="")       # 仪表名称
+    machine_unit_price = Column(Float, default=0)         # 单价(元)
+    machine_qty_per_unit = Column(Float, default=0)       # 台班定额（每台仪表×数量）
     item_match_id = Column(Integer, ForeignKey("item_matches.id"), nullable=True)
 
     project = relationship("Project", back_populates="budget_entries")
