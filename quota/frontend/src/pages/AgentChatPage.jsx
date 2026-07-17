@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback, Suspense } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Card, Button, Input, InputNumber, Upload, message, Spin, Modal,
   Typography, Space, Alert, Tag, Table, Select, Collapse, Tooltip,
@@ -8,10 +9,12 @@ import {
   FileExcelOutlined, DownloadOutlined, PlusOutlined,
   CloseOutlined, CheckOutlined, EditOutlined,
   MenuFoldOutlined, MenuUnfoldOutlined,
+  ToolOutlined, CheckCircleOutlined, CloseCircleOutlined,
 } from '@ant-design/icons';
 import * as XLSX from 'xlsx';
-import api from '../api';
+import api, { streamChat } from '../api';
 import { useSession } from '../context/SessionContext';
+const BudgetSheet = React.lazy(() => import('../components/UniverBudgetSheet'));
 
 const { Text, Title, Paragraph } = Typography;
 
@@ -45,9 +48,55 @@ const COMMISSIONING_METHOD_OPTIONS = [
   { value: '厂家调测', label: '厂家调测' },
 ];
 
+/**
+ * 流式消息 hook：把每次 token / 事件先写到 ref，rAF 节流后才 setMessages，
+ * 避免每个 token 都触发整列表 re-render。
+ *
+ * buffer[id] = { content: string, events: [{type, ...}] }
+ */
+function useStreamingMessage(setMessages) {
+  const bufferRef = useRef({});
+
+  const init = (id) => {
+    bufferRef.current[id] = { content: '', events: [] };
+  };
+  // 直接每次 setMessages（不再 rAF 节流，SSE 频率够低不会卡 UI）
+  const write = (id) => {
+    setMessages(prev => prev.map(m =>
+      m.id === id && bufferRef.current[id]
+        ? { ...m, ...bufferRef.current[id] }
+        : m
+    ));
+  };
+  const appendContent = (id, chunk) => {
+    if (!bufferRef.current[id]) init(id);
+    bufferRef.current[id].content += chunk;
+    console.log('[stream.appendContent]', id, 'len=', bufferRef.current[id].content.length, 'buf exists?', !!bufferRef.current[id]);
+    write(id);
+  };
+  const pushEvent = (id, ev) => {
+    if (!bufferRef.current[id]) init(id);
+    bufferRef.current[id].events = [...bufferRef.current[id].events, ev];
+    write(id);
+  };
+  const flushNow = (id) => {
+    if (bufferRef.current[id]) {
+      setMessages(prev => prev.map(m =>
+        m.id === id ? { ...m, ...bufferRef.current[id] } : m
+      ));
+    }
+  };
+  const cleanup = (id) => {
+    delete bufferRef.current[id];
+  };
+  return { init, appendContent, pushEvent, flushNow, cleanup };
+}
+
 const AgentChatPage = () => {
-  const { sessions, activeSession, setActiveSession, loadSessions } = useSession();
+  const navigate = useNavigate();
+  const { sessions, activeSession, setActiveSession, loadSessions, setSessions } = useSession();
   const [messages, setMessages] = useState([]);
+  const stream = useStreamingMessage(setMessages);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -88,7 +137,9 @@ const AgentChatPage = () => {
     document.addEventListener('mouseup', onUp);
   };
   const ANALYSIS_KEYWORDS = ['quota_parse_diagram', 'quota_infer_rooms', 'quota_count_boards'];
-  const filterAnalysisMsg = (msg) => !(msg.role === 'user' && ANALYSIS_KEYWORDS.some(kw => msg.content?.includes(kw)));
+  const filterAnalysisMsg = (msg) =>
+    !(msg.role === 'user' && ANALYSIS_KEYWORDS.some(kw => msg.content?.includes(kw))) &&
+    msg.role !== 'tool';  // 隐藏 tool 角色消息（前后端调用细节已嵌在 assistant 消息的 events 里）
   const [pollingSessionId, setPollingSessionId] = useState(null);
   const pollRef = useRef(null);
   const lastMsgCount = useRef(0);
@@ -129,9 +180,13 @@ const AgentChatPage = () => {
 
   // 侧边栏点击历史会话后，同步加载页面状态
   const loadedSessionRef = useRef(null);
+  // SSE 流式期间为 true，禁止 useEffect 全量重拉 messages（避免把累积的流式内容擦掉）
+  const streamingRef = useRef(false);
   useEffect(() => {
     if (!activeSession || activeSession.id === loadedSessionRef.current) return;
     loadedSessionRef.current = activeSession.id;
+    console.log('[effect activeSession] activeSession.id=', activeSession.id, 'streamingRef=', streamingRef.current);
+    if (streamingRef.current) return;            // ← SSE 流式期间不重拉
     setLoading(true);
     setBudgetReady(false);
     setSessionStatus(activeSession.status);
@@ -170,6 +225,7 @@ const AgentChatPage = () => {
   const checkRef = useRef(null);
   useEffect(() => {
     if (!activeSession || sending) return;
+    if (streamingRef.current) return;            // ← SSE 流式期间不抢 messages
     const raw = activeSession.equipment_raw || [];
     const confirmed = activeSession.equipment_confirmed || [];
     if (raw.length === 0 || confirmed.length > 0) return;
@@ -188,6 +244,7 @@ const AgentChatPage = () => {
       try {
         const res = await api.get(`/agent/sessions/${sid}`);
         const c = res.data.equipment_confirmed || [];
+        if (streamingRef.current) return;       // ← SSE 期间即使轮询到也跳过
         if (c.length > 0) {
           clearInterval(checkRef.current);
           checkRef.current = null;
@@ -280,34 +337,134 @@ const AgentChatPage = () => {
       message.success('装架图上传成功！后台正在解析分析...');
       setActiveSession(res.data);
       setSessionStatus(res.data.status);
+      // 上传新装架图：清掉旧会话的所有 state（避免与之前假流式残留混在一起）
       setEquipment([]);
+      setMessages([]);                              // ← 清空旧消息列表
+      lastMsgCount.current = 0;
+      loadedSessionRef.current = null;              // ← 清掉 ref 守卫
+      setBudgetReady(false);
+      setBudgetUrl('');
+      setBudgetData(null);
       setTableEditable(false);
       initEditableData([], []);
       initMaterialsData([], []);
+      setInstallMethodData({});
+      setInstallMethodsSubmitted(false);
+      // ★ 关键：setActiveSession 之前先把守卫打开，
+      // 这样 effect 跑的时候 streamingRef=true，会跳过 setMessages 全量替换
+      streamingRef.current = true;
+      setActiveSession(res.data);
 
-      const msgRes = await api.get(`/agent/sessions/${res.data.id}/messages`);
-      setMessages(msgRes.data.filter(filterAnalysisMsg));
+      // 不在这里拉 /messages（会与 SSE 期间累积的临时气泡冲突）
       await loadSessions();
 
-      // 轮询显示 agent 消息
+      // 注意：SSE 流式期间**不启**兑底轮询 — 后端每轮 commit 一次 assistant 整段，
+      // 轮询会把 SSE 流式累积的同一条消息覆盖成 DB 里的整段版本，造成"假流式"。
+      // SSE done 后再启兑底轮询（供后续对话兑底）。
       setAnalyzing(true);
-      lastMsgCount.current = msgRes.data.filter(filterAnalysisMsg).length;
-      setPollingSessionId(res.data.id);
+      lastMsgCount.current = 0;
 
-      // 启动分析并等待完成（期间轮询实时显示对话）
+      // 启动分析并等待完成（走 SSE 流式）
       const analysisPrompt = "严格按照步骤执行：\n1. 调用 quota_parse_diagram 解析装架图\n2. 分析采购状态：查看设备 raw_spec 中的采购标识。**重要：如果 relocation_devices 中包含某设备名称（表示该设备是搬迁设备），则其 purchase_status 必须设为 relocation，不得设为 existing（利旧）。其他设备按 raw_spec 中的标识设为 new/existing。**\n3. 调用 quota_infer_rooms 推断机房\n4. 调用 quota_count_boards 统计接口板\n5. 调用 quota_check_odf 识别接 ODF 的光纤\n6. 调用 quota_get_session_state 确认\n不要问用户是否同意，直接执行。每一步用一句话说明进展。";
-      let finalContent = "";
+
+      // 真流式 assistant 气泡（streamingRef 已在 setActiveSession 前打开）
+      const assistantId = 'a-auto-' + Date.now();
+      stream.init(assistantId);
+      setMessages(prev => [...prev, { id: assistantId, role: 'assistant', content: '', events: [] }]);
+      console.log('[handleUpload] pushed assistant bubble', assistantId);
+
+      let sseSuccess = false;
       try {
-        const chatResp = await api.post(`/agent/sessions/${res.data.id}/chat`, { message: analysisPrompt });
-        finalContent = chatResp.data?.content || "";
-      } catch (_) {}
-      // 分析完成 - 延迟2秒后刷新页面，确保 DB 已完全写入
-      clearInterval(pollRef.current);
-      setPollingSessionId(null);
-      setAnalyzing(false);
-      setTableEditable(true);
-      localStorage.setItem('quota_last_session', String(res.data.id));
-      setTimeout(() => window.location.reload(), 2000);
+        console.log('[handleUpload] streamChat for', res.data.id);
+        await streamChat(res.data.id, { message: analysisPrompt }, (event, data) => {
+          if (event === 'assistant_delta' || event === 'tool_call') {
+            console.log('[SSE]', event, data);
+          }
+          switch (event) {
+            case 'assistant_delta':
+              stream.appendContent(assistantId, data.content);
+              break;
+            case 'tool_call':
+              stream.pushEvent(assistantId, { type: 'tool_call', ...data });
+              break;
+            case 'tool_result':
+              stream.pushEvent(assistantId, { type: 'tool_result', ...data });
+              break;
+            case 'final':
+              // 完整快照（与 assistant_delta 累计结果一致）
+              break;
+            case 'meta':
+              if (Array.isArray(data.equipment_list) && data.equipment_list.length > 0) {
+                setEquipment(data.equipment_list);
+              }
+              break;
+            case 'error':
+              message.error(data.message || '自动分析流式错误');
+              stream.pushEvent(assistantId, { type: 'error', message: data.message });
+              break;
+            case 'done':
+              stream.flushNow(assistantId);
+              stream.cleanup(assistantId);
+              sseSuccess = true;
+              // SSE 结束：进入表格确认状态（不再 reload）
+              setAnalyzing(false);
+              setTableEditable(true);
+              localStorage.setItem('quota_last_session', String(res.data.id));
+              // 只把临时 assistantId 替换成 DB 数字 id（保留 content/events），
+              // 不全量 setMessages，避免与 activeSession effect 竞争
+              (async () => {
+                try {
+                  const finalRes = await api.get(`/agent/sessions/${res.data.id}/messages`);
+                  const dbAssistant = (finalRes.data || []).find(m => m.role === 'assistant');
+                  const dbMsgsCount = (finalRes.data || []).filter(filterAnalysisMsg).length;
+                  if (dbAssistant) {
+                    const dbId = dbAssistant.id;
+                    setMessages(prev => prev.map(m =>
+                      m.id === assistantId ? { ...m, id: dbId } : m
+                    ));
+                  }
+                  lastMsgCount.current = dbMsgsCount;
+                } catch (_) {}
+
+                // SSE done 时主动拉一次 session 快照，把后端工具累计写入的
+                // equipment_confirmed / materials_confirmed 回填到右侧栏表格
+                // （meta.equipment_list 只够 setEquipment，不够 initEditableData/Materials/InstallMethod）
+                try {
+                  const sessionRes = await api.get(`/agent/sessions/${res.data.id}`);
+                  setActiveSession(sessionRes.data);
+                  const raw = sessionRes.data.equipment_raw || [];
+                  const confirmed = sessionRes.data.equipment_confirmed || [];
+                  setEquipment(raw);
+                  initEditableData(raw, confirmed);
+                  initMaterialsData(
+                    sessionRes.data.materials_raw || [],
+                    sessionRes.data.materials_confirmed || {},
+                  );
+                  initInstallMethodData(confirmed);
+                  // 同步更新左侧栏会话列表的 total_items / status（避免重新进入才看到）
+                  setSessions(prev => prev.map(s =>
+                    s.id === sessionRes.data.id
+                      ? { ...s, total_items: sessionRes.data.total_items, status: sessionRes.data.status }
+                      : s
+                  ));
+                } catch (_) {}
+
+                streamingRef.current = false;       // ← 守卫关闭，effect 可继续拉取后续状态
+              })();
+              break;
+            default:
+              break;
+          }
+        });
+      } catch (e) {
+        // SSE 异常（网络断开 / server 崩），兑底轮询兜底
+        stream.pushEvent(assistantId, { type: 'error', message: e.message });
+        stream.flushNow(assistantId);
+        // 启动兑底轮询，继续从 DB 拉取后续 commit 的消息
+        setPollingSessionId(res.data.id);
+        setAnalyzing(false);
+        streamingRef.current = false;         // ← SSE 异常也要释放守卫
+      }
     } catch (e) {
       message.error(e.response?.data?.detail || '上传失败');
     } finally {
@@ -333,7 +490,7 @@ const AgentChatPage = () => {
   const handleSend = async () => {
     if (!input.trim() || !activeSession || sending) return;
 
-    const userMsg = { id: Date.now(), role: 'user', content: input };
+    const userMsg = { id: 'u-' + Date.now(), role: 'user', content: input };
     setMessages(prev => [...prev, userMsg]);
     setInput('');
     setSending(true);
@@ -342,57 +499,84 @@ const AgentChatPage = () => {
     await syncEditableToBackend();
     await syncInstallMethodsToBackend();
 
+    const assistantId = 'a-' + Date.now();
+    stream.init(assistantId);
+    setMessages(prev => [...prev, { id: assistantId, role: 'assistant', content: '', events: [] }]);
+
+    let budgetFetched = false;
     try {
-      const res = await api.post(`/agent/sessions/${activeSession.id}/chat`, {
+      await streamChat(activeSession.id, {
         message: userMsg.content,
-        install_methods: Object.entries(installMethodData).map(([idx, d]) => ({ index: parseInt(idx), install_method: d.install_method, commissioning_method: d.commissioning_method })),
-      });
-      setMessages(prev => [...prev, {
-        id: Date.now() + 1,
-        role: 'assistant',
-        content: res.data.content,
-        budget_url: res.data.budget_ready ? res.data.budget_url : null,
-      }]);
-      if (res.data.budget_ready) {
-        setBudgetReady(true);
-        setBudgetUrl(res.data.budget_url);
-        setSessionStatus('done');
-      }
-      // 优先用 chat 响应中的 equipment_confirmed（最新数据，无 GET 时序问题）
-      const confirmed = res.data.equipment_confirmed || [];
-      if (confirmed.length > 0) {
-        const newData = {};
-        confirmed.forEach((item, idx) => {
-          if (item._confirmed) {
-            newData[idx] = {
-              room: item.room || '',
-              equipment_type: item.equipment_type || '',
-              grade: item.grade || 'mid',
-              purchase_status: item.purchase_status || 'new',
-              include_in_budget: item.include_in_budget !== undefined ? item.include_in_budget : true,
-              board_total: item.board_total !== undefined ? item.board_total : undefined,
-            };
+        install_methods: Object.entries(installMethodData).map(([idx, d]) => ({
+          index: parseInt(idx),
+          install_method: d.install_method,
+          commissioning_method: d.commissioning_method,
+        })),
+      }, (event, data) => {
+        switch (event) {
+          case 'assistant_delta':
+            stream.appendContent(assistantId, data.content);
+            break;
+          case 'tool_call':
+            stream.pushEvent(assistantId, { type: 'tool_call', ...data });
+            break;
+          case 'tool_result':
+            stream.pushEvent(assistantId, { type: 'tool_result', ...data });
+            break;
+          case 'final':
+            // 最终内容快照（与 assistant_delta 累计结果一致，无需额外处理）
+            break;
+          case 'meta': {
+            if (data.budget_ready && !budgetFetched) {
+              budgetFetched = true;
+              setBudgetReady(true);
+              setBudgetUrl(data.budget_url);
+              setSessionStatus('done');
+              fetchAndParseBudget(activeSession.id);
+            }
+            if (Array.isArray(data.equipment_list) && data.equipment_list.length > 0) {
+              setEquipment(data.equipment_list);
+            }
+            break;
           }
-        });
-        setEditableData(prev => ({ ...prev, ...newData }));
-        // 只在 agent 确实修改了安装/调测方式时才更新弹窗
-        if (res.data.install_methods_updated) {
-          initInstallMethodData(confirmed);
+          case 'error':
+            message.error(data.message || '流式错误');
+            stream.pushEvent(assistantId, { type: 'error', message: data.message });
+            break;
+          case 'done':
+            stream.flushNow(assistantId);
+            stream.cleanup(assistantId);
+            // SSE done 后主动拉一次 session 快照，把后端工具累计写入的
+            // equipment_confirmed / materials_confirmed / install_method 回填到右侧栏
+            (async () => {
+              try {
+                const sessionRes = await api.get(`/agent/sessions/${activeSession.id}`);
+                setActiveSession(sessionRes.data);
+                const raw = sessionRes.data.equipment_raw || [];
+                const confirmed = sessionRes.data.equipment_confirmed || [];
+                setEquipment(raw);
+                initEditableData(raw, confirmed);
+                initMaterialsData(
+                  sessionRes.data.materials_raw || [],
+                  sessionRes.data.materials_confirmed || {},
+                );
+                initInstallMethodData(confirmed);
+                setSessions(prev => prev.map(s =>
+                  s.id === sessionRes.data.id
+                    ? { ...s, total_items: sessionRes.data.total_items, status: sessionRes.data.status }
+                    : s
+                ));
+              } catch (_) {}
+            })();
+            break;
+          default:
+            break;
         }
-        // 更新 equipment 列表
-        setEquipment(res.data.equipment_list || []);
-      }
-      // 补充刷新 session（materials 等）
-      try {
-        const sessionRes = await api.get(`/agent/sessions/${activeSession.id}`);
-        setActiveSession(sessionRes.data);
-        initMaterialsData(
-          sessionRes.data.materials_raw || [],
-          sessionRes.data.materials_confirmed || {},
-        );
-      } catch (_) {}
+      });
     } catch (e) {
-      message.error('发送失败');
+      message.error('发送失败：' + (e.message || ''));
+      stream.pushEvent(assistantId, { type: 'error', message: e.message });
+      stream.flushNow(assistantId);
     } finally {
       setSending(false);
     }
@@ -540,6 +724,23 @@ const AgentChatPage = () => {
     setMaterialsConfirmed(false);
   };
 
+  // 下载并解析预算表 xlsx → setBudgetData。供 handleGenerate / handleChat 共用。
+  const fetchAndParseBudget = async (sessionId) => {
+    try {
+      const dl = await api.get(`/agent/sessions/${sessionId}/download`, { responseType: 'arraybuffer' });
+      const wb = XLSX.read(new Uint8Array(dl.data), { type: 'array' });
+      const sheets = {};
+      wb.SheetNames.forEach(name => {
+        sheets[name] = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false });
+      });
+      setBudgetData(sheets);
+      return true;
+    } catch (e) {
+      console.warn('Budget preview parse failed:', e);
+      return false;
+    }
+  };
+
   const handleGenerate = async () => {
     await syncInstallMethodsToBackend();
     setLoading(true);
@@ -551,18 +752,8 @@ const AgentChatPage = () => {
       setSessionStatus('done');
       setRightPanelMode('budget');
       setRightCollapsed(false);
-      // 获取并解析预算表
-      try {
-        const dl = await api.get(`/agent/sessions/${activeSession.id}/download`, { responseType: 'arraybuffer' });
-        const wb = XLSX.read(new Uint8Array(dl.data), { type: 'array' });
-        const sheets = {};
-        wb.SheetNames.forEach(name => {
-          sheets[name] = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false });
-        });
-        setBudgetData(sheets);
-      } catch (e) {
-        console.warn('Budget preview parse failed:', e);
-      }
+      // 下载并解析预算表（共用 helper）
+      await fetchAndParseBudget(activeSession.id);
     } catch (e) {
       message.error(e.response?.data?.detail || '预算生成失败');
     } finally {
@@ -601,6 +792,9 @@ const AgentChatPage = () => {
     setInstallMethodsVisible(false);
     setInstallMethodData({});
     setInstallMethodsSubmitted(false);
+    // 清掉 ref 守卫，否则下次再点同一个历史会话时，
+    // 顶部 useEffect 会被 `id === loadedSessionRef.current` 拦截，不会重新拉数据
+    loadedSessionRef.current = null;
     loadSessions();
   };
 
@@ -617,6 +811,68 @@ const AgentChatPage = () => {
 
   const renderMessage = (msg) => {
     const isUser = msg.role === 'user';
+    // 配对 tool_call ↔ tool_result（按 id / tool_call_id）
+    const toolNodes = [];
+    const pendingResults = {};   // tool_call_id -> tool_result
+    if (Array.isArray(msg.events)) {
+      for (const ev of msg.events) {
+        if (ev.type === 'tool_result') pendingResults[ev.tool_call_id] = ev;
+      }
+      for (const ev of msg.events) {
+        if (ev.type === 'tool_call') {
+          const result = pendingResults[ev.id];
+          toolNodes.push(
+            <div key={ev.id} style={{
+              marginTop: 8, marginBottom: 8,
+              padding: '8px 12px', borderRadius: 8,
+              background: '#fafafa', border: '1px solid #e8e8e8',
+              fontSize: 12, color: '#333',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                <ToolOutlined style={{ color: '#1677ff' }} />
+                <Text strong style={{ fontSize: 12 }}>{ev.name}</Text>
+                {!result && <Spin size="small" />}
+                {result && result.ok && (
+                  <Text type="success" style={{ fontSize: 12 }}>
+                    <CheckCircleOutlined /> 完成
+                  </Text>
+                )}
+                {result && !result.ok && (
+                  <Text type="danger" style={{ fontSize: 12 }}>
+                    <CloseCircleOutlined /> 失败
+                  </Text>
+                )}
+              </div>
+              <pre style={{
+                margin: 0, padding: 6,
+                background: '#f5f5f5', borderRadius: 4,
+                fontSize: 11, maxHeight: 80, overflow: 'auto',
+                whiteSpace: 'pre-wrap', wordBreak: 'break-all',
+              }}>
+                {(() => {
+                  try { return JSON.stringify(JSON.parse(ev.arguments), null, 2); }
+                  catch { return ev.arguments; }
+                })()}
+              </pre>
+              {result && (
+                <div style={{ marginTop: 6, fontSize: 11, color: '#666' }}>
+                  <span style={{ color: '#999' }}>返回 ({result.length} chars)：</span>
+                  <pre style={{
+                    margin: '4px 0 0', padding: 6,
+                    background: '#fff', border: '1px solid #eee', borderRadius: 4,
+                    fontSize: 11, maxHeight: 100, overflow: 'auto',
+                    whiteSpace: 'pre-wrap', wordBreak: 'break-all',
+                  }}>{result.preview}</pre>
+                </div>
+              )}
+            </div>
+          );
+        }
+      }
+    }
+    // 流式错误事件
+    const errorEvent = Array.isArray(msg.events) && msg.events.find(e => e.type === 'error');
+
     return (
       <div key={msg.id} style={{
         display: 'flex',
@@ -624,7 +880,7 @@ const AgentChatPage = () => {
         marginBottom: 16,
       }}>
         <div style={{
-          maxWidth: '75%',
+          maxWidth: '85%',
           padding: '10px 14px',
           borderRadius: 12,
           background: isUser ? '#1677ff' : '#f0f0f0',
@@ -634,8 +890,17 @@ const AgentChatPage = () => {
             {isUser ? <UserOutlined /> : <RobotOutlined />}
             {' '}{isUser ? '你' : '预算助手'}
           </div>
+          {toolNodes}
+          {errorEvent && (
+            <Alert
+              type="error"
+              showIcon
+              message={errorEvent.message || '流式错误'}
+              style={{ marginTop: 8 }}
+            />
+          )}
           <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
-            {msg.content}
+            {(msg.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim()}
           </div>
           {msg.budget_url && (
             <div style={{ marginTop: 10, textAlign: 'right' }}>
@@ -884,7 +1149,16 @@ const AgentChatPage = () => {
                   showUploadList={false}
                   beforeUpload={handleUpload}
                 >
-                  <Button type="primary" size="small" icon={<PlusOutlined />}>
+                  <Button
+                    size="small"
+                    icon={<PlusOutlined />}
+                    style={{
+                      background: 'linear-gradient(135deg, #8aa9d6 0%, #6cbac9 100%)',
+                      border: 'none',
+                      color: '#fff',
+                      boxShadow: '0 2px 6px rgba(138,169,214,0.35)',
+                    }}
+                  >
                     新建会话
                   </Button>
                 </Upload>
@@ -930,7 +1204,12 @@ const AgentChatPage = () => {
               icon={<SendOutlined />}
               onClick={handleSend}
               loading={sending}
-              style={{ height: 50 }}
+              style={{
+                height: 50,
+                background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                border: 'none',
+                boxShadow: '0 4px 12px rgba(102,126,234,0.4)',
+              }}
             >
               发送
             </Button>
@@ -967,28 +1246,13 @@ const AgentChatPage = () => {
         <Card
           title={
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-              <span>{rightPanelMode === 'budget' ? '预算预览' : '设备与耗材'}</span>
+              <span>设备与耗材</span>
               <Space>
                 {budgetReady && (
-                  <Button size="small"
-                    type={rightPanelMode === 'budget' ? 'primary' : 'default'}
-                    onClick={async () => {
-                      if (rightPanelMode === 'budget') { setRightPanelMode('tables'); return; }
-                      setRightPanelMode('budget');
-                      if (!budgetData) {
-                        try {
-                          const dl = await api.get(`/agent/sessions/${activeSession.id}/download`, { responseType: 'arraybuffer' });
-                          const wb = XLSX.read(new Uint8Array(dl.data), { type: 'array' });
-                          const sheets = {};
-                          wb.SheetNames.forEach(name => { sheets[name] = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false }); });
-                          setBudgetData(sheets);
-                        } catch (e) {
-                          console.warn('Budget preview fetch failed:', e);
-                        }
-                      }
-                    }}
+                  <Button size="small" type="primary"
+                    onClick={() => navigate(`/agent/${activeSession?.id}/budget`)}
                   >
-                    {rightPanelMode === 'budget' ? '← 返回表格' : '预览预算'}
+                    预览预算
                   </Button>
                 )}
                 <Tooltip title="折叠右侧面板">
@@ -1000,34 +1264,6 @@ const AgentChatPage = () => {
           style={{ width: rightWidth, display: 'flex', flexDirection: 'column', minHeight: 0, flexShrink: 0 }}
           styles={{ body: { flex: 1, overflow: 'auto', padding: 12 } }}
         >
-          {rightPanelMode === 'budget' ? (
-            <div>
-              <Space style={{ marginBottom: 12 }}>
-                <Button type="primary" icon={<DownloadOutlined />} onClick={handleDownload} size="small">下载预算表</Button>
-              </Space>
-              {budgetData ? Object.entries(budgetData).map(([sheetName, rows]) => {
-                const hdr = rows.find(r => r.length > 0 && String(r[0]).includes('序号')) || rows[4] || [];
-                const hdrIdx = rows.indexOf(hdr);
-                const dataRows = rows.slice(hdrIdx + 1).filter(r => r.length > 0);
-                const cols = hdr.slice(0, 10).map((_, ci) => ({
-                  key: ci,
-                  title: String(hdr[ci] || ''),
-                  dataIndex: 'cells',
-                  width: 100,
-                  render: (cells) => (cells || [])[ci] ?? '',
-                  ellipsis: true,
-                }));
-                return (
-                  <div key={sheetName} style={{ marginBottom: 16 }}>
-                    <Text strong style={{ fontSize: 14 }}>{sheetName}</Text>
-                    <div style={{ maxHeight: 400, overflow: 'auto' }}>
-                      <Table dataSource={dataRows.map((r, i) => ({ key: i, cells: r }))} columns={cols} pagination={false} size="small" bordered />
-                    </div>
-                  </div>
-                );
-              }) : <Text type="secondary">预算已生成，下载Excel文件查看详细内容</Text>}
-            </div>
-          ) : (
             <>
               <Collapse
                 defaultActiveKey={tableEditable ? ['equipment'] : []}
@@ -1119,7 +1355,6 @@ const AgentChatPage = () => {
                 />
               )}
             </>
-          )}
 
           <Modal
             title="设置安装方式与调测方式"
@@ -1131,8 +1366,9 @@ const AgentChatPage = () => {
                 确认安装/调测方式
               </Button>,
             ]}
-            width={700}
+            width={780}
             destroyOnHidden
+            getContainer={() => document.body}
           >
             <Table
               dataSource={Object.keys(installMethodData).map(idx => {
@@ -1153,6 +1389,7 @@ const AgentChatPage = () => {
                       onChange={v => setInstallMethodData(prev => ({ ...prev, [record.key]: { ...prev[record.key], install_method: v } }))}
                       options={INSTALL_METHOD_OPTIONS}
                       style={{ width: 100 }}
+                      getPopupContainer={() => document.body}
                     />
                   ),
                 },
@@ -1168,6 +1405,7 @@ const AgentChatPage = () => {
                         options={COMMISSIONING_METHOD_OPTIONS}
                         disabled={isServer}
                         style={{ width: 115 }}
+                        getPopupContainer={() => document.body}
                       />
                     );
                   },

@@ -1,7 +1,6 @@
 """Agent API 的 Pydantic 模型"""
 from pydantic import BaseModel
 from typing import Optional
-from datetime import datetime
 
 
 class AgentSessionCreate(BaseModel):
@@ -19,7 +18,9 @@ class AgentSessionOut(BaseModel):
     equipment_confirmed: list
     materials_raw: list = []
     materials_confirmed: dict = {}
-    created_at: datetime
+    # ISO 字符串（带 +00:00），由 _session_to_out 用 _to_iso() 注入。
+    # 用 str 而不是 datetime，是因为 wire 上 ISO 字符串更稳、前端 new Date() 也需要。
+    created_at: Optional[str] = None
 
     class Config:
         from_attributes = True

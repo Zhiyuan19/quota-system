@@ -2,7 +2,7 @@ import React from 'react';
 import { Layout, Menu, Button, Dropdown, Tooltip } from 'antd';
 import {
   LinkOutlined, UserOutlined, LogoutOutlined,
-  RobotOutlined, DeleteOutlined,
+  RobotOutlined, DeleteOutlined, SettingOutlined,
 } from '@ant-design/icons';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { SessionProvider, useSession } from '../context/SessionContext';
@@ -85,7 +85,7 @@ function SidebarContent() {
                     {s.total_items || '?'}项
                   </span>
                   <span style={{ fontSize: 10, color: '#ccc', marginLeft: 'auto' }}>
-                    {s.created_at ? new Date(s.created_at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}
+                    {s.created_at ? new Date(s.created_at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai' }) : ''}
                   </span>
                 </div>
               </div>
@@ -127,6 +127,7 @@ function AppLayoutInner() {
             items: [
               { key: 'user', label: `${user.display_name || user.username}`, disabled: true },
               { type: 'divider' },
+              { key: 'settings', icon: <SettingOutlined />, label: '设置', onClick: () => navigate('/settings') },
               { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: handleLogout },
             ],
           }}>

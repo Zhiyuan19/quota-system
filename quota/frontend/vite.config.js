@@ -22,6 +22,22 @@ export default defineConfig({
       'antd',
       '@ant-design/icons',
       'axios',
+      '@univerjs/presets',
+      '@univerjs/core',
+      '@univerjs/ui',
+      '@univerjs/sheets',
+      '@univerjs/sheets-formula',
+      '@univerjs/sheets-ui',
     ],
+  },
+  build: {
+    chunkSizeWarningLimit: 1500,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          univer: ['@univerjs/presets', '@univerjs/core', '@univerjs/sheets', '@univerjs/sheets-formula'],
+        },
+      },
+    },
   },
 })

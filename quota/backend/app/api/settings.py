@@ -1,0 +1,270 @@
+"""
+Settings API — 用户级 LLM 配置管理
+
+端点：
+- GET  /api/settings/llm/providers        返回所有内置 provider 元信息（无需登录）
+- GET  /api/settings/llm/active          返回当前用户激活的 LLM 配置（masked key）
+- PUT  /api/settings/llm/active          创建或更新配置；切换 is_active=true
+- POST /api/settings/llm/test            用提交的 key 测试连通性
+- GET  /api/settings/llm/history         返回该用户所有历史配置
+"""
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
+
+from openai import AsyncOpenAI
+
+from app.database import get_db
+from app.models import User
+from app.services.auth import get_current_user
+from app.services.encryption import encrypt_api_key, decrypt_api_key
+from app.agent.models import UserLLMConfig
+from app.agent.llm_config_schemas import (
+    LLMProviderInfo, LLMConfigOut, LLMConfigUpdate, LLMTestRequest, LLMTestResponse,
+)
+from app.agent.models import _utcnow
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/llm", tags=["Settings · LLM 配置"])
+
+
+# ─────────────────────────────────────────────
+# 内置 provider 列表（与 hermes 通用 OpenAI-兼容协议）
+# ─────────────────────────────────────────────
+LLM_PROVIDERS = [
+    {"id": "openai", "name": "OpenAI",
+     "default_base_url": "https://api.openai.com/v1",
+     "default_model": "gpt-4o-mini",
+     "description": "OpenAI 官方 (GPT-4o / 4o-mini / o1)"},
+    {"id": "deepseek", "name": "DeepSeek",
+     "default_base_url": "https://api.deepseek.com/v1",
+     "default_model": "deepseek-chat",
+     "description": "深度求索 DeepSeek (支持 reasoning_content)"},
+    {"id": "minimax", "name": "MiniMax",
+     "default_base_url": "https://api.minimaxi.com/v1",
+     "default_model": "MiniMax-M3",
+     "description": "MiniMax M3 (支持 reasoning_content + 流式)"},
+    {"id": "zhipu", "name": "智谱 BigModel",
+     "default_base_url": "https://open.bigmodel.cn/api/paas/v4",
+     "default_model": "glm-4-plus",
+     "description": "智谱 GLM-4 系列"},
+    {"id": "moonshot", "name": "月之暗面 Kimi",
+     "default_base_url": "https://api.moonshot.cn/v1",
+     "default_model": "moonshot-v1-8k",
+     "description": "Moonshot Kimi"},
+    {"id": "dashscope", "name": "阿里云 DashScope (Qwen)",
+     "default_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+     "default_model": "qwen-plus",
+     "description": "阿里通义千问（OpenAI 兼容模式）"},
+    {"id": "ollama", "name": "Ollama (本地)",
+     "default_base_url": "http://localhost:11434/v1",
+     "default_model": "llama3.1",
+     "description": "本地 Ollama，无需 API key"},
+    {"id": "custom", "name": "自定义 (OpenAI 兼容)",
+     "default_base_url": "",
+     "default_model": "",
+     "description": "任意 OpenAI 兼容协议端点"},
+]
+
+_PROVIDERS_BY_ID = {p["id"]: p for p in LLM_PROVIDERS}
+
+
+def _mask_key(plain: str) -> str:
+    """把 API key 显示成 'sk-***Xpt3XK86u2fk5Zvw' 这种 mask"""
+    if not plain:
+        return ""
+    if len(plain) <= 8:
+        return "***"
+    return plain[:6] + "***" + plain[-6:]
+
+
+@router.get("/providers", response_model=list[LLMProviderInfo])
+async def list_providers():
+    """返回所有内置 provider 元信息（不需要登录）"""
+    return [
+        LLMProviderInfo(
+            id=p["id"], name=p["name"],
+            default_base_url=p["default_base_url"],
+            default_model=p["default_model"],
+            description=p.get("description", ""),
+        )
+        for p in LLM_PROVIDERS
+    ]
+
+
+@router.get("/active", response_model=LLMConfigOut)
+async def get_active_config(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """获取当前用户激活的 LLM 配置（api_key 不返回明文）"""
+    row = (await db.execute(
+        select(UserLLMConfig).where(
+            UserLLMConfig.user_id == user.id,
+            UserLLMConfig.is_active == True,
+        )
+    )).scalar_one_or_none()
+
+    if not row:
+        return LLMConfigOut()
+
+    plain_key = decrypt_api_key(row.api_key_encrypted or "")
+    return LLMConfigOut(
+        id=row.id,
+        provider=row.provider or "",
+        api_key_masked=_mask_key(plain_key),
+        api_key_set=bool(row.api_key_encrypted),
+        base_url=row.base_url or "",
+        model=row.model or "",
+        is_active=row.is_active,
+        updated_at=row.updated_at.isoformat() if row.updated_at else None,
+    )
+
+
+@router.get("/history", response_model=list[LLMConfigOut])
+async def list_history(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """返回该用户所有历史配置（不含明文 key）"""
+    rows = (await db.execute(
+        select(UserLLMConfig)
+        .where(UserLLMConfig.user_id == user.id)
+        .order_by(UserLLMConfig.updated_at.desc())
+    )).scalars().all()
+
+    return [
+        LLMConfigOut(
+            id=r.id,
+            provider=r.provider or "",
+            api_key_masked="***" if r.api_key_encrypted else "",
+            api_key_set=bool(r.api_key_encrypted),
+            base_url=r.base_url or "",
+            model=r.model or "",
+            is_active=r.is_active,
+            updated_at=r.updated_at.isoformat() if r.updated_at else None,
+        )
+        for r in rows
+    ]
+
+
+@router.put("/active", response_model=LLMConfigOut)
+async def set_active_config(
+    req: LLMConfigUpdate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    创建或更新当前用户的激活配置：
+    - 把所有该用户的 is_active 全置 false
+    - 找到同 provider 的旧记录 → 复用 + 更新字段
+    - 否则新建一条
+    - api_key 为空字符串 → 保留旧值（让用户只切 provider/model 不重输）
+    """
+    if req.provider not in _PROVIDERS_BY_ID:
+        raise HTTPException(400, f"不支持的 provider: {req.provider}")
+
+    # 1) 把所有该用户的 is_active 全置 false（保证一个 user 最多一个 active）
+    existing_active = (await db.execute(
+        select(UserLLMConfig).where(
+            UserLLMConfig.user_id == user.id,
+            UserLLMConfig.is_active == True,
+        )
+    )).scalars().all()
+    for r in existing_active:
+        r.is_active = False
+    flag_modified_batch = []
+
+    # 2) 找同 provider 旧记录
+    existing_same = (await db.execute(
+        select(UserLLMConfig).where(
+            UserLLMConfig.user_id == user.id,
+            UserLLMConfig.provider == req.provider,
+        )
+    )).scalar_one_or_none()
+
+    if existing_same:
+        row = existing_same
+        # 保留旧 key 当用户没填
+        if req.api_key:
+            row.api_key_encrypted = encrypt_api_key(req.api_key)
+        row.base_url = req.base_url or _PROVIDERS_BY_ID[req.provider]["default_base_url"]
+        row.model = req.model or _PROVIDERS_BY_ID[req.provider]["default_model"]
+        row.is_active = True
+        row.updated_at = _utcnow()
+    else:
+        # 新建 — 必须有 api_key（除非是 ollama 之类）
+        api_key_plain = req.api_key
+        if not api_key_plain and req.provider != "ollama":
+            raise HTTPException(400, "请填写 API Key")
+        row = UserLLMConfig(
+            user_id=user.id,
+            provider=req.provider,
+            api_key_encrypted=encrypt_api_key(api_key_plain) if api_key_plain else "",
+            base_url=req.base_url or _PROVIDERS_BY_ID[req.provider]["default_base_url"],
+            model=req.model or _PROVIDERS_BY_ID[req.provider]["default_model"],
+            is_active=True,
+            updated_at=_utcnow(),
+        )
+        db.add(row)
+
+    await db.commit()
+    await db.refresh(row)
+
+    plain_key = decrypt_api_key(row.api_key_encrypted or "")
+    return LLMConfigOut(
+        id=row.id,
+        provider=row.provider,
+        api_key_masked=_mask_key(plain_key),
+        api_key_set=bool(row.api_key_encrypted),
+        base_url=row.base_url or "",
+        model=row.model or "",
+        is_active=True,
+        updated_at=row.updated_at.isoformat() if row.updated_at else None,
+    )
+
+
+@router.post("/test", response_model=LLMTestResponse)
+async def test_config(
+    req: LLMTestRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    测试连通性：用提交的 provider/api_key/base_url/model 跑一次最小调用
+    成功 → ok=True；任何异常 → ok=False + 错误信息
+    """
+    base_url = req.base_url or (
+        _PROVIDERS_BY_ID.get(req.provider, {}).get("default_base_url", "")
+    )
+    model = req.model or (
+        _PROVIDERS_BY_ID.get(req.provider, {}).get("default_model", "gpt-4o-mini")
+    )
+    if not req.api_key and req.provider != "ollama":
+        return LLMTestResponse(ok=False, message="缺少 API Key")
+    if not base_url:
+        return LLMTestResponse(ok=False, message="缺少 base_url")
+
+    try:
+        client = AsyncOpenAI(api_key=req.api_key or "ollama", base_url=base_url)
+        # 用最少 token 的调用验证连通性（限制 5s 超时）
+        resp = await client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": "ping"}],
+            max_tokens=5,
+            timeout=10,
+        )
+        # 不打印响应内容，避免泄漏；只验证形状
+        _ = resp.choices[0].message.content if resp.choices else None
+        return LLMTestResponse(ok=True, message="连接成功")
+    except Exception as e:
+        logger.warning("LLM test failed: %s", e)
+        return LLMTestResponse(ok=False, message=f"{type(e).__name__}: {e}")
+
+
+# 一些编辑工具会被 flag_modified 单独使用，这里确保 import 不被清理
+_ = flag_modified

@@ -2,12 +2,15 @@
 Agent 聊天 API — 上传装架图 → 交互式确认 → 生成预算
 """
 import asyncio
+import datetime
 import json
+import logging
 import traceback
 from pathlib import Path
 from pydantic import BaseModel
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,9 +29,23 @@ from app.agent.schemas import (
 from app.agent.orchestrator import (
     start_agent_session, run_agent_turn,
 )
+from app.agent.hermes_adapter import run_agent_turn as hermes_run_agent_turn
 from app.agent.classifier import initial_classify
 
 router = APIRouter(prefix="/api/agent", tags=["Agent 预算助手"])
+
+logger = logging.getLogger(__name__)
+
+
+def _to_iso(dt):
+    """把 datetime 转成带时区的 ISO 字符串。
+    数据库里的旧行可能是 naive UTC（utcnow 写入的），强制补 +00:00 后缀；
+    新写入的行本身是 aware UTC，直接 isoformat() 即可。"""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.isoformat()
 
 
 async def _background_analysis(session_id: int, user_id: int, prompt: str):
@@ -355,10 +372,10 @@ async def get_messages(
             "role": m.role,
             "content": m.content,
             "tool_name": m.tool_name,
-            "created_at": m.created_at.isoformat() if m.created_at else None,
+            "created_at": _to_iso(m.created_at),
         }
         for m in session.messages
-        if m.role in ("user", "assistant")
+        if m.role in ("user", "assistant", "tool")
     ]
 
 
@@ -397,6 +414,76 @@ async def chat(
         install_methods_updated=resp.get("install_methods_updated", False),
         budget_ready=resp.get("budget_ready", False),
         budget_url=resp.get("budget_url", ""),
+    )
+
+
+@router.post("/sessions/{session_id}/chat/stream")
+async def chat_stream(
+    session_id: int,
+    req: AgentChatRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """流式 chat 端点：返回 SSE，事件类型见 run_agent_turn 注释。
+    与 /chat 端点共享同一套 agent 主循环，区别仅在 on_event callback 把每步事件 yield 出去。
+    """
+    result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+
+    from app.agent.hermes_adapter import sse_event
+
+    async def event_generator():
+        # 把每条 SSE 字节块 yield 给 FastAPI → 浏览器 fetch().getReader()
+        queue: asyncio.Queue = asyncio.Queue()
+        finished = asyncio.Event()
+
+        async def push(payload: bytes):
+            await queue.put(payload)
+
+        async def driver():
+            try:
+                await hermes_run_agent_turn(
+                    session_id, req.message, db,
+                    install_methods=req.install_methods,
+                    on_event=push,
+                )
+            except Exception as e:
+                logger.exception("chat_stream error")
+                await queue.put(sse_event("error", message=f"{type(e).__name__}: {e}", code=500))
+            finally:
+                finished.set()
+                await queue.put(None)  # 终止信号
+
+        task = asyncio.create_task(driver())
+        try:
+            while True:
+                chunk = await queue.get()
+                if chunk is None:
+                    break
+                yield chunk
+        finally:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):
+                    pass
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
     )
 
 
@@ -509,6 +596,18 @@ async def generate_budget(
     session.status = "done"
     await db.commit()
 
+    # ── xlsx → BudgetEntry 写入（DB 单真源）──
+    try:
+        from app.agent.hermes.tools.quota.quota_budget import _xlsx_to_budget_entries
+        await _xlsx_to_budget_entries(
+            output_dir / "预算表.xlsx",
+            session_id=session_id,
+            db=db,
+        )
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"xlsx → BudgetEntry 导入失败: {e}")
+
     return {
         "session_id": session_id,
         "status": "done",
@@ -523,36 +622,179 @@ async def download_budget(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """下载生成的预算表"""
-    from fastapi.responses import FileResponse
+    """下载预算表 — 从 BudgetEntry 表实时生成 xlsx，包含所有编辑后的数据"""
+    from urllib.parse import quote as url_quote
+    from fastapi.responses import StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, Alignment, Border, Side
+    from io import BytesIO
+    from sqlalchemy import select as sql_select
+    from app.models import BudgetEntry
 
-    result = await db.execute(
+    # 校验 session 归属
+    sess_result = await db.execute(
         select(AgentSession).where(
             AgentSession.id == session_id,
             AgentSession.user_id == user.id,
         )
     )
-    session = result.scalar_one_or_none()
+    session = sess_result.scalar_one_or_none()
     if not session:
         raise HTTPException(404, "会话不存在")
 
-    output_dir = UPLOAD_DIR / f"budget_{session_id}"
+    # 读 BudgetEntry
+    rows = (await db.execute(
+        sql_select(BudgetEntry)
+        .where(BudgetEntry.agent_session_id == session_id)
+        .order_by(BudgetEntry.budget_type, BudgetEntry.id)
+    )).scalars().all()
 
-    # 返回预算表
-    file_budget = output_dir / "预算表.xlsx"
-    if file_budget.exists():
-        return FileResponse(
-            str(file_budget),
-            filename="预算表.xlsx",
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-    raise HTTPException(404, "预算文件未找到，请先生成")
+    # 如果没有 budget_entries，fallback 到旧文件
+    if not rows:
+        output_dir = UPLOAD_DIR / f"budget_{session_id}"
+        file_budget = output_dir / "预算表.xlsx"
+        if file_budget.exists():
+            from fastapi.responses import FileResponse
+            return FileResponse(
+                str(file_budget),
+                filename="预算表.xlsx",
+                media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        raise HTTPException(404, "预算文件未找到，请先生成")
+
+    # 生成 xlsx
+    wb = Workbook()
+    construction_rows = [r for r in rows if r.budget_type == "construction"]
+    instrument_rows = [r for r in rows if r.budget_type == "instrument"]
+
+    _BOLD = Font(bold=True, size=11)
+    _CENTER = Alignment(horizontal="center", vertical="center")
+    _THIN = Border(
+        left=Side(style="thin"), right=Side(style="thin"),
+        top=Side(style="thin"), bottom=Side(style="thin"),
+    )
+
+    def _header_row(ws, row_num, headers):
+        for ci, h in enumerate(headers, 1):
+            c = ws.cell(row=row_num, column=ci, value=h)
+            c.font = _BOLD
+            c.alignment = _CENTER
+            c.border = _THIN
+
+    def _data_cell(ws, row_num, col, value):
+        c = ws.cell(row=row_num, column=col, value=value)
+        c.border = _THIN
+        c.alignment = _CENTER
+        return c
+
+    # 表三甲
+    if construction_rows:
+        ws = wb.active
+        ws.title = "表三甲"
+        ws.merge_cells("A1:H1")
+        ws["A1"] = "建筑安装工程量预算表（表三）甲"
+        ws["A1"].font = Font(bold=True, size=14)
+        ws.merge_cells("A2:H2")
+        ws["A2"] = f"项目名称: {session.project_name or f'项目_{session_id}'}"
+
+        headers = ["序号", "定额编号", "项目名称", "单位", "数量",
+                    "技工(工日)", "普工(工日)", "技工合计", "普工合计"]
+        _header_row(ws, 4, headers)
+        r = 5
+        grand_skilled = 0
+        grand_unskilled = 0
+        grand_skilled_total = 0
+        grand_unskilled_total = 0
+        grand_total = 0
+        for i, e in enumerate(construction_rows):
+            _data_cell(ws, r, 1, i + 1)
+            _data_cell(ws, r, 2, e.quota_no)
+            _data_cell(ws, r, 3, e.quota_name).alignment = Alignment(horizontal="left", vertical="center")
+            _data_cell(ws, r, 4, e.unit)
+            _data_cell(ws, r, 5, e.quantity)
+            _data_cell(ws, r, 6, round(e.skilled_days or 0, 2))
+            _data_cell(ws, r, 7, round(e.unskilled_days or 0, 2))
+            row_skilled_total = round((e.skilled_days or 0) * (e.quantity or 0), 2)
+            row_unskilled_total = round((e.unskilled_days or 0) * (e.quantity or 0), 2)
+            _data_cell(ws, r, 8, row_skilled_total)
+            _data_cell(ws, r, 9, row_unskilled_total)
+            grand_skilled += e.skilled_days or 0
+            grand_unskilled += e.unskilled_days or 0
+            grand_skilled_total += row_skilled_total
+            grand_unskilled_total += row_unskilled_total
+            grand_total += e.total_cost or 0
+            r += 1
+        # 合计行
+        _data_cell(ws, r, 1, "合计").font = _BOLD
+        _data_cell(ws, r, 6, round(grand_skilled, 2)).font = _BOLD
+        _data_cell(ws, r, 7, round(grand_unskilled, 2)).font = _BOLD
+        _data_cell(ws, r, 8, round(grand_skilled_total, 2)).font = _BOLD
+        _data_cell(ws, r, 9, round(grand_unskilled_total, 2)).font = _BOLD
+        _data_cell(ws, r, 8, round(grand_total, 2)).font = _BOLD
+        col_widths = {"A": 8, "B": 14, "C": 40, "D": 10, "E": 10,
+                      "F": 12, "G": 12, "H": 12, "I": 12}
+        for col, w in col_widths.items():
+            ws.column_dimensions[col].width = w
+
+    # 表三丙
+    if instrument_rows:
+        if construction_rows:
+            ws = wb.create_sheet("表三丙")
+        else:
+            ws = wb.active
+            ws.title = "表三丙"
+        ws.merge_cells("A1:G1")
+        ws["A1"] = "建筑安装工程仪器仪表使用费预算表（表三）丙"
+        ws["A1"].font = Font(bold=True, size=14)
+        ws.merge_cells("A2:G2")
+        ws["A2"] = f"项目名称: {session.project_name or f'项目_{session_id}'}"
+
+        headers = ["序号", "定额编号", "项目名称", "单位", "数量",
+                     "仪表名称", "台班定额", "单价(元)", "台班合计", "合价(元)"]
+        _header_row(ws, 4, headers)
+        r = 5
+        grand_instr = 0
+        grand_total = 0
+        for i, e in enumerate(instrument_rows):
+            _data_cell(ws, r, 1, i + 1)
+            _data_cell(ws, r, 2, e.quota_no)
+            _data_cell(ws, r, 3, e.quota_name).alignment = Alignment(horizontal="left", vertical="center")
+            _data_cell(ws, r, 4, e.unit)
+            _data_cell(ws, r, 5, e.quantity)
+            _data_cell(ws, r, 6, e.machine_name or "")
+            _data_cell(ws, r, 7, round(e.machine_qty_per_unit or 0, 4))
+            _data_cell(ws, r, 8, round(e.machine_unit_price or 0, 2))
+            _data_cell(ws, r, 9, round(e.instrument_cost or 0, 2))
+            _data_cell(ws, r, 10, round(e.total_cost or 0, 2))
+            grand_instr += e.instrument_cost or 0
+            grand_total += e.total_cost or 0
+            r += 1
+        _data_cell(ws, r, 1, "合计").font = _BOLD
+        ws.cell(row=r, column=9).value = round(grand_instr, 2)
+        ws.cell(row=r, column=9).font = _BOLD
+        ws.cell(row=r, column=9).border = _THIN
+        ws.cell(row=r, column=10).value = round(grand_total, 2)
+        ws.cell(row=r, column=10).font = _BOLD
+        ws.cell(row=r, column=10).border = _THIN
+        for col, w in {"A": 8, "B": 14, "C": 40, "D": 10, "E": 10,
+                        "F": 20, "G": 12, "H": 12, "I": 12, "J": 12}.items():
+            ws.column_dimensions[col].width = w
+
+    bio = BytesIO()
+    wb.save(bio)
+    bio.seek(0)
+
+    return StreamingResponse(
+        bio,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{url_quote('预算表.xlsx')}"},
+    )
 
 
 def _session_to_out(s: AgentSession) -> AgentSessionOut:
     confirmed = s.equipment_confirmed or []
     raw = s.equipment_raw or []
-    return AgentSessionOut(
+    out = AgentSessionOut(
         id=s.id,
         project_id=s.project_id,
         project_name=s.project_name or "",
@@ -563,5 +805,7 @@ def _session_to_out(s: AgentSession) -> AgentSessionOut:
         equipment_confirmed=confirmed,
         materials_raw=s.materials_raw or [],
         materials_confirmed=s.materials_confirmed if isinstance(s.materials_confirmed, dict) else {},
-        created_at=s.created_at,
     )
+    # 把 datetime 转成带 tz 的 ISO 字符串，避免前端 new Date(...) 误解析
+    out.created_at = _to_iso(s.created_at)
+    return out

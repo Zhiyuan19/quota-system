@@ -68,4 +68,65 @@ async def init_db():
                     "UPDATE equipment_mappings SET process_name='路由器接口板安装' "
                     "WHERE equipment_type='router' AND quota_no='TSY3-023' AND step_type='install'"
                 ))
+            # BudgetEntry 增加 agent_session_id 列 + project_id 改 nullable
+            if "budget_entries" in tables:
+                cols_info = conn.execute(text(
+                    "PRAGMA table_info(budget_entries)"
+                )).fetchall()
+                col_names = [row[1] for row in cols_info]
+                col_notnull = {row[1]: row[3] for row in cols_info}
+                if "agent_session_id" not in col_names:
+                    conn.execute(text(
+                        "ALTER TABLE budget_entries ADD COLUMN agent_session_id INTEGER REFERENCES agent_sessions(id)"
+                    ))
+                    conn.execute(text(
+                        "CREATE INDEX IF NOT EXISTS ix_budget_entries_agent_session_id "
+                        "ON budget_entries (agent_session_id)"
+                    ))
+                # 新增 machine_name / machine_qty / machine_price 列（表三丙明细）
+                for col_name, col_type in [("machine_name", "VARCHAR(256)"),
+                                            ("machine_qty_per_unit", "FLOAT"),
+                                            ("machine_unit_price", "FLOAT")]:
+                    if col_name not in col_names:
+                        conn.execute(text(
+                            f"ALTER TABLE budget_entries ADD COLUMN {col_name} {col_type} DEFAULT ''"
+                        ))
+
+                # project_id 改 nullable（SQLite 不能直接 ALTER，必须重建表）
+                # 当前实现仅在表为空时重建（生产有数据要更复杂的迁移）
+                if col_notnull.get("project_id") == 1:
+                    row_count = conn.execute(text(
+                        "SELECT COUNT(*) FROM budget_entries"
+                    )).scalar()
+                    if row_count == 0:
+                        conn.execute(text("ALTER TABLE budget_entries RENAME TO budget_entries_old"))
+                        conn.execute(text(
+                            "CREATE TABLE budget_entries ("
+                            "id INTEGER PRIMARY KEY,"
+                            "project_id INTEGER REFERENCES projects(id),"
+                            "agent_session_id INTEGER REFERENCES agent_sessions(id),"
+                            "quota_no VARCHAR(32) NOT NULL,"
+                            "quota_name VARCHAR(512) NOT NULL,"
+                            "unit VARCHAR(32) NOT NULL,"
+                            "quantity FLOAT DEFAULT 0,"
+                            "skilled_days FLOAT DEFAULT 0,"
+                            "unskilled_days FLOAT DEFAULT 0,"
+                            "labor_cost FLOAT DEFAULT 0,"
+                            "material_cost FLOAT DEFAULT 0,"
+                            "machine_cost FLOAT DEFAULT 0,"
+                            "instrument_cost FLOAT DEFAULT 0,"
+                            "total_cost FLOAT DEFAULT 0,"
+                            "budget_type VARCHAR(16) DEFAULT 'construction',"
+                            "item_match_id INTEGER REFERENCES item_matches(id)"
+                            ")"
+                        ))
+                        conn.execute(text("DROP TABLE budget_entries_old"))
+                        conn.execute(text(
+                            "CREATE INDEX IF NOT EXISTS ix_budget_entries_agent_session_id "
+                            "ON budget_entries (agent_session_id)"
+                        ))
+                    else:
+                        # 有数据的情况需要更复杂迁移（手动 review）；当前打 warning
+                        print(f"[migration WARNING] budget_entries 有 {row_count} 行数据，"
+                              "project_id 仍是 NOT NULL，需要人工迁移")
         await conn.run_sync(_migrate)

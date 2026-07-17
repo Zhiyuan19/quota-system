@@ -1,4 +1,5 @@
 import axios from "axios";
+import { parseSSE } from "./lib/sse";
 
 const API_BASE = "/api";
 
@@ -39,3 +40,24 @@ api.interceptors.response.use(
 );
 
 export default api;
+
+/**
+ * 流式 chat：调用 POST /api/agent/sessions/{id}/chat/stream，
+ * 通过 SSE 协议把每个事件（assistant_delta / tool_call / tool_result / ...）
+ * 回调给 onEvent(event, data)。
+ */
+export async function streamChat(sessionId, body, onEvent) {
+  const token = localStorage.getItem("token");
+  const resp = await fetch(`${API_BASE}/agent/sessions/${sessionId}/chat/stream`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  if (!resp.ok) {
+    throw new Error(`stream failed: ${resp.status}`);
+  }
+  await parseSSE(resp, onEvent);
+}

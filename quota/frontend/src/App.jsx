@@ -5,6 +5,8 @@ import AppLayout from './pages/AppLayout';
 import EquipmentMappingsPage from './pages/EquipmentMappingsPage';
 import AgentChatPage from './pages/AgentChatPage';
 import MaterialMappingsPage from './pages/MaterialMappingsPage';
+import SettingsPage from './pages/SettingsPage';
+import BudgetEditorPage from './pages/BudgetEditorPage';
 
 const PrivateRoute = ({ children }) => {
   const token = localStorage.getItem('token');
@@ -30,7 +32,11 @@ function App() {
           <Route path="agent" element={<AgentChatPage />} />
           <Route path="equipment-mappings" element={<EquipmentMappingsPage />} />
           <Route path="material-mappings" element={<MaterialMappingsPage />} />
+          <Route path="settings" element={<SettingsPage />} />
         </Route>
+        <Route path="/agent/:sessionId/budget" element={
+          <PrivateRoute><BudgetEditorPage /></PrivateRoute>
+        } />
       </Routes>
     </BrowserRouter>
   );
