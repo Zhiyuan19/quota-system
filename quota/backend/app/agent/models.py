@@ -26,6 +26,8 @@ class AgentSession(Base):
     materials_raw = Column(JSON, default=list)   # 从装架图提取的原始耗材表
     equipment_confirmed = Column(JSON, default=list)  # 用户确认后的完整设备信息
     materials_confirmed = Column(JSON, default=list)  # 用户确认后的耗材信息（含ODF状态）
+    equipment_budget_config = Column(JSON, default=dict)  # 表四设备 3 个附加费百分比
+        # 默认值: {"logistics_rate": 0.0517, "warehouse_rate": 0.0364, "delivery_rate": 0.0263}
 
     current_item_idx = Column(Integer, default=0)  # 当前问到第几个设备
     total_items = Column(Integer, default=0)
