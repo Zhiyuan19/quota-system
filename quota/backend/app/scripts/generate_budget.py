@@ -25,6 +25,7 @@ from pathlib import Path
 import pandas as pd
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment, Border, Side
+from openpyxl.utils import get_column_letter
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -1428,6 +1429,79 @@ def generate_table_3c(mappings: list[dict], db: QuotaDB, wb: Workbook, project_n
         ws.column_dimensions[col].width = w
 
     print("  表三丙已添加到工作簿")
+
+
+def write_table_4_material(wb, materials: list[dict], project_name: str = ""):
+    """输出表四主材（国内主材表）sheet
+
+    列结构（参照原模板）：
+      A=序号 / B=器材名称 / C=规格程式 / D=单位 / E=数量 /
+      F=单价除税价 / G=合计除税价(=E*F) / H=增值税(=G*0.13) / I=含税价(=G+H) /
+      J=备注 / K=供货类型 / L=主材类型
+
+    公式列写入字符串形式（openpyxl 不解析），Excel/WPS 打开自动识别为公式
+    """
+    if "表四主材" in wb.sheetnames:
+        del wb["表四主材"]
+    ws = wb.create_sheet("表四主材")
+
+    _BOLD = Font(bold=True, size=11)
+    _CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    # 标题行
+    ws["A1"] = f"国内器材{project_name or ''}表（表四）甲"
+    ws["A2"] = "(国内主材表)"
+    ws.merge_cells("A1:L1")
+    ws.merge_cells("A2:L2")
+
+    # 表头
+    headers_top = ["序号", "器材名称", "规格程式", "单位", "数量", "单价(元)", "合计(元)", "", "", "备注", "供货类型", "主材类型"]
+    headers_sub = [None, None, None, None, None, "除税价", "除税价", "增值税", "含税价", None, None, None]
+    for col_idx, h in enumerate(headers_top, start=1):
+        c = ws.cell(row=4, column=col_idx, value=h)
+        c.font = _BOLD
+        c.alignment = _CENTER
+    for col_idx, h in enumerate(headers_sub, start=1):
+        if h is None:
+            continue
+        c = ws.cell(row=5, column=col_idx, value=h)
+        c.font = _BOLD
+        c.alignment = _CENTER
+    ws.merge_cells("G4:I4")
+    ws.merge_cells("A4:A5")
+    ws.merge_cells("B4:B5")
+    ws.merge_cells("C4:C5")
+    ws.merge_cells("D4:D5")
+    ws.merge_cells("E4:E5")
+    ws.merge_cells("F4:F5")
+    ws.merge_cells("J4:J5")
+    ws.merge_cells("K4:K5")
+    ws.merge_cells("L4:L5")
+
+    # 列宽
+    widths = [6, 24, 28, 8, 8, 12, 14, 12, 12, 16, 14, 14]
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+
+    # 数据行（从第 6 行开始）
+    for idx, mat in enumerate(materials or [], start=6):
+        q = mat.get("quantity", 0) or 0
+        p = mat.get("unit_price", 0) or 0
+        ws.cell(row=idx, column=1, value=idx - 5)
+        ws.cell(row=idx, column=2, value=mat.get("material_name", ""))
+        ws.cell(row=idx, column=3, value=mat.get("material_spec", ""))
+        ws.cell(row=idx, column=4, value=mat.get("unit", ""))
+        ws.cell(row=idx, column=5, value=q)
+        ws.cell(row=idx, column=6, value=p)
+        # 公式列：写字符串，Excel 自动识别
+        ws.cell(row=idx, column=7, value=f"=E{idx}*F{idx}")
+        ws.cell(row=idx, column=8, value=f"=G{idx}*0.13")
+        ws.cell(row=idx, column=9, value=f"=G{idx}+H{idx}")
+        ws.cell(row=idx, column=10, value=mat.get("remark", ""))
+        ws.cell(row=idx, column=11, value=mat.get("supply_type", "甲供材料"))
+        ws.cell(row=idx, column=12, value=mat.get("material_category", "其他"))
+
+    return ws
 
 
 # ═══════════════════════════════════════════════════════════════
