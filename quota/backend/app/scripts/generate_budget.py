@@ -1504,6 +1504,114 @@ def write_table_4_material(wb, materials: list[dict], project_name: str = ""):
     return ws
 
 
+def write_table_4_equipment(wb, equipment: list[dict], config: dict, project_name: str = ""):
+    """输出表四设备（国内设备表）sheet
+
+    在明细行末尾追加 3 个附加费行 + 1 个合计行
+    附加费税率 6%（交通运输业），与明细行 13% 不同
+    """
+    if "表四设备" in wb.sheetnames:
+        del wb["表四设备"]
+    ws = wb.create_sheet("表四设备")
+
+    _BOLD = Font(bold=True, size=11)
+    _CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    _BOLD_RED = Font(bold=True, size=11, color="C00000")
+
+    ws["A1"] = f"国内器材{project_name or ''}表（表四）乙"
+    ws["A2"] = "(国内设备表)"
+    ws.merge_cells("A1:L1")
+    ws.merge_cells("A2:L2")
+
+    headers_top = ["序号", "器材名称", "规格程式", "单位", "数量", "单价(元)", "合计(元)", "", "", "备注", "物料代码", "是否需要安装"]
+    headers_sub = [None, None, None, None, None, "除税价", "除税价", "增值税", "含税价", None, None, None]
+    for col_idx, h in enumerate(headers_top, start=1):
+        c = ws.cell(row=4, column=col_idx, value=h)
+        c.font = _BOLD
+        c.alignment = _CENTER
+    for col_idx, h in enumerate(headers_sub, start=1):
+        if h is None:
+            continue
+        c = ws.cell(row=5, column=col_idx, value=h)
+        c.font = _BOLD
+        c.alignment = _CENTER
+    ws.merge_cells("G4:I4")
+    ws.merge_cells("A4:A5")
+    ws.merge_cells("B4:B5")
+    ws.merge_cells("C4:C5")
+    ws.merge_cells("D4:D5")
+    ws.merge_cells("E4:E5")
+    ws.merge_cells("F4:F5")
+    ws.merge_cells("J4:J5")
+    ws.merge_cells("K4:K5")
+    ws.merge_cells("L4:L5")
+
+    widths = [6, 24, 28, 8, 8, 12, 14, 12, 12, 16, 14, 14]
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+
+    # 数据行
+    data_start = 6
+    data_end = data_start + len(equipment or []) - 1
+    for idx, eq in enumerate(equipment or [], start=data_start):
+        q = eq.get("quantity", 0) or 0
+        p = eq.get("unit_price", 0) or 0
+        ws.cell(row=idx, column=1, value=idx - 5)
+        ws.cell(row=idx, column=2, value=eq.get("equipment_name", ""))
+        ws.cell(row=idx, column=3, value=eq.get("equipment_spec", ""))
+        ws.cell(row=idx, column=4, value=eq.get("unit", ""))
+        ws.cell(row=idx, column=5, value=q)
+        ws.cell(row=idx, column=6, value=p)
+        ws.cell(row=idx, column=7, value=f"=E{idx}*F{idx}")
+        ws.cell(row=idx, column=8, value=f"=G{idx}*0.13")
+        ws.cell(row=idx, column=9, value=f"=G{idx}+H{idx}")
+        ws.cell(row=idx, column=10, value=eq.get("remark", ""))
+        ws.cell(row=idx, column=11, value=eq.get("material_code", ""))
+        ws.cell(row=idx, column=12, value="是" if eq.get("needs_installation", True) else "否")
+
+    # 附加费 3 行
+    logistics = config.get("logistics_rate", 0.0517)
+    warehouse = config.get("warehouse_rate", 0.0364)
+    delivery = config.get("delivery_rate", 0.0263)
+    # 小计1 行（明细 G 列之和）
+    subtotal_row = data_end + 1
+    ws.cell(row=subtotal_row, column=2, value="小计1").font = _BOLD_RED
+    ws.cell(row=subtotal_row, column=7, value=f"=SUM(G{data_start}:G{data_end})")
+    ws.cell(row=subtotal_row, column=8, value=f"=SUM(H{data_start}:H{data_end})")
+    ws.cell(row=subtotal_row, column=9, value=f"=SUM(I{data_start}:I{data_end})")
+
+    # 干线物流费
+    r = subtotal_row + 1
+    ws.cell(row=r, column=2, value="干线物流费")
+    ws.cell(row=r, column=3, value=f"小计1×{logistics*100:.2f}%")
+    ws.cell(row=r, column=7, value=f"=G{subtotal_row}*{logistics}")
+    ws.cell(row=r, column=8, value=f"=G{r}*0.06")
+    ws.cell(row=r, column=9, value=f"=G{r}+H{r}")
+    # 省库仓储费
+    r2 = r + 1
+    ws.cell(row=r2, column=2, value="省库仓储费")
+    ws.cell(row=r2, column=3, value=f"小计1×{warehouse*100:.2f}%")
+    ws.cell(row=r2, column=7, value=f"=G{subtotal_row}*{warehouse}")
+    ws.cell(row=r2, column=8, value=f"=G{r2}*0.06")
+    ws.cell(row=r2, column=9, value=f"=G{r2}+H{r2}")
+    # 末端配送费
+    r3 = r2 + 1
+    ws.cell(row=r3, column=2, value="末端配送费")
+    ws.cell(row=r3, column=3, value=f"小计1×{delivery*100:.2f}%")
+    ws.cell(row=r3, column=7, value=f"=G{subtotal_row}*{delivery}")
+    ws.cell(row=r3, column=8, value=f"=G{r3}*0.06")
+    ws.cell(row=r3, column=9, value=f"=G{r3}+H{r3}")
+    # 合计一
+    r4 = r3 + 1
+    ws.cell(row=r4, column=2, value="合计一").font = _BOLD_RED
+    ws.cell(row=r4, column=3, value="(配套设备合计)")
+    ws.cell(row=r4, column=7, value=f"=SUM(G{subtotal_row}:G{r3})")
+    ws.cell(row=r4, column=8, value=f"=SUM(H{subtotal_row}:H{r3})")
+    ws.cell(row=r4, column=9, value=f"=SUM(I{subtotal_row}:I{r3})")
+
+    return ws
+
+
 # ═══════════════════════════════════════════════════════════════
 # 第六部分：公式缓存值处理（Excel 保留公式，预览可读数值）
 # ═══════════════════════════════════════════════════════════════
