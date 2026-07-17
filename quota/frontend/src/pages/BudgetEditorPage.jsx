@@ -3,6 +3,8 @@ import { Button, Space, message, Typography } from 'antd';
 import { ArrowLeftOutlined, DownloadOutlined } from '@ant-design/icons';
 import { useParams, useNavigate } from 'react-router-dom';
 import EditableBudgetTable from '../components/EditableBudgetTable';
+import EditableMaterialTable from '../components/EditableMaterialTable';
+import EditableEquipmentTable from '../components/EditableEquipmentTable';
 import api from '../api';
 
 const { Text } = Typography;
@@ -47,11 +49,17 @@ const BudgetEditorPage = () => {
         </Button>
       </div>
 
-      {/* 可编辑预算表 */}
+      {/* 4 段可编辑预算表 */}
       <div style={{ flex: 1, overflow: 'auto', padding: 16 }}>
         <EditableBudgetTable sessionId={Number(sessionId)} budgetType="construction" />
         <div style={{ marginTop: 16 }}>
           <EditableBudgetTable sessionId={Number(sessionId)} budgetType="instrument" />
+        </div>
+        <div style={{ marginTop: 16 }}>
+          <EditableMaterialTable sessionId={Number(sessionId)} />
+        </div>
+        <div style={{ marginTop: 16 }}>
+          <EditableEquipmentTable sessionId={Number(sessionId)} />
         </div>
       </div>
     </div>
