@@ -1,8 +1,13 @@
 """Agent 会话相关 SQLAlchemy 模型"""
 import datetime
-from sqlalchemy import Column, Integer, String, Text, DateTime, Float, ForeignKey, JSON
+from sqlalchemy import Column, Integer, String, Text, DateTime, Float, ForeignKey, JSON, Boolean
 from sqlalchemy.orm import relationship
 from app.database import Base
+
+
+def _utcnow():
+    """返回带 tz 的 UTC datetime，序列化为 ISO 时会带 +00:00 后缀，避免前端误解析"""
+    return datetime.datetime.now(datetime.timezone.utc)
 
 
 class AgentSession(Base):
@@ -25,9 +30,9 @@ class AgentSession(Base):
     current_item_idx = Column(Integer, default=0)  # 当前问到第几个设备
     total_items = Column(Integer, default=0)
 
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.datetime.utcnow,
-                        onupdate=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow,
+                        onupdate=_utcnow)
 
     messages = relationship("AgentMessage", back_populates="session",
                             cascade="all, delete-orphan", order_by="AgentMessage.created_at")
@@ -45,6 +50,6 @@ class AgentMessage(Base):
     tool_call_id = Column(String(64), default="")
     tool_name = Column(String(64), default="")
     reasoning_content = Column(Text, default="")  # DeepSeek thinking mode 回传
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)
 
     session = relationship("AgentSession", back_populates="messages")
