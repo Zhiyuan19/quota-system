@@ -53,3 +53,17 @@ class AgentMessage(Base):
     created_at = Column(DateTime, default=_utcnow)
 
     session = relationship("AgentSession", back_populates="messages")
+
+
+class UserLLMConfig(Base):
+    """用户级 LLM 配置 — 切换 provider 后下次请求立即生效"""
+    __tablename__ = "user_llm_configs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    provider = Column(String(64), nullable=False)        # openai / deepseek / minimax / ...
+    api_key_encrypted = Column(Text, default="")         # AES 加密后的 api_key
+    base_url = Column(String(512), default="")
+    model = Column(String(128), default="")
+    is_active = Column(Boolean, default=False)            # 当前激活（每个用户至多一条）
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
