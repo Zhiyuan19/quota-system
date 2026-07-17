@@ -271,3 +271,62 @@ class BudgetEntry(Base):
     item_match_id = Column(Integer, ForeignKey("item_matches.id"), nullable=True)
 
     project = relationship("Project", back_populates="budget_entries")
+
+
+class BudgetMaterialEntry(Base):
+    """预算主材（表四甲）
+
+    字段映射到 xlsx 表四主材列：
+    - material_name   → B 器材名称
+    - material_spec   → C 规格程式
+    - unit            → D 单位
+    - quantity        → E 数量
+    - unit_price      → F 单价(元)除税价（用户填）
+    - 公式列 G/H/I 在 xlsx 中由 openpyxl 写入字符串 "=E*F" 等，不进 DB
+    - supply_type     → K 供货类型（甲供材料/乙供材料/自购）
+    - material_category → L 主材类型（光缆/电路/塑料/木材/水泥/其他）
+    - remark          → J 备注
+    """
+    __tablename__ = "budget_material_entries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    agent_session_id = Column(Integer, ForeignKey("agent_sessions.id"), nullable=True, index=True)
+    material_name = Column(String(512), nullable=False)
+    material_spec = Column(String(512), default="", nullable=False)
+    unit = Column(String(32), default="", nullable=False)
+    quantity = Column(Float, default=0)
+    unit_price = Column(Float, default=0)
+    supply_type = Column(String(16), default="甲供材料")
+    material_category = Column(String(16), default="其他")
+    remark = Column(String(512), default="")
+    sort_order = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class BudgetEquipmentEntry(Base):
+    """预算设备（表四乙）
+
+    字段映射到 xlsx 表四设备列：
+    - equipment_name  → B 器材名称
+    - equipment_spec  → C 规格程式
+    - unit            → D 单位
+    - quantity        → E 数量
+    - unit_price      → F 单价(元)除税价（用户填）
+    - material_code   → K 物料代码
+    - needs_installation → L 是否需要安装
+    """
+    __tablename__ = "budget_equipment_entries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    agent_session_id = Column(Integer, ForeignKey("agent_sessions.id"), nullable=True, index=True)
+    equipment_name = Column(String(512), nullable=False)
+    equipment_spec = Column(String(512), default="", nullable=False)
+    unit = Column(String(32), default="", nullable=False)
+    quantity = Column(Float, default=0)
+    unit_price = Column(Float, default=0)
+    material_code = Column(String(64), default="")
+    needs_installation = Column(Boolean, default=True)
+    category_group = Column(String(16), default="")
+    remark = Column(String(512), default="")
+    sort_order = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
