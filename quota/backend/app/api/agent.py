@@ -649,6 +649,30 @@ async def download_budget(
         .order_by(BudgetEntry.budget_type, BudgetEntry.id)
     )).scalars().all()
 
+    # 读 BudgetMaterialEntry + BudgetEquipmentEntry
+    from app.models import BudgetMaterialEntry, BudgetEquipmentEntry
+    mat_rows = (await db.execute(
+        sql_select(BudgetMaterialEntry)
+        .where(BudgetMaterialEntry.agent_session_id == session_id)
+        .order_by(BudgetMaterialEntry.sort_order, BudgetMaterialEntry.id)
+    )).scalars().all()
+    eq_rows = (await db.execute(
+        sql_select(BudgetEquipmentEntry)
+        .where(BudgetEquipmentEntry.agent_session_id == session_id)
+        .order_by(BudgetEquipmentEntry.sort_order, BudgetEquipmentEntry.id)
+    )).scalars().all()
+
+    # 读 equipment_budget_config
+    cfg = session.equipment_budget_config or {}
+    if isinstance(cfg, str):
+        try:
+            import json as _json
+            cfg = _json.loads(cfg)
+        except (ValueError, TypeError):
+            cfg = {}
+    if not cfg:
+        cfg = {"logistics_rate": 0.0517, "warehouse_rate": 0.0364, "delivery_rate": 0.0263}
+
     # 如果没有 budget_entries，fallback 到旧文件
     if not rows:
         output_dir = UPLOAD_DIR / f"budget_{session_id}"
@@ -666,6 +690,41 @@ async def download_budget(
     wb = Workbook()
     construction_rows = [r for r in rows if r.budget_type == "construction"]
     instrument_rows = [r for r in rows if r.budget_type == "instrument"]
+
+    # ── 表四主材 ──
+    from app.scripts.generate_budget import write_table_4_material, write_table_4_equipment
+    if mat_rows:
+        materials_data = [
+            {
+                "material_name": r.material_name,
+                "material_spec": r.material_spec or "",
+                "unit": r.unit or "",
+                "quantity": r.quantity or 0,
+                "unit_price": r.unit_price or 0,
+                "supply_type": r.supply_type or "甲供材料",
+                "material_category": r.material_category or "其他",
+                "remark": r.remark or "",
+            }
+            for r in mat_rows
+        ]
+        write_table_4_material(wb, materials_data, project_name=session.project_name or "")
+
+    # ── 表四设备 ──
+    if eq_rows:
+        equipment_data = [
+            {
+                "equipment_name": r.equipment_name,
+                "equipment_spec": r.equipment_spec or "",
+                "unit": r.unit or "",
+                "quantity": r.quantity or 0,
+                "unit_price": r.unit_price or 0,
+                "material_code": r.material_code or "",
+                "needs_installation": bool(r.needs_installation) if r.needs_installation is not None else True,
+                "remark": r.remark or "",
+            }
+            for r in eq_rows
+        ]
+        write_table_4_equipment(wb, equipment_data, cfg, project_name=session.project_name or "")
 
     _BOLD = Font(bold=True, size=11)
     _CENTER = Alignment(horizontal="center", vertical="center")
