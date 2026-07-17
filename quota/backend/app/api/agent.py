@@ -608,6 +608,20 @@ async def generate_budget(
         import logging
         logging.getLogger(__name__).warning(f"xlsx → BudgetEntry 导入失败: {e}")
 
+    # ── 表四主材/表四设备 写入（DB 单真源，与 Hermes 工具路径对齐）──
+    try:
+        from app.agent.hermes.tools.quota.quota_budget import _seed_material_entries, _seed_equipment_entries
+        await _seed_material_entries(session.materials_raw or [], session_id, db)
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"materials → BudgetMaterialEntry 导入失败: {e}")
+
+    try:
+        await _seed_equipment_entries(session.equipment_confirmed or [], session_id, db)
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"equipment → BudgetEquipmentEntry 导入失败: {e}")
+
     return {
         "session_id": session_id,
         "status": "done",
