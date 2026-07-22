@@ -742,12 +742,14 @@ async def download_budget(
 
     _BOLD = Font(bold=True, size=11)
     _CENTER = Alignment(horizontal="center", vertical="center")
+    _HEADER_BOTTOM = Border(bottom=Side(style="thin"))
 
     def _header_row(ws, row_num, headers):
         for ci, h in enumerate(headers, 1):
             c = ws.cell(row=row_num, column=ci, value=h)
             c.font = _BOLD
             c.alignment = _CENTER
+            c.border = _HEADER_BOTTOM
 
     def _data_cell(ws, row_num, col, value):
         c = ws.cell(row=row_num, column=col, value=value)
