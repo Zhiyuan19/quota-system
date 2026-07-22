@@ -1266,7 +1266,6 @@ def _set_header_row(ws, row, headers):
         cell = ws.cell(row=row, column=col, value=h)
         cell.font = BOLD_FONT
         cell.alignment = CENTER_ALIGN
-        cell.border = THIN_BORDER
 
 
 def _write_room_section_3a(ws, mappings: list[dict], start_row: int, room_name: str,
