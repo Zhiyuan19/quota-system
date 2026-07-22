@@ -742,21 +742,15 @@ async def download_budget(
 
     _BOLD = Font(bold=True, size=11)
     _CENTER = Alignment(horizontal="center", vertical="center")
-    _THIN = Border(
-        left=Side(style="thin"), right=Side(style="thin"),
-        top=Side(style="thin"), bottom=Side(style="thin"),
-    )
 
     def _header_row(ws, row_num, headers):
         for ci, h in enumerate(headers, 1):
             c = ws.cell(row=row_num, column=ci, value=h)
             c.font = _BOLD
             c.alignment = _CENTER
-            c.border = _THIN
 
     def _data_cell(ws, row_num, col, value):
         c = ws.cell(row=row_num, column=col, value=value)
-        c.border = _THIN
         c.alignment = _CENTER
         return c
 
@@ -782,7 +776,7 @@ async def download_budget(
         for i, e in enumerate(construction_rows):
             _data_cell(ws, r, 1, i + 1)
             _data_cell(ws, r, 2, e.quota_no)
-            _data_cell(ws, r, 3, e.quota_name).alignment = Alignment(horizontal="left", vertical="center")
+            _data_cell(ws, r, 3, e.quota_name)
             _data_cell(ws, r, 4, e.unit)
             _data_cell(ws, r, 5, e.quantity)
             _data_cell(ws, r, 6, round(e.skilled_days or 0, 2))
@@ -831,7 +825,7 @@ async def download_budget(
         for i, e in enumerate(instrument_rows):
             _data_cell(ws, r, 1, i + 1)
             _data_cell(ws, r, 2, e.quota_no)
-            _data_cell(ws, r, 3, e.quota_name).alignment = Alignment(horizontal="left", vertical="center")
+            _data_cell(ws, r, 3, e.quota_name)
             _data_cell(ws, r, 4, e.unit)
             _data_cell(ws, r, 5, e.quantity)
             _data_cell(ws, r, 6, e.machine_name or "")
@@ -845,12 +839,10 @@ async def download_budget(
         _data_cell(ws, r, 1, "合计").font = _BOLD
         ws.cell(row=r, column=9).value = round(grand_instr, 2)
         ws.cell(row=r, column=9).font = _BOLD
-        ws.cell(row=r, column=9).border = _THIN
         ws.cell(row=r, column=10).value = round(grand_total, 2)
         ws.cell(row=r, column=10).font = _BOLD
-        ws.cell(row=r, column=10).border = _THIN
         for col, w in {"A": 8, "B": 14, "C": 40, "D": 10, "E": 10,
-                        "F": 20, "G": 12, "H": 12, "I": 12, "J": 12}.items():
+                        "F": 24, "G": 10, "H": 10, "I": 10, "J": 12}.items():
             ws.column_dimensions[col].width = w
 
     bio = BytesIO()
