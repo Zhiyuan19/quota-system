@@ -751,7 +751,6 @@ async def download_budget(
 
     def _data_cell(ws, row_num, col, value):
         c = ws.cell(row=row_num, column=col, value=value)
-        c.alignment = _CENTER
         return c
 
     # 表三甲
