@@ -32,6 +32,7 @@ class BudgetEquipmentOut(BaseModel):
     material_code: str
     needs_installation: bool
     category_group: str
+    equipment_category: str = ""
     remark: str
     sort_order: int
 
@@ -45,6 +46,7 @@ class BudgetEquipmentPatch(BaseModel):
     material_code: Optional[str] = None
     needs_installation: Optional[bool] = None
     category_group: Optional[str] = None
+    equipment_category: Optional[str] = None
     remark: Optional[str] = None
     sort_order: Optional[int] = None
 
@@ -58,6 +60,7 @@ class BudgetEquipmentCreate(BaseModel):
     material_code: str = ""
     needs_installation: bool = True
     category_group: str = ""
+    equipment_category: str = ""
     remark: str = ""
 
 
@@ -70,6 +73,7 @@ class BudgetEquipmentBulkItem(BaseModel):
     material_code: str = ""
     needs_installation: bool = True
     category_group: str = ""
+    equipment_category: str = ""
     remark: str = ""
     sort_order: int = 0
 
@@ -90,6 +94,7 @@ def _to_out(row: BudgetEquipmentEntry) -> BudgetEquipmentOut:
         material_code=row.material_code or "",
         needs_installation=bool(row.needs_installation) if row.needs_installation is not None else True,
         category_group=row.category_group or "",
+        equipment_category=row.equipment_category or "",
         remark=row.remark or "",
         sort_order=row.sort_order or 0,
     )
@@ -211,6 +216,7 @@ async def bulk_upsert_equipment(
             material_code=ent.material_code or "",
             needs_installation=ent.needs_installation,
             category_group=ent.category_group or "",
+            equipment_category=ent.equipment_category or "",
             remark=ent.remark or "",
             sort_order=ent.sort_order if ent.sort_order else i,
         )
