@@ -2029,20 +2029,21 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
         grouped[cat] = [e for e in equipment if (e.get("equipment_category") or "二") == cat]
 
     # 每大类：填入预留行，超出则插行
+    # shift 累计 insert_rows 造成的行号偏移：插行会整体下移后续所有行，
+    # 因此后面大类（含附加费行）的目标行号都要加上 shift
+    shift = 0
     for cat, items in grouped.items():
         rows = TABLE4_EQUIPMENT_ROWS.get(cat, [])
         for i, eq in enumerate(items):
             if i < len(rows):
-                row = rows[i]
+                # 预留行：模板行号已因之前大类的插行而整体下移
+                row = rows[i] + shift
             else:
-                # 超出预留行：复制上一数据行，插入到末尾
-                prev_row = rows[-1] if rows else 44
-                wb_copy = None
-                # 找到该大类最后一个数据行后的空白行插入
-                insert_at = rows[-1] + (i - len(rows)) + 1 if rows else 44 + i
+                # 超出预留行：在大类最后一个数据行之后插入新行
+                insert_at = (rows[-1] + shift + (i - len(rows)) + 1) if rows else 44 + shift + i
                 ws.insert_rows(insert_at)
+                shift += 1
                 row = insert_at
-                # 复制公式模板（=F{row}*E{row} 等）
             ws.cell(row=row, column=2, value=eq.get("equipment_name", ""))
             ws.cell(row=row, column=3, value=eq.get("equipment_spec", ""))
             ws.cell(row=row, column=4, value=eq.get("unit", ""))
@@ -2051,22 +2052,25 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
             ws.cell(row=row, column=10, value=eq.get("remark", ""))
             ws.cell(row=row, column=11, value=eq.get("material_code", ""))
             ws.cell(row=row, column=12, value="是" if eq.get("needs_installation", True) else "否")
-            # G/H/I 列保留模板公式（原样不动）
-            if ws.cell(row=row, column=7).value is None:
-                ws.cell(row=row, column=7, value=f"=F{row}*E{row}")
-            if ws.cell(row=row, column=8).value is None:
-                ws.cell(row=row, column=8, value=f"=G{row}*0.13")
-            if ws.cell(row=row, column=9).value is None:
-                ws.cell(row=row, column=9, value=f"=G{row}+H{row}")
+            # G/H/I 公式一律按实际行号重写：插行后模板公式仍指向旧行号，已失效
+            ws.cell(row=row, column=7, value=f"=F{row}*E{row}")
+            ws.cell(row=row, column=8, value=f"=G{row}*0.13")
+            ws.cell(row=row, column=9, value=f"=G{row}+H{row}")
 
-    # 附加费百分比写模板行
-    # 一配套器材：row 37/38/39（干线物流/省库仓储/末端配送），row 36 小计1
-    ws["G37"] = f"=G36*{config.get('logistics_rate', 0.0517)}"
-    ws["G38"] = f"=G36*{config.get('warehouse_rate', 0.0364)}"
-    ws["G39"] = f"=G36*{config.get('delivery_rate', 0.0263)}"
-    # 二主合同设备：row 122/123/124（端到端/省库/末端配送），row 121 小计一
-    ws["G122"] = f"=G121*{config.get('e2e_delivery_rate', 0.0134)}"
-    ws["G123"] = f"=G121*{config.get('wh2_rate', 0.0364)}"
-    ws["G124"] = f"=G121*{config.get('delivery2_rate', 0.0046)}"
+    # 附加费百分比写模板行（动态定位，避免插行后固定行号偏移）
+    # 一配套器材：干线物流费行 r → 小计1(r-1)；省库仓储/末端配送紧随其后
+    for r in range(1, ws.max_row + 1):
+        if ws.cell(row=r, column=2).value == "干线物流费":
+            ws.cell(row=r, column=7, value=f"=G{r-1}*{config.get('logistics_rate', 0.0517)}")
+            ws.cell(row=r + 1, column=7, value=f"=G{r-1}*{config.get('warehouse_rate', 0.0364)}")
+            ws.cell(row=r + 2, column=7, value=f"=G{r-1}*{config.get('delivery_rate', 0.0263)}")
+            break
+    # 二主合同设备：端到端配送费行 r → 小计一(r-1)；省库仓储/末端配送紧随其后
+    for r in range(1, ws.max_row + 1):
+        if ws.cell(row=r, column=2).value == "端到端配送费":
+            ws.cell(row=r, column=7, value=f"=G{r-1}*{config.get('e2e_delivery_rate', 0.0134)}")
+            ws.cell(row=r + 1, column=7, value=f"=G{r-1}*{config.get('wh2_rate', 0.0364)}")
+            ws.cell(row=r + 2, column=7, value=f"=G{r-1}*{config.get('delivery2_rate', 0.0046)}")
+            break
 
     return ws
