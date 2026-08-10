@@ -327,6 +327,7 @@ class BudgetEquipmentEntry(Base):
     material_code = Column(String(64), default="")
     needs_installation = Column(Boolean, default=True)
     category_group = Column(String(16), default="")
+    equipment_category = Column(String(16), default="")  # 表四大类：一/二/三/四/五
     remark = Column(String(512), default="")
     sort_order = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)

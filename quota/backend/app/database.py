@@ -178,4 +178,13 @@ async def init_db():
                 "CREATE INDEX IF NOT EXISTS ix_budget_equipment_entries_agent_session_id "
                 "ON budget_equipment_entries (agent_session_id)"
             ))
+            # budget_equipment_entries 增加 equipment_category 列
+            if "budget_equipment_entries" in tables:
+                eq_cols = [row[1] for row in conn.execute(
+                    text("PRAGMA table_info(budget_equipment_entries)")
+                ).fetchall()]
+                if "equipment_category" not in eq_cols:
+                    conn.execute(text(
+                        "ALTER TABLE budget_equipment_entries ADD COLUMN equipment_category VARCHAR(16) DEFAULT ''"
+                    ))
         await conn.run_sync(_migrate)
