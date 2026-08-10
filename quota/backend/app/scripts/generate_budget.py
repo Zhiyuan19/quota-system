@@ -2086,6 +2086,9 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
     # 而本函数动态写入的 G/H/I 公式已使用最终行号，需跳过。
     insertions: list = []
     dyn_cells: set = set()
+    # 每大类的溢出行号（超出预留行的实际插入行，最终行号）——用于把溢出金额计入
+    # 大类最后一个"小计N.M"的 SUM 范围（C1 残余修复）。
+    overflow_by_cat: dict[str, list] = {c: [] for c in ["一", "二", "三", "四", "五"]}
 
     # 按大类分组（保持模板行号顺序）
     from collections import OrderedDict
@@ -2110,6 +2113,7 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
                 insertions.append((insert_at, 1))
                 shift += 1
                 row = insert_at
+                overflow_by_cat[cat].append(row)
             ws.cell(row=row, column=2, value=eq.get("equipment_name", ""))
             ws.cell(row=row, column=3, value=eq.get("equipment_spec", ""))
             ws.cell(row=row, column=4, value=eq.get("unit", ""))
@@ -2157,5 +2161,35 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
                     if shifted != v:
                         cell.value = shifted
         _shift_table4_defined_names(wb, sheet_title, insertions)
+
+    # ── 溢出行 SUM 范围扩展（C1 残余，AG-6 补全）──
+    # 移位修正只重写公式里的行号引用，当某大类最后一个"小计N.M"的 SUM 终点
+    # < 首个插行点时（如大类一 小计1.4 =SUM(G31:G32) 在 33、34 插行），溢出行的金额
+    # 不会被计入该小计。这里把该类最后一个"小计N.M"的 SUM 终点扩展到最后一个溢出行。
+    # 安全规则：仅当溢出行紧邻 SUM 终点（first_overflow == sum_end + 1，中间无 spacer）
+    # 且溢出行为连续块时才扩展；有大类二/四 那种 trailing spacer 时跳过，避免重复计数。
+    if any(overflow_by_cat.values()):
+        for cat in ["一", "二", "三", "四", "五"]:
+            overflows = overflow_by_cat[cat]
+            if not overflows:
+                continue
+            first_over, last_over, n_over = overflows[0], overflows[-1], len(overflows)
+            # 溢出行是连续插入在预留行之后的，最后一个溢出行之后紧邻的就是该大类的
+            # 最后一个"小计N.M"（汇总"小计N"还在其后），取其公式做 SUM 终点扩展。
+            target = None
+            for r in range(last_over + 1, ws.max_row + 1):
+                b = ws.cell(row=r, column=2).value
+                if isinstance(b, str) and b.startswith("小计"):
+                    target = r
+                    break
+            if target is None:
+                continue
+            g = ws.cell(row=target, column=7).value
+            m = re.match(r"^=SUM\(G(\d+):G(\d+)\)$", g) if isinstance(g, str) else None
+            if not m:
+                continue
+            sum_start, sum_end = int(m.group(1)), int(m.group(2))
+            if first_over == sum_end + 1 and last_over == sum_end + n_over:
+                ws.cell(row=target, column=7, value=f"=SUM(G{sum_start}:G{last_over})")
 
     return ws
