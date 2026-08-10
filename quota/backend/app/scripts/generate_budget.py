@@ -2040,7 +2040,7 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
                 row = rows[i] + shift
             else:
                 # 超出预留行：在大类最后一个数据行之后插入新行
-                insert_at = (rows[-1] + shift + (i - len(rows)) + 1) if rows else 44 + shift + i
+                insert_at = (rows[-1] + shift + 1) if rows else 44 + shift + i
                 ws.insert_rows(insert_at)
                 shift += 1
                 row = insert_at
