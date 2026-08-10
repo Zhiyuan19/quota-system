@@ -1994,6 +1994,62 @@ TABLE4_EQUIPMENT_ROWS = {
 }
 
 
+# 表四设备插行后的公式行号移位（AG-6）：
+# openpyxl 的 insert_rows 只移动单元格值，不会改写其他单元格里残留的行号引用，
+# 插行后小计/合计/总计等模板公式必须按各插行点做累积行号移位。
+_CELL_REF_RE = re.compile(r"(\$?[A-Za-z]{1,3}\$?)(\d+)")
+
+
+def _shift_table4_row(row: int, insertions: list) -> int:
+    """把表四设备的原始行号按插行点换算为最终行号。
+
+    插行按时间顺序（位置递增）逐个应用：对每个 (pos, count)，若引用行 >= pos 则下移 count。
+    这与 openpyxl 依序 insert_rows 的实际结果一致（相邻插行会形成一个连续块，
+    例如连续插入 33、34 两行等价于在 33 插入 2 行，原 33 行的内容整体移到 35）。
+    """
+    for pos, count in sorted(insertions, key=lambda x: x[0]):
+        if row >= pos:
+            row += count
+    return row
+
+
+def _shift_cell_refs(text: str, sheet_title: str, insertions: list) -> str:
+    """重写文本（公式或定义名称地址）里的单元格行号，只移位指向本表(sheet_title)的引用。
+
+    - 裸引用（G33、$G$31、G31:G32、表四设备!G121）视为本表引用，一律按插行点移位；
+    - 显式跨表引用（表五!D22、参数表!E5、表一!A3）不受表四设备插行影响，保持原样。
+    """
+    if not isinstance(text, str):
+        return text
+
+    def _repl(m: "re.Match") -> str:
+        col = m.group(1)
+        row = int(m.group(2))
+        prefix = text[: m.start()]
+        if prefix.endswith("!"):
+            sheet_m = re.search(r"[^\s+\-*/(),=<>]+$", prefix[:-1])
+            if sheet_m and sheet_m.group(0) != sheet_title:
+                return m.group(0)
+        return f"{col}{_shift_table4_row(row, insertions)}"
+
+    return _CELL_REF_RE.sub(_repl, text)
+
+
+def _shift_table4_defined_names(wb, sheet_title: str, insertions: list) -> None:
+    """更新指向表四设备行的定义名称（配套设备费/合同设备费/小计/总计等），
+    使跨表公式（如表五引用这些名称）在插行后仍指向正确行。"""
+    names = wb.defined_names
+    if not insertions or not names:
+        return
+    for name in names.values():
+        attr = name.attr_text if hasattr(name, "attr_text") else None
+        if not attr or f"{sheet_title}!" not in attr:
+            continue
+        new_attr = _shift_cell_refs(attr, sheet_title, insertions)
+        if new_attr != attr:
+            name.attr_text = new_attr
+
+
 def _clear_template_project_values(ws, sheet_name: str) -> None:
     """清空参数表/表五的具体项目值（保留格式/公式/结构）"""
     if sheet_name == "参数表":
@@ -2003,10 +2059,13 @@ def _clear_template_project_values(ws, sheet_name: str) -> None:
                        "C10", "D10", "C11", "D11", "C12", "D12", "C13", "D13", "C14", "D14", "C15", "D15"]:
             ws[coord] = ""
     elif sheet_name == "表五":
-        # 清空 A6 起的明细行（保留表头）
+        # 清空 A6 起的明细行：保留费用名称标签(列B)与公式/字符串，
+        # 只把硬编码的非零数字值清零（具体项目金额），符合 AG-4「清空具体项目值，保留公式」
+        import numbers
         for r in range(6, ws.max_row + 1):
             for c in range(1, 8):
-                if ws.cell(row=r, column=c).value is not None:
+                v = ws.cell(row=r, column=c).value
+                if isinstance(v, numbers.Number) and not isinstance(v, bool) and v != 0:
                     ws.cell(row=r, column=c).value = None
 
 
@@ -2021,6 +2080,12 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
         ws = wb["表四设备"]
     else:
         ws = wb.create_sheet("表四设备")
+
+    # 插行点记录 + 本函数动态写入的公式坐标集合（AG-6）
+    # 插行只移动单元格、不改写其他单元格公式；后续按插行点对模板公式做行号移位，
+    # 而本函数动态写入的 G/H/I 公式已使用最终行号，需跳过。
+    insertions: list = []
+    dyn_cells: set = set()
 
     # 按大类分组（保持模板行号顺序）
     from collections import OrderedDict
@@ -2042,6 +2107,7 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
                 # 超出预留行：在大类最后一个数据行之后插入新行
                 insert_at = (rows[-1] + shift + 1) if rows else 44 + shift + i
                 ws.insert_rows(insert_at)
+                insertions.append((insert_at, 1))
                 shift += 1
                 row = insert_at
             ws.cell(row=row, column=2, value=eq.get("equipment_name", ""))
@@ -2056,6 +2122,7 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
             ws.cell(row=row, column=7, value=f"=F{row}*E{row}")
             ws.cell(row=row, column=8, value=f"=G{row}*0.13")
             ws.cell(row=row, column=9, value=f"=G{row}+H{row}")
+            dyn_cells.update({f"G{row}", f"H{row}", f"I{row}"})
 
     # 附加费百分比写模板行（动态定位，避免插行后固定行号偏移）
     # 一配套器材：干线物流费行 r → 小计1(r-1)；省库仓储/末端配送紧随其后
@@ -2064,6 +2131,7 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
             ws.cell(row=r, column=7, value=f"=G{r-1}*{config.get('logistics_rate', 0.0517)}")
             ws.cell(row=r + 1, column=7, value=f"=G{r-1}*{config.get('warehouse_rate', 0.0364)}")
             ws.cell(row=r + 2, column=7, value=f"=G{r-1}*{config.get('delivery_rate', 0.0263)}")
+            dyn_cells.update({f"G{r}", f"G{r+1}", f"G{r+2}"})
             break
     # 二主合同设备：端到端配送费行 r → 小计一(r-1)；省库仓储/末端配送紧随其后
     for r in range(1, ws.max_row + 1):
@@ -2071,6 +2139,23 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
             ws.cell(row=r, column=7, value=f"=G{r-1}*{config.get('e2e_delivery_rate', 0.0134)}")
             ws.cell(row=r + 1, column=7, value=f"=G{r-1}*{config.get('wh2_rate', 0.0364)}")
             ws.cell(row=r + 2, column=7, value=f"=G{r-1}*{config.get('delivery2_rate', 0.0046)}")
+            dyn_cells.update({f"G{r}", f"G{r+1}", f"G{r+2}"})
             break
+
+    # ── 插行后公式行号修正（AG-6）──
+    # insert_rows 只移动单元格、不重写其他单元格里的公式，模板的小计/合计/总计
+    # 等公式仍引用旧行号。此处按各插行点累积移位统一修正；本函数动态写入的
+    # G/H/I 公式已使用最终行号，跳过不改。同时更新指向表四设备行的定义名称，
+    # 让表五等跨表公式仍指向正确行。
+    if insertions:
+        sheet_title = ws.title
+        for row_cells in ws.iter_rows():
+            for cell in row_cells:
+                v = cell.value
+                if isinstance(v, str) and v.startswith("=") and cell.coordinate not in dyn_cells:
+                    shifted = _shift_cell_refs(v, sheet_title, insertions)
+                    if shifted != v:
+                        cell.value = shifted
+        _shift_table4_defined_names(wb, sheet_title, insertions)
 
     return ws
