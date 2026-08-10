@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Table, Button, InputNumber, Input, Checkbox, message, Spin, Space, Row, Col } from 'antd';
+import { Table, Button, InputNumber, Input, Checkbox, message, Spin, Space, Row, Col, Select } from 'antd';
 import { PlusOutlined, SaveOutlined } from '@ant-design/icons';
 import {
   getEquipment, saveEquipment,
@@ -12,7 +12,10 @@ const EditableEquipmentTable = ({ sessionId }) => {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [config, setConfig] = useState({ logistics_rate: 5.17, warehouse_rate: 3.64, delivery_rate: 2.63 });
+  const [config, setConfig] = useState({
+    logistics_rate: 5.17, warehouse_rate: 3.64, delivery_rate: 2.63,
+    e2e_delivery_rate: 1.34, wh2_rate: 3.64, delivery2_rate: 0.46,
+  });
 
   const load = useCallback(async () => {
     if (!sessionId) return;
@@ -20,11 +23,14 @@ const EditableEquipmentTable = ({ sessionId }) => {
     try {
       const [rows, cfg] = await Promise.all([getEquipment(sessionId), getEquipmentBudgetConfig(sessionId)]);
       setData(rows.map((r, i) => ({ ...r, key: r.id || `tmp-${i}` })));
-      // 后端存小数（0.0517），前端显示百分比（5.17）
+      // 后端存小数，前端显示百分比
       setConfig({
         logistics_rate: round2((cfg.logistics_rate || 0.0517) * 100),
         warehouse_rate: round2((cfg.warehouse_rate || 0.0364) * 100),
         delivery_rate: round2((cfg.delivery_rate || 0.0263) * 100),
+        e2e_delivery_rate: round2((cfg.e2e_delivery_rate || 0.0134) * 100),
+        wh2_rate: round2((cfg.wh2_rate || 0.0364) * 100),
+        delivery2_rate: round2((cfg.delivery2_rate || 0.0046) * 100),
       });
     } catch (e) {
       if (e.response?.status !== 404) console.error('load equipment failed', e);
@@ -56,6 +62,7 @@ const EditableEquipmentTable = ({ sessionId }) => {
         material_code: r.material_code || '',
         needs_installation: !!r.needs_installation,
         category_group: r.category_group || '',
+        equipment_category: r.equipment_category || '二',
         remark: r.remark || '',
         sort_order: r.sort_order ?? i,
       }));
@@ -75,6 +82,9 @@ const EditableEquipmentTable = ({ sessionId }) => {
         logistics_rate: (config.logistics_rate || 0) / 100,
         warehouse_rate: (config.warehouse_rate || 0) / 100,
         delivery_rate: (config.delivery_rate || 0) / 100,
+        e2e_delivery_rate: (config.e2e_delivery_rate || 0) / 100,
+        wh2_rate: (config.wh2_rate || 0) / 100,
+        delivery2_rate: (config.delivery2_rate || 0) / 100,
       });
       message.success('附加费百分比已保存');
     } catch (e) {
@@ -114,6 +124,19 @@ const EditableEquipmentTable = ({ sessionId }) => {
       render: (v, _, i) => <Input size="small" value={v || ''} onChange={e => updateField(i, 'material_code', e.target.value)} /> },
     { title: '需安装', dataIndex: 'needs_installation', width: '6%',
       render: (v, _, i) => <Checkbox checked={!!v} onChange={e => updateField(i, 'needs_installation', e.target.checked)} /> },
+    { title: '大类', dataIndex: 'equipment_category', width: '8%',
+      render: (v, _, i) => (
+        <Select size="small" value={v || '二'}
+          style={{ width: '100%' }}
+          options={[
+            { value: '一', label: '一配套器材' },
+            { value: '二', label: '二主合同设备' },
+            { value: '三', label: '三利旧/搬迁' },
+            { value: '四', label: '四通用软件' },
+            { value: '五', label: '五应用软件' },
+          ]}
+          onChange={val => updateField(i, 'equipment_category', val)} />
+      )},
   ];
 
   // 派生：3 个附加费 + 合计
@@ -162,6 +185,29 @@ const EditableEquipmentTable = ({ sessionId }) => {
             style={{ width: 90 }}
           />
           <Button size="small" style={{ marginLeft: 16 }} onClick={handleSaveConfig}>保存附加费</Button>
+        </Col>
+        <Col>
+          <span style={{ marginRight: 8 }}>端到端配送费：</span>
+          <InputNumber
+            size="small" min={0} max={100} step={0.01} value={config.e2e_delivery_rate}
+            formatter={v => `${v}%`} parser={v => v.replace('%', '')}
+            onChange={v => setConfig(c => ({ ...c, e2e_delivery_rate: v || 0 }))}
+            style={{ width: 90 }}
+          />
+          <span style={{ margin: '0 16px' }}>省库仓储费(二)：</span>
+          <InputNumber
+            size="small" min={0} max={100} step={0.01} value={config.wh2_rate}
+            formatter={v => `${v}%`} parser={v => v.replace('%', '')}
+            onChange={v => setConfig(c => ({ ...c, wh2_rate: v || 0 }))}
+            style={{ width: 90 }}
+          />
+          <span style={{ margin: '0 16px' }}>末端配送费(二)：</span>
+          <InputNumber
+            size="small" min={0} max={100} step={0.01} value={config.delivery2_rate}
+            formatter={v => `${v}%`} parser={v => v.replace('%', '')}
+            onChange={v => setConfig(c => ({ ...c, delivery2_rate: v || 0 }))}
+            style={{ width: 90 }}
+          />
         </Col>
       </Row>
 
