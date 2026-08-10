@@ -187,4 +187,36 @@ async def init_db():
                     conn.execute(text(
                         "ALTER TABLE budget_equipment_entries ADD COLUMN equipment_category VARCHAR(16) DEFAULT ''"
                     ))
+
+                # ── 回填现有 equipment_category（按 equipment_confirmed 的 type/status）──
+                # 仅当有行且 equipment_category 全空时一次性回填（幂等）
+                empty_cnt = conn.execute(text(
+                    "SELECT COUNT(*) FROM budget_equipment_entries WHERE equipment_category IS NULL OR equipment_category = ''"
+                )).scalar()
+                total_cnt = conn.execute(text(
+                    "SELECT COUNT(*) FROM budget_equipment_entries"
+                )).scalar()
+                if total_cnt > 0 and empty_cnt == total_cnt:
+                    from app.services.equipment_category import category_map
+                    import json as _json
+                    # 对每个有 equipment_confirmed 的 session 回填
+                    for sess in conn.execute(text(
+                        "SELECT id, equipment_confirmed FROM agent_sessions "
+                        "WHERE equipment_confirmed IS NOT NULL AND equipment_confirmed != '[]'"
+                    )).fetchall():
+                        sess_id, ec_json = sess
+                        try:
+                            confirmed = _json.loads(ec_json) if isinstance(ec_json, str) else (ec_json or [])
+                        except Exception:
+                            continue
+                        # 按 sort_order 顺序匹配（seed 时 sort_order = index）
+                        for idx, eq in enumerate(confirmed):
+                            if not isinstance(eq, dict):
+                                continue
+                            cat = category_map(eq.get("equipment_type", ""), eq.get("purchase_status", ""))
+                            conn.execute(text(
+                                "UPDATE budget_equipment_entries SET equipment_category = :cat "
+                                "WHERE agent_session_id = :sess_id AND sort_order = :idx"
+                            ), {"cat": cat, "sess_id": sess_id, "idx": idx})
+                    print(f"[migration] 回填 {empty_cnt} 条 equipment_category")
         await conn.run_sync(_migrate)
