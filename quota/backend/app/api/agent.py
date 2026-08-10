@@ -701,13 +701,28 @@ async def download_budget(
         raise HTTPException(404, "预算文件未找到，请先生成")
 
     # 生成 xlsx
-    wb = Workbook()
+    # 用预算模板作为基底
+    from app.scripts.generate_budget import (
+        get_template_path, write_table_4_equipment_v2, _clear_template_project_values,
+        write_table_4_material,
+    )
+    from openpyxl import load_workbook
+    template_path = get_template_path()
+    if template_path.exists():
+        wb = load_workbook(str(template_path), data_only=False)
+        # 清空参数表/表五项目值
+        for _sn in ["参数表", "表五"]:
+            if _sn in wb.sheetnames:
+                _clear_template_project_values(wb[_sn], _sn)
+    else:
+        wb = Workbook()
     construction_rows = [r for r in rows if r.budget_type == "construction"]
     instrument_rows = [r for r in rows if r.budget_type == "instrument"]
 
     # ── 表四主材 ──
-    from app.scripts.generate_budget import write_table_4_material, write_table_4_equipment
     if mat_rows:
+        if "表四主材" in wb.sheetnames:
+            del wb["表四主材"]
         materials_data = [
             {
                 "material_name": r.material_name,
@@ -723,7 +738,7 @@ async def download_budget(
         ]
         write_table_4_material(wb, materials_data, project_name=session.project_name or "")
 
-    # ── 表四设备 ──
+    # ── 表四设备（对齐预算模板五级结构）──
     if eq_rows:
         equipment_data = [
             {
@@ -734,11 +749,15 @@ async def download_budget(
                 "unit_price": r.unit_price or 0,
                 "material_code": r.material_code or "",
                 "needs_installation": bool(r.needs_installation) if r.needs_installation is not None else True,
+                "equipment_category": r.equipment_category or "二",
                 "remark": r.remark or "",
             }
             for r in eq_rows
         ]
-        write_table_4_equipment(wb, equipment_data, cfg, project_name=session.project_name or "")
+        write_table_4_equipment_v2(wb, equipment_data, cfg)
+    elif "表四设备" in wb.sheetnames:
+        # 无设备数据：保留模板空结构
+        pass
 
     _BOLD = Font(bold=True, size=11)
     _CENTER = Alignment(horizontal="center", vertical="center")
