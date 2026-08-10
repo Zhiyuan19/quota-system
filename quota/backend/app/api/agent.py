@@ -776,9 +776,9 @@ async def download_budget(
 
     # 表三甲
     if construction_rows:
-        ws = wb["表三甲"] if "表三甲" in wb.sheetnames else wb.active
-        if "表三甲" not in wb.sheetnames:
-            ws.title = "表三甲"
+        if "表三甲" in wb.sheetnames:
+            del wb["表三甲"]
+        ws = wb.create_sheet("表三甲")
         ws.merge_cells("A1:H1")
         ws["A1"] = "建筑安装工程量预算表（表三）甲"
         ws["A1"].font = Font(bold=True, size=14)
@@ -827,12 +827,8 @@ async def download_budget(
     # 表三丙
     if instrument_rows:
         if "表三丙" in wb.sheetnames:
-            ws = wb["表三丙"]
-        elif construction_rows:
-            ws = wb.create_sheet("表三丙")
-        else:
-            ws = wb.active
-            ws.title = "表三丙"
+            del wb["表三丙"]
+        ws = wb.create_sheet("表三丙")
         ws.merge_cells("A1:G1")
         ws["A1"] = "建筑安装工程仪器仪表使用费预算表（表三）丙"
         ws["A1"].font = Font(bold=True, size=14)
