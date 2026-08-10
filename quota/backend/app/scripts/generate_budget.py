@@ -1976,3 +1976,97 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def get_template_path() -> Path:
+    """返回预算模板基底路径"""
+    return Path(__file__).resolve().parent.parent / "templates" / "预算模板.xlsx"
+
+
+# 表四设备模板预留行映射：大类 → 数据行号列表（有 =F*E 公式的行）
+TABLE4_EQUIPMENT_ROWS = {
+    "一": [12, 16, 17, 18, 22, 23, 24, 25, 26, 27, 31, 32],
+    "二": [44, 49, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75,
+           80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 105, 106, 107, 108, 113, 114],
+    "三": [129, 130, 131],
+    "四": [139],
+    "五": [],
+}
+
+
+def _clear_template_project_values(ws, sheet_name: str) -> None:
+    """清空参数表/表五的具体项目值（保留格式/公式/结构）"""
+    if sheet_name == "参数表":
+        # 清空 C2/D2 起的具体项目值
+        for coord in ["C2", "D2", "C3", "D3", "C4", "D4", "C5", "D5",
+                       "C6", "D6", "C7", "D7", "C8", "D8", "C9", "D9",
+                       "C10", "D10", "C11", "D11", "C12", "D12", "C13", "D13", "C14", "D14", "C15", "D15"]:
+            ws[coord] = ""
+    elif sheet_name == "表五":
+        # 清空 A6 起的明细行（保留表头）
+        for r in range(6, ws.max_row + 1):
+            for c in range(1, 8):
+                if ws.cell(row=r, column=c).value is not None:
+                    ws.cell(row=r, column=c).value = None
+
+
+def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
+    """按预算模板结构重写表四设备 sheet（复用模板行 + 超出插行）
+
+    equipment 每项: {equipment_name, equipment_spec, unit, quantity, unit_price,
+                     material_code, needs_installation, equipment_category, remark}
+    config: {logistics_rate, warehouse_rate, delivery_rate, e2e_delivery_rate, wh2_rate, delivery2_rate}
+    """
+    if "表四设备" in wb.sheetnames:
+        ws = wb["表四设备"]
+    else:
+        ws = wb.create_sheet("表四设备")
+
+    # 按大类分组（保持模板行号顺序）
+    from collections import OrderedDict
+    grouped: dict[str, list] = OrderedDict()
+    for cat in ["一", "二", "三", "四", "五"]:
+        grouped[cat] = [e for e in equipment if (e.get("equipment_category") or "二") == cat]
+
+    # 每大类：填入预留行，超出则插行
+    for cat, items in grouped.items():
+        rows = TABLE4_EQUIPMENT_ROWS.get(cat, [])
+        for i, eq in enumerate(items):
+            if i < len(rows):
+                row = rows[i]
+            else:
+                # 超出预留行：复制上一数据行，插入到末尾
+                prev_row = rows[-1] if rows else 44
+                wb_copy = None
+                # 找到该大类最后一个数据行后的空白行插入
+                insert_at = rows[-1] + (i - len(rows)) + 1 if rows else 44 + i
+                ws.insert_rows(insert_at)
+                row = insert_at
+                # 复制公式模板（=F{row}*E{row} 等）
+            ws.cell(row=row, column=2, value=eq.get("equipment_name", ""))
+            ws.cell(row=row, column=3, value=eq.get("equipment_spec", ""))
+            ws.cell(row=row, column=4, value=eq.get("unit", ""))
+            ws.cell(row=row, column=5, value=eq.get("quantity", 0))
+            ws.cell(row=row, column=6, value=eq.get("unit_price", 0))
+            ws.cell(row=row, column=10, value=eq.get("remark", ""))
+            ws.cell(row=row, column=11, value=eq.get("material_code", ""))
+            ws.cell(row=row, column=12, value="是" if eq.get("needs_installation", True) else "否")
+            # G/H/I 列保留模板公式（原样不动）
+            if ws.cell(row=row, column=7).value is None:
+                ws.cell(row=row, column=7, value=f"=F{row}*E{row}")
+            if ws.cell(row=row, column=8).value is None:
+                ws.cell(row=row, column=8, value=f"=G{row}*0.13")
+            if ws.cell(row=row, column=9).value is None:
+                ws.cell(row=row, column=9, value=f"=G{row}+H{row}")
+
+    # 附加费百分比写模板行
+    # 一配套器材：row 37/38/39（干线物流/省库仓储/末端配送），row 36 小计1
+    ws["G37"] = f"=G36*{config.get('logistics_rate', 0.0517)}"
+    ws["G38"] = f"=G36*{config.get('warehouse_rate', 0.0364)}"
+    ws["G39"] = f"=G36*{config.get('delivery_rate', 0.0263)}"
+    # 二主合同设备：row 122/123/124（端到端/省库/末端配送），row 121 小计一
+    ws["G122"] = f"=G121*{config.get('e2e_delivery_rate', 0.0134)}"
+    ws["G123"] = f"=G121*{config.get('wh2_rate', 0.0364)}"
+    ws["G124"] = f"=G121*{config.get('delivery2_rate', 0.0046)}"
+
+    return ws
