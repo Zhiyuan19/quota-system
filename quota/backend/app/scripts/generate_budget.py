@@ -2136,6 +2136,28 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
             ws.cell(row=row, column=9, value=f"=G{row}+H{row}")
             dyn_cells.update({f"G{row}", f"H{row}", f"I{row}"})
 
+    # ── category 三 设备行格式统一 ──
+    # 模板 category 三 数据行格式内部不一致（130=10号、131=9号，插行产生的行无边框/默认格式）。
+    # 统一为 category 二 数据行标准格式：10号宋体 + 列对齐 + thin 全边框。
+    if cat_data_rows.get("三"):
+        from openpyxl.styles import Font as _Font, Alignment as _Alignment, Border as _Border, Side as _Side
+        _S = _Side(style="thin")
+        _full_border = _Border(left=_S, right=_S, top=_S, bottom=_S)
+        # 列 → (字体大小, 水平对齐, 是否 wrap)（参照 category 二 数据行 44）
+        _col_style = {
+            1: ("center", True), 2: ("left", True), 3: ("justify", True),
+            4: ("center", False), 5: ("right", True), 6: ("right", True),
+            7: ("right", True), 8: ("right", False), 9: ("right", False),
+            10: ("left", True), 11: ("left", True), 12: ("left", True),
+        }
+        for row in cat_data_rows["三"]:
+            ws.row_dimensions[row].height = 14.0
+            for col, (halign, wrap) in _col_style.items():
+                cell = ws.cell(row=row, column=col)
+                cell.font = _Font(name="宋体", size=10)
+                cell.alignment = _Alignment(horizontal=halign, vertical="center", wrap_text=wrap)
+                cell.border = _full_border
+
     # 附加费百分比写模板行（动态定位，避免插行后固定行号偏移）
     # 一配套器材：干线物流费行 r → 小计1(r-1)；省库仓储/末端配送紧随其后
     for r in range(1, ws.max_row + 1):
