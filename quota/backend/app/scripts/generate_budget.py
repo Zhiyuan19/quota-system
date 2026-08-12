@@ -2240,11 +2240,11 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
         for c in _fmt_cats:
             for row in cat_data_rows[c]:
                 ws.row_dimensions[row].height = 14.0
-            for col, (halign, wrap) in _col_style.items():
-                cell = ws.cell(row=row, column=col)
-                cell.font = _Font(name="宋体", size=10)
-                cell.alignment = _Alignment(horizontal=halign, vertical="center", wrap_text=wrap)
-                cell.border = _full_border
+                for col, (halign, wrap) in _col_style.items():
+                    cell = ws.cell(row=row, column=col)
+                    cell.font = _Font(name="宋体", size=10)
+                    cell.alignment = _Alignment(horizontal=halign, vertical="center", wrap_text=wrap)
+                    cell.border = _full_border
 
     # 附加费百分比写模板行（动态定位，避免插行后固定行号偏移）
     # 一配套器材：干线物流费行 r → 小计1(r-1)；省库仓储/末端配送紧随其后
