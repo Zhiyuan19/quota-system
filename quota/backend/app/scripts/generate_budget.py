@@ -1988,7 +1988,7 @@ TABLE4_EQUIPMENT_ROWS = {
     "一": [12, 16, 17, 18, 22, 23, 24, 25, 26, 27, 31, 32],
     "二": [44, 49, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75,
            80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 105, 106, 107, 108, 113, 114],
-    "三": [129, 130, 131],
+    "三": [130, 131],  # 129 是子组头(纯标题)，数据行从 130 开始
     "四": [139],
     "五": [],
 }
@@ -2100,6 +2100,10 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
     # shift 累计 insert_rows 造成的行号偏移：插行会整体下移后续所有行，
     # 因此后面大类（含附加费行）的目标行号都要加上 shift
     shift = 0
+    # 记录每大类实际填入的数据行（供 category 三 小计 SUM 重写）
+    cat_data_rows: dict[str, list] = {c: [] for c in ["一", "二", "三", "四", "五"]}
+    # 子组头行：该大类的第一个数据行是子组头（纯标题，不写设备数据），数据从第二行开始
+    # 目前仅 category 三 的子组头(3.1)是模板里 129 行，data rows 从 130 开始（TABLE4_EQUIPMENT_ROWS 已排除）
     for cat, items in grouped.items():
         rows = TABLE4_EQUIPMENT_ROWS.get(cat, [])
         for i, eq in enumerate(items):
@@ -2114,6 +2118,10 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
                 shift += 1
                 row = insert_at
                 overflow_by_cat[cat].append(row)
+            # A 列序号：category 三 用 3.1.1/3.1.2/... 连续编号（3.1 是子组头）
+            if cat == "三":
+                ws.cell(row=row, column=1, value=f"3.1.{i + 1}")
+            cat_data_rows[cat].append(row)
             ws.cell(row=row, column=2, value=eq.get("equipment_name", ""))
             ws.cell(row=row, column=3, value=eq.get("equipment_spec", ""))
             ws.cell(row=row, column=4, value=eq.get("unit", ""))
@@ -2145,6 +2153,32 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
             ws.cell(row=r + 2, column=7, value=f"=G{r-1}*{config.get('delivery2_rate', 0.0046)}")
             dyn_cells.update({f"G{r}", f"G{r+1}", f"G{r+2}"})
             break
+
+    # ── category 三 利旧/搬迁设备：小计/合计三 公式动态重写 ──
+    # 模板 category 三 的小计(=G130)只引用单台设备，且插行后行号会变。
+    # 这里按实际数据行范围重写小计 =SUM(数据行) 和合计三 =小计。
+    if cat_data_rows.get("三"):
+        rows3 = cat_data_rows["三"]
+        first3, last3 = rows3[0], rows3[-1]
+        # 定位 category 三 的小计行：B列 == "小计"，且位于 last3 之后
+        subtotal3_row = None
+        for r in range(last3 + 1, ws.max_row + 1):
+            if ws.cell(row=r, column=2).value == "小计":
+                subtotal3_row = r
+                break
+        if subtotal3_row is not None:
+            ws.cell(row=subtotal3_row, column=7, value=f"=SUM(G{first3}:G{last3})")
+            ws.cell(row=subtotal3_row, column=8, value=f"=SUM(H{first3}:H{last3})")
+            ws.cell(row=subtotal3_row, column=9, value=f"=SUM(I{first3}:I{last3})")
+            dyn_cells.update({f"G{subtotal3_row}", f"H{subtotal3_row}", f"I{subtotal3_row}"})
+            # 合计三引用小计
+            for r in range(subtotal3_row + 1, ws.max_row + 1):
+                if ws.cell(row=r, column=2).value == "合计三":
+                    ws.cell(row=r, column=7, value=f"=G{subtotal3_row}")
+                    ws.cell(row=r, column=8, value=f"=H{subtotal3_row}")
+                    ws.cell(row=r, column=9, value=f"=I{subtotal3_row}")
+                    dyn_cells.update({f"G{r}", f"H{r}", f"I{r}"})
+                    break
 
     # ── 插行后公式行号修正（AG-6）──
     # insert_rows 只移动单元格、不重写其他单元格里的公式，模板的小计/合计/总计
