@@ -2100,11 +2100,97 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
     # shift 累计 insert_rows 造成的行号偏移：插行会整体下移后续所有行，
     # 因此后面大类（含附加费行）的目标行号都要加上 shift
     shift = 0
-    # 记录每大类实际填入的数据行（供 category 三 小计 SUM 重写）
+    # 记录每大类实际填入的数据行（供 category 三/一 小计 SUM 重写）
     cat_data_rows: dict[str, list] = {c: [] for c in ["一", "二", "三", "四", "五"]}
-    # 子组头行：该大类的第一个数据行是子组头（纯标题，不写设备数据），数据从第二行开始
-    # 目前仅 category 三 的子组头(3.1)是模板里 129 行，data rows 从 130 开始（TABLE4_EQUIPMENT_ROWS 已排除）
+    # category 一 子组结构：equipment_type → (子组号, 该子组预留数据行列表)
+    # 对应模板：1.1 cabinet / 1.2 pdu / 1.3 cable_mgmt / 1.4 optical_protector
+    CAT1_SUBGROUPS = {
+        "cabinet": ("1.1", [12]),
+        "pdu": ("1.2", [16, 17, 18]),
+        "cable_mgmt": ("1.3", [22, 23, 24, 25, 26, 27]),
+        "optical_protector": ("1.4", [31, 32]),
+    }
     for cat, items in grouped.items():
+        if cat == "一":
+            # category 一：按 equipment_type 归入对应子组，每种子组内顺序填
+            sub_by_type: dict[str, list] = {}
+            for eq in items:
+                t = (eq.get("equipment_type") or "").lower()
+                sub_by_type.setdefault(t, []).append(eq)
+            # 子组顺序：固定 1.1→1.2→1.3→1.4；未知 type 归入 1.1 之后
+            ordered_subgroups = []
+            for t in ["cabinet", "pdu", "cable_mgmt", "optical_protector"]:
+                if t in sub_by_type:
+                    ordered_subgroups.append((t, sub_by_type[t]))
+            # 未识别的 type 追加到最后一个子组
+            for t, eqs in sub_by_type.items():
+                if t not in ["cabinet", "pdu", "cable_mgmt", "optical_protector"]:
+                    ordered_subgroups.append((t, eqs))
+            # 子组号 → 实际填入的数据行（预留 + 插行），供子组小计 SUM 重写
+            sub_data_rows: dict[str, list] = {}
+            # 每个子组：填预留行，超出插行
+            for sub_idx, (t, eqs) in enumerate(ordered_subgroups):
+                sub_no, sub_rows = CAT1_SUBGROUPS.get(t, (f"1.{sub_idx + 1}", []))
+                if not sub_rows:
+                    # 无预留槽位的子组：追加到 category 一 区域末尾（用最后子组末尾）
+                    sub_rows = [32]
+                for j, eq in enumerate(eqs):
+                    if j < len(sub_rows):
+                        row = sub_rows[j] + shift
+                    else:
+                        insert_at = (sub_rows[-1] + shift + 1)
+                        ws.insert_rows(insert_at)
+                        insertions.append((insert_at, 1))
+                        shift += 1
+                        row = insert_at
+                        overflow_by_cat[cat].append(row)
+                    sub_data_rows.setdefault(sub_no, []).append(row)
+                    ws.cell(row=row, column=1, value=f"{sub_no}.{j + 1}")
+                    cat_data_rows[cat].append(row)
+                    ws.cell(row=row, column=2, value=eq.get("equipment_name", ""))
+                    ws.cell(row=row, column=3, value=eq.get("equipment_spec", ""))
+                    ws.cell(row=row, column=4, value=eq.get("unit", ""))
+                    ws.cell(row=row, column=5, value=eq.get("quantity", 0))
+                    ws.cell(row=row, column=6, value=eq.get("unit_price", 0))
+                    ws.cell(row=row, column=10, value=eq.get("remark", ""))
+                    ws.cell(row=row, column=11, value=eq.get("material_code", ""))
+                    ws.cell(row=row, column=12, value="是" if eq.get("needs_installation", True) else "否")
+                    ws.cell(row=row, column=7, value=f"=F{row}*E{row}")
+                    ws.cell(row=row, column=8, value=f"=G{row}*0.13")
+                    ws.cell(row=row, column=9, value=f"=G{row}+H{row}")
+                    dyn_cells.update({f"G{row}", f"H{row}", f"I{row}"})
+            # ── 子组小计 / 汇总 小计1 公式重写 ──
+            # AG-6 移位修正只改公式里的行号，无法让小计 SUM 覆盖插入的溢出行；
+            # 这里按各子组实际数据行重写子组小计，并按实际小计行号重写汇总 小计1。
+            subtotal_rows: dict[str, int] = {}   # B列文本("小计1.1"等) → 实际行号
+            agg_row = None
+            for r in range(1, ws.max_row + 1):
+                b = ws.cell(row=r, column=2).value
+                if isinstance(b, str) and b.startswith("小计1."):
+                    subtotal_rows[b] = r
+                elif isinstance(b, str) and b == "小计1" and agg_row is None:
+                    agg_row = r
+            # 每个有数据的子组：小计 = SUM(该子组全部实际数据行)
+            for sub_no, rows in sub_data_rows.items():
+                st_row = subtotal_rows.get(f"小计{sub_no}")
+                if st_row is None:
+                    continue
+                first, last = rows[0], rows[-1]
+                ws.cell(row=st_row, column=7, value=f"=SUM(G{first}:G{last})")
+                ws.cell(row=st_row, column=8, value=f"=SUM(H{first}:H{last})")
+                ws.cell(row=st_row, column=9, value=f"=SUM(I{first}:I{last})")
+                dyn_cells.update({f"G{st_row}", f"H{st_row}", f"I{st_row}"})
+            # 汇总 小计1：引用 4 个子组小计的实际行号
+            if agg_row is not None:
+                subs = [subtotal_rows[k] for k in
+                        ["小计1.1", "小计1.2", "小计1.3", "小计1.4"] if k in subtotal_rows]
+                if len(subs) == 4:
+                    ws.cell(row=agg_row, column=7, value="=SUM(" + ",".join(f"G{r}" for r in subs) + ")")
+                    ws.cell(row=agg_row, column=8, value="=SUM(" + ",".join(f"H{r}" for r in subs) + ")")
+                    ws.cell(row=agg_row, column=9, value="=SUM(" + ",".join(f"I{r}" for r in subs) + ")")
+                    dyn_cells.update({f"G{agg_row}", f"H{agg_row}", f"I{agg_row}"})
+            continue  # category 一 已单独处理
+
         rows = TABLE4_EQUIPMENT_ROWS.get(cat, [])
         for i, eq in enumerate(items):
             if i < len(rows):
@@ -2136,22 +2222,24 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
             ws.cell(row=row, column=9, value=f"=G{row}+H{row}")
             dyn_cells.update({f"G{row}", f"H{row}", f"I{row}"})
 
-    # ── category 三 设备行格式统一 ──
-    # 模板 category 三 数据行格式内部不一致（130=10号、131=9号，插行产生的行无边框/默认格式）。
-    # 统一为 category 二 数据行标准格式：10号宋体 + 列对齐 + thin 全边框。
-    if cat_data_rows.get("三"):
+    # ── category 一/三 设备行格式统一 ──
+    # 模板 category 一/三 数据行格式内部不一致（category 一 1.3 子组 11号，category 三 131 行 9号，
+    # 插行产生的行无边框/默认格式）。统一为 category 二 数据行标准格式：10号宋体 + 列对齐 + thin 全边框。
+    _fmt_cats = [c for c in ["一", "三"] if cat_data_rows.get(c)]
+    if _fmt_cats:
         from openpyxl.styles import Font as _Font, Alignment as _Alignment, Border as _Border, Side as _Side
         _S = _Side(style="thin")
         _full_border = _Border(left=_S, right=_S, top=_S, bottom=_S)
-        # 列 → (字体大小, 水平对齐, 是否 wrap)（参照 category 二 数据行 44）
+        # 列 → (水平对齐, 是否 wrap)（参照 category 二 数据行 44）
         _col_style = {
             1: ("center", True), 2: ("left", True), 3: ("justify", True),
             4: ("center", False), 5: ("right", True), 6: ("right", True),
             7: ("right", True), 8: ("right", False), 9: ("right", False),
             10: ("left", True), 11: ("left", True), 12: ("left", True),
         }
-        for row in cat_data_rows["三"]:
-            ws.row_dimensions[row].height = 14.0
+        for c in _fmt_cats:
+            for row in cat_data_rows[c]:
+                ws.row_dimensions[row].height = 14.0
             for col, (halign, wrap) in _col_style.items():
                 cell = ws.cell(row=row, column=col)
                 cell.font = _Font(name="宋体", size=10)
