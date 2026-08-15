@@ -85,3 +85,21 @@ def test_over_capacity_raises():
     mats = [_mat(name=f"item{i}") for i in range(99)]
     with pytest.raises(ValueError, match="数据区不足"):
         write_table_4_material(wb, mats, project_name="")
+
+
+def test_supply_type_written_into_J_for_sumifs_match():
+    # 关键 bug 回归：supply_type 必须写进 J 列（SUMIFS 判别列）才能命中
+    # 汇总公式; K 列为备注。甲供段写在数据区起始行 10；乙供段在段间留空行后。
+    wb = _wb()
+    # 甲供 → J10（与模板预置/汇总 SUMIFS 匹配所需的关键判别值）
+    mats = [_mat(supply_type="甲供材料", category="光缆"),
+            _mat(supply_type="乙供材料", category="电缆")]
+    write_table_4_material(wb, mats, project_name="")
+    ws = wb["表四主材"]
+    assert ws["J10"].value == "甲供材料"   # J = 供货类型（SUMIFS 判别）
+    assert ws["L10"].value == "光缆"        # L = 主材类型
+    assert ws["K10"].value == ""            # K = 备注（默认空）
+    # 乙供段：段间留一空行(11)，故乙供落在 12
+    assert ws["J12"].value == "乙供材料"
+    assert ws["L12"].value == "电缆"
+    assert ws["G109"].value.startswith("=ROUND(SUMIFS")  # 汇总公式保留

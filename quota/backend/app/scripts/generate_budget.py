@@ -1436,8 +1436,10 @@ def write_table_4_material(wb, materials: list[dict], project_name: str = ""):
 
     保留模板: 标题公式/双行表头/罗马数字行/占位行/分类标记/甲供乙供汇总区
     /总计/签字/哨兵。仅写入数据区 A/B/C/D/E/F/J/K/L；G/H/I(=E*F/=G*0.13
-    /=G+H)保留模板预置公式不覆写。主材类型 L 列取 {光缆,电缆,塑料,木材,
-    水泥,其他}；本函数不做"电路→电缆"归一（归一在调用方装配段做）。
+    /=G+H)保留模板预置公式不覆写。列映射：J=供货类型(甲供/乙供材料，
+    SUMIFS 判别列，必须被 write 以匹配汇总)、K=备注、L=主材类型。主材类
+    型 L 列取 {光缆,电缆,塑料,木材,水泥,其他}；本函数不做"电路→电缆"
+    归一（归一在调用方装配段做）。
 
     project_name 参数保留向后兼容；模板 A1 标题用命名单元格 概算预算 自取，
     故本函数不写 A1。
@@ -1485,9 +1487,9 @@ def write_table_4_material(wb, materials: list[dict], project_name: str = ""):
         ws.cell(row=r, column=5, value=m.get("quantity", 0) or 0)   # E
         ws.cell(row=r, column=6, value=m.get("unit_price", 0) or 0)  # F
         # G/H/I 不写，保留模板公式
-        ws.cell(row=r, column=10, value=m.get("remark", ""))       # J 备注
-        ws.cell(row=r, column=11, value=m.get("supply_type") or SEG_JIA)  # K
-        ws.cell(row=r, column=12, value=m.get("material_category") or "其他")  # L
+        ws.cell(row=r, column=10, value=m.get("supply_type") or SEG_JIA)  # J 供货类型(SUMIFS 判别列)
+        ws.cell(row=r, column=11, value=m.get("remark", ""))       # K 备注
+        ws.cell(row=r, column=12, value=m.get("material_category") or "其他")  # L 主材类型
 
     row = DATA_FIRST
     idx = 0
