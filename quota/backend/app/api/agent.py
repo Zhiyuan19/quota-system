@@ -734,7 +734,10 @@ async def download_budget(
             }
             for r in mat_rows
         ]
-        write_table_4_material(wb, materials_data, project_name=session.project_name or "")
+        try:
+            write_table_4_material(wb, materials_data, project_name=session.project_name or "")
+        except ValueError as e:
+            raise HTTPException(500, str(e))
 
     # ── 表四设备（对齐预算模板五级结构）──
     if eq_rows:
