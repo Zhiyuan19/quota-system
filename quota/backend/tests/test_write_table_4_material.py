@@ -106,6 +106,29 @@ def test_written_row_unit_price_format_shows_0_not_dash():
     assert ws["G10"].value == "=E10*F10"
 
 
+def test_equipment_v2_price_cols_use_0_00_format():
+    # 回归: 表四设备数据行 F/G/H/I(单价/合计/增值税/含税) 必须用普通 0.00 格式，
+    # 避免模板会计格式(_ * #,##0.00_; ... "-")把 0 显示成横杠；不同行的模板格式参差
+    # (会计/General/#,##0.00) 会导致"有的-有的0"。统一为 0.00。
+    from app.scripts.generate_budget import write_table_4_equipment_v2
+    wb = _wb()
+    cfg = {'logistics_rate':0.05,'warehouse_rate':0.03,'delivery_rate':0.02,
+            'e2e_delivery_rate':0.01,'wh2_rate':0.03,'delivery2_rate':0.004}
+    eq = [{'equipment_name': '测试设备', 'equipment_spec': '', 'unit': '台',
+           'quantity': 2, 'unit_price': 0, 'material_code': '',
+           'needs_installation': True, 'equipment_category': '二', 'remark': ''}]
+    write_table_4_equipment_v2(wb, eq, cfg)
+    ws = wb["表四设备"]
+    # 单个 category 二 设备落到模板预置行 44
+    assert ws["F44"].value == 0
+    assert ws["E44"].value == 2
+    for col, name in [(6, 'F'), (7, 'G'), (8, 'H'), (9, 'I')]:
+        cell = ws.cell(row=44, column=col)
+        assert cell.number_format == "0.00", f'{name}44 fmt={cell.number_format!r}'
+    # 公式保留(G44 仍是公式)
+    assert ws["G44"].value == "=F44*E44"
+
+
 def test_supply_type_written_into_J_for_sumifs_match():
     # 关键 bug 回归：supply_type 必须写进 J 列（SUMIFS 判别列）才能命中
     # 汇总公式; K 列为备注。甲供段写在数据区起始行 10；乙供段在段间留空行后。

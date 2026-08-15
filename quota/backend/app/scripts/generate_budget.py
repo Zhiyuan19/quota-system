@@ -2184,6 +2184,9 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
                     ws.cell(row=row, column=10, value=eq.get("remark", ""))
                     ws.cell(row=row, column=11, value=eq.get("material_code", ""))
                     ws.cell(row=row, column=12, value="是" if eq.get("needs_installation", True) else "否")
+                    # 设备数据行单价/金额列统一为两位小数，避免模板会计格式把 0 显示成横杠"-"
+                    for _col in (6, 7, 8, 9):
+                        ws.cell(row=row, column=_col).number_format = "0.00"
                     ws.cell(row=row, column=7, value=f"=F{row}*E{row}")
                     ws.cell(row=row, column=8, value=f"=G{row}*0.13")
                     ws.cell(row=row, column=9, value=f"=G{row}+H{row}")
@@ -2245,6 +2248,9 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
             ws.cell(row=row, column=10, value=eq.get("remark", ""))
             ws.cell(row=row, column=11, value=eq.get("material_code", ""))
             ws.cell(row=row, column=12, value="是" if eq.get("needs_installation", True) else "否")
+            # 设备数据行单价/金额列统一为普通两位小数格式，避免模板会计格式把 0 显示成横杠"-"
+            for _col in (6, 7, 8, 9):  # F/G/H/I：单价、合计除税、增值税、含税
+                ws.cell(row=row, column=_col).number_format = "0.00"
             # G/H/I 公式一律按实际行号重写：插行后模板公式仍指向旧行号，已失效
             ws.cell(row=row, column=7, value=f"=F{row}*E{row}")
             ws.cell(row=row, column=8, value=f"=G{row}*0.13")
