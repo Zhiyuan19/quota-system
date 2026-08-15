@@ -865,6 +865,19 @@ async def download_budget(
                         "F": 24, "G": 10, "H": 10, "I": 10, "J": 12}.items():
             ws.column_dimensions[col].width = w
 
+    # ── 重排 sheet 顺序与预算模板一致 ──
+    # 表三甲/表三丙 在此函数里 del 后 create_sheet 重建，默认被追加到末尾，
+    # 破坏模板顺序（表三甲/表三乙/表三丙 应相邻且在表四主材之前）。
+    # 保存前按模板 sheetnames 重排 wb._sheets，使下载文件的 sheet 顺序恒等于模板。
+    try:
+        from openpyxl import load_workbook as _reload
+        _tpl = _reload(str(get_template_path()), read_only=True)
+        _order = _tpl.sheetnames
+        _by_title = {ws.title: ws for ws in wb._sheets}
+        wb._sheets = [_by_title[t] for t in _order if t in _by_title]
+    except Exception:
+        pass  # 重排失败则维持当前顺序，不影响文件生成
+
     bio = BytesIO()
     wb.save(bio)
     bio.seek(0)
