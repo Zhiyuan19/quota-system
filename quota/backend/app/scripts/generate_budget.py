@@ -1432,76 +1432,100 @@ def generate_table_3c(mappings: list[dict], db: QuotaDB, wb: Workbook, project_n
 
 
 def write_table_4_material(wb, materials: list[dict], project_name: str = ""):
-    """输出表四主材（国内主材表）sheet
+    """复用模板表四主材 sheet，只在数据区(第10-107行)填本期主材。
 
-    列结构（参照原模板）：
-      A=序号 / B=器材名称 / C=规格程式 / D=单位 / E=数量 /
-      F=单价除税价 / G=合计除税价(=E*F) / H=增值税(=G*0.13) / I=含税价(=G+H) /
-      J=备注 / K=供货类型 / L=主材类型
+    保留模板: 标题公式/双行表头/罗马数字行/占位行/分类标记/甲供乙供汇总区
+    /总计/签字/哨兵。仅写入数据区 A/B/C/D/E/F/J/K/L；G/H/I(=E*F/=G*0.13
+    /=G+H)保留模板预置公式不覆写。主材类型 L 列取 {光缆,电缆,塑料,木材,
+    水泥,其他}；本函数不做"电路→电缆"归一（归一在调用方装配段做）。
 
-    公式列写入字符串形式（openpyxl 不解析），Excel/WPS 打开自动识别为公式
+    project_name 参数保留向后兼容；模板 A1 标题用命名单元格 概算预算 自取，
+    故本函数不写 A1。
     """
-    if "表四主材" in wb.sheetnames:
-        del wb["表四主材"]
-    ws = wb.create_sheet("表四主材")
+    if "表四主材" not in wb.sheetnames:
+        # 降级：模板被误删，最小化建新表以不崩（非正常路径）
+        ws = wb.create_sheet("表四主材")
+        ws["A1"] = f"国内器材{project_name or ''}表（表四）甲"
+        ws["A2"] = "(国内主材表)"
+        print("⚠ 表四主材模板缺失，已降级为最小结构（无汇总公式）")
+    else:
+        ws = wb["表四主材"]
 
-    _BOLD = Font(bold=True, size=11)
-    _CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    # 数据区边界（与汇总 SUMIFS 的 $G$9:$G$107 对齐）
+    DATA_FIRST, DATA_LAST = 10, 107
+    DATA_CAP = DATA_LAST - DATA_FIRST + 1  # 98
 
-    # 标题行
-    ws["A1"] = f"国内器材{project_name or ''}表（表四）甲"
-    ws["A2"] = "(国内主材表)"
-    ws.merge_cells("A1:L1")
-    ws.merge_cells("A2:L2")
+    mats = materials or []
+    # 分段：甲供段在前，乙供段在后，段间留一空行
+    SEG_JIA, SEG_YI = "甲供材料", "乙供材料"
+    _KNOWN_SUPPLY = {SEG_JIA, SEG_YI}
+    _unknown = [m for m in mats if (m.get("supply_type") or SEG_JIA) not in _KNOWN_SUPPLY]
+    if _unknown:
+        print(f"⚠ 表四主材：{len(_unknown)} 项 supply_type 非 甲供/乙供，已归入甲供段：{[m.get('supply_type') for m in _unknown[:5]]}")
+    SEG_OF = lambda m: (m.get("supply_type") or SEG_JIA)
+    seg_yi = [m for m in mats if SEG_OF(m) == SEG_YI]
+    # 甲供 + 空 + 未知 supply_type 都归入甲供段（与 spec"归入甲供并 warn"及上面 warn 文案一致）
+    seg_jia = [m for m in mats if SEG_OF(m) != SEG_YI]
 
-    # 表头
-    headers_top = ["序号", "器材名称", "规格程式", "单位", "数量", "单价(元)", "合计(元)", "", "", "备注", "供货类型", "主材类型"]
-    headers_sub = [None, None, None, None, None, "除税价", "除税价", "增值税", "含税价", None, None, None]
-    for col_idx, h in enumerate(headers_top, start=1):
-        c = ws.cell(row=4, column=col_idx, value=h)
-        c.font = _BOLD
-        c.alignment = _CENTER
-    for col_idx, h in enumerate(headers_sub, start=1):
-        if h is None:
-            continue
-        c = ws.cell(row=5, column=col_idx, value=h)
-        c.font = _BOLD
-        c.alignment = _CENTER
-    ws.merge_cells("G4:I4")
-    ws.merge_cells("A4:A5")
-    ws.merge_cells("B4:B5")
-    ws.merge_cells("C4:C5")
-    ws.merge_cells("D4:D5")
-    ws.merge_cells("E4:E5")
-    ws.merge_cells("F4:F5")
-    ws.merge_cells("J4:J5")
-    ws.merge_cells("K4:K5")
-    ws.merge_cells("L4:L5")
+    # 容量校验需计入段间空行（乙供非空时占 1 行）
+    occupancy = len(seg_jia) + len(seg_yi) + (1 if seg_yi else 0)
+    if occupancy > DATA_CAP:
+        raise ValueError(
+            f"表四主材数据区不足：本期主材 {len(seg_jia) + len(seg_yi)} 项(含段间空行共 {occupancy} 行)超过 {DATA_CAP} 行上限；请减少明细或扩展模板数据区"
+        )
 
-    # 列宽
-    widths = [6, 24, 28, 8, 8, 12, 14, 12, 12, 16, 14, 14]
-    for i, w in enumerate(widths, start=1):
-        ws.column_dimensions[get_column_letter(i)].width = w
+    # 清空数据区旧值（仅非公式列 A-F,J,K,L；保留 G/H/I 公式）
+    _clear_cols_for_rows(ws, DATA_FIRST, DATA_LAST)
 
-    # 数据行（从第 6 行开始）
-    for idx, mat in enumerate(materials or [], start=6):
-        q = mat.get("quantity", 0) or 0
-        p = mat.get("unit_price", 0) or 0
-        ws.cell(row=idx, column=1, value=idx - 5)
-        ws.cell(row=idx, column=2, value=mat.get("material_name", ""))
-        ws.cell(row=idx, column=3, value=mat.get("material_spec", ""))
-        ws.cell(row=idx, column=4, value=mat.get("unit", ""))
-        ws.cell(row=idx, column=5, value=q)
-        ws.cell(row=idx, column=6, value=p)
-        # 公式列：写字符串，Excel 自动识别
-        ws.cell(row=idx, column=7, value=f"=E{idx}*F{idx}")
-        ws.cell(row=idx, column=8, value=f"=G{idx}*0.13")
-        ws.cell(row=idx, column=9, value=f"=G{idx}+H{idx}")
-        ws.cell(row=idx, column=10, value=mat.get("remark", ""))
-        ws.cell(row=idx, column=11, value=mat.get("supply_type", "甲供材料"))
-        ws.cell(row=idx, column=12, value=mat.get("material_category", "其他"))
+    def _write_row(r: int, idx: int, m: dict):
+        ws.cell(row=r, column=1, value=idx)                       # A 序号
+        ws.cell(row=r, column=2, value=m.get("material_name", ""))  # B
+        ws.cell(row=r, column=3, value=m.get("material_spec", "")) # C
+        ws.cell(row=r, column=4, value=m.get("unit", ""))          # D
+        ws.cell(row=r, column=5, value=m.get("quantity", 0) or 0)   # E
+        ws.cell(row=r, column=6, value=m.get("unit_price", 0) or 0)  # F
+        # G/H/I 不写，保留模板公式
+        ws.cell(row=r, column=10, value=m.get("remark", ""))       # J 备注
+        ws.cell(row=r, column=11, value=m.get("supply_type") or SEG_JIA)  # K
+        ws.cell(row=r, column=12, value=m.get("material_category") or "其他")  # L
+
+    row = DATA_FIRST
+    idx = 0
+    for m in seg_jia:
+        idx += 1
+        _write_row(row, idx, m)
+        row += 1
+    # 段间空行（仅当乙供非空）
+    if seg_yi:
+        row += 1  # 留一行空行作分段
+    for m in seg_yi:
+        idx += 1
+        _write_row(row, idx, m)
+        row += 1
 
     return ws
+
+
+def _clear_cols_for_rows(ws, first: int, last: int):
+    """清空指定行区间的非公式列 (A-F, J, K, L)；保留 G/H/I 公式。"""
+    for r in range(first, last + 1):
+        for col in (1, 2, 3, 4, 5, 6, 10, 11, 12):
+            c = ws.cell(row=r, column=col)
+            # 仅当原本是值才清；保留 None 不动
+            if c.value is not None:
+                c.value = None
+
+
+def _normalize_material_category(raw: str | None) -> str:
+    """归一 material_category: 电路→电缆; 限定 {光缆,电缆,塑料,木材,水泥,其他}; 非白名单/空 -> 其他。"""
+    if not raw:
+        return "其他"
+    raw = raw.strip()
+    if raw == "电路":
+        return "电缆"
+    if raw in {"光缆", "电缆", "塑料", "木材", "水泥", "其他"}:
+        return raw
+    return "其他"
 
 
 def write_table_4_equipment(wb, equipment: list[dict], config: dict, project_name: str = ""):

@@ -1,0 +1,87 @@
+"""write_table_4_material: 复用模板表四主材 sheet 的单元测试。"""
+from pathlib import Path
+from openpyxl import load_workbook
+
+TEMPLATE = Path(__file__).resolve().parents[1] / "app" / "templates" / "预算模板.xlsx"
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.scripts.generate_budget import write_table_4_material  # noqa: E402
+
+
+def _mat(supply_type="甲供材料", category="光缆", name="多模光纤", qty=4, price=0, spec="LC-OS2", unit="条"):
+    return {
+        "material_name": name, "material_spec": spec, "unit": unit,
+        "quantity": qty, "unit_price": price,
+        "supply_type": supply_type, "material_category": category, "remark": "",
+    }
+
+
+def _wb():
+    return load_workbook(str(TEMPLATE), data_only=False)
+
+
+def test_reuses_template_without_deleting_sheet():
+    wb = _wb()
+    mats = [_mat(category="光缆"), _mat(category="电缆"), _mat(category="塑料"),
+            _mat(category="木材"), _mat(category="水泥"), _mat(category="其他")]
+    write_table_4_material(wb, mats, project_name="")
+    ws = wb["表四主材"]
+    assert ws["A1"].value == '="国内器材"&概算预算&"表（表四）甲"'
+    assert ws["I6"].value == "X"  # 罗马数字行保留
+    # 公式列第10行不被覆写
+    assert ws["G10"].value == "=E10*F10"
+    assert ws["H10"].value == "=G10*0.13"
+    assert ws["I10"].value == "=G10+H10"
+
+def test_writes_materials_into_data_region_rows10_plus():
+    wb = _wb()
+    mats = [_mat(category="光缆"), _mat(category="电缆")]
+    write_table_4_material(wb, mats, project_name="")
+    ws = wb["表四主材"]
+    assert ws["A10"].value == 1
+    assert ws["B10"].value == "多模光纤"
+    assert ws["A11"].value == 2
+    assert ws["B11"].value == "多模光纤"
+    assert ws["G10"].value == "=E10*F10"
+
+def test_does_not_touch_summary_region():
+    wb = _wb()
+    mats = [_mat(category="光缆")]
+    write_table_4_material(wb, mats, project_name="")
+    ws = wb["表四主材"]
+    assert ws["B109"].value == "甲供材料小计"  # 汇总区标题未动
+    assert ws["G109"].value == '=ROUND(SUMIFS($G$9:$G$107,$J$9:$J$107,"甲供材料"),2)'
+
+from app.scripts.generate_budget import _normalize_material_category
+
+
+def test_normalize_material_category_helper():
+    assert _normalize_material_category(None) == "其他"
+    assert _normalize_material_category("") == "其他"
+    assert _normalize_material_category("电路") == "电缆"
+    assert _normalize_material_category("光缆") == "光缆"
+    assert _normalize_material_category("电缆") == "电缆"
+    assert _normalize_material_category("塑料") == "塑料"
+    assert _normalize_material_category("木材") == "木材"
+    assert _normalize_material_category("水泥") == "水泥"
+    assert _normalize_material_category("其他") == "其他"
+    assert _normalize_material_category("奇怪类型") == "其他"
+    assert _normalize_material_category(" 光缆 ") == "光缆"  # strip 空白
+
+
+def test_write_table_4_material_passes_through_category_when_already_normalized():
+    # write_table_4_material 本身不做归一(归一在装配段); 这里直接验证透传
+    wb = _wb()
+    mats = [{"material_name": "x", "material_spec": "", "unit": "条", "quantity": 1, "unit_price": 0,
+             "supply_type": "甲供材料", "material_category": "电缆", "remark": ""}]
+    write_table_4_material(wb, mats, project_name="")
+    ws = wb["表四主材"]
+    assert ws["L10"].value == "电缆"
+
+
+def test_over_capacity_raises():
+    import pytest
+    wb = _wb()
+    mats = [_mat(name=f"item{i}") for i in range(99)]
+    with pytest.raises(ValueError, match="数据区不足"):
+        write_table_4_material(wb, mats, project_name="")

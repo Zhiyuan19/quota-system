@@ -704,7 +704,7 @@ async def download_budget(
     # 用预算模板作为基底
     from app.scripts.generate_budget import (
         get_template_path, write_table_4_equipment_v2, _clear_template_project_values,
-        write_table_4_material,
+        write_table_4_material, _normalize_material_category,
     )
     from openpyxl import load_workbook
     template_path = get_template_path()
@@ -719,10 +719,8 @@ async def download_budget(
     construction_rows = [r for r in rows if r.budget_type == "construction"]
     instrument_rows = [r for r in rows if r.budget_type == "instrument"]
 
-    # ── 表四主材 ──
+    # ── 表四主材 ──（复用模板 sheet，不再删表）
     if mat_rows:
-        if "表四主材" in wb.sheetnames:
-            del wb["表四主材"]
         materials_data = [
             {
                 "material_name": r.material_name,
@@ -731,12 +729,15 @@ async def download_budget(
                 "quantity": r.quantity or 0,
                 "unit_price": r.unit_price or 0,
                 "supply_type": r.supply_type or "甲供材料",
-                "material_category": r.material_category or "其他",
+                "material_category": _normalize_material_category(r.material_category),
                 "remark": r.remark or "",
             }
             for r in mat_rows
         ]
-        write_table_4_material(wb, materials_data, project_name=session.project_name or "")
+        try:
+            write_table_4_material(wb, materials_data, project_name=session.project_name or "")
+        except ValueError as e:
+            raise HTTPException(500, str(e))
 
     # ── 表四设备（对齐预算模板五级结构）──
     if eq_rows:
