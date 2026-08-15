@@ -48,3 +48,6 @@ npm-debug.log*
 
 # Build artifacts
 telechat-server
+
+# Excel 临时锁文件
+~\$*.xlsx
