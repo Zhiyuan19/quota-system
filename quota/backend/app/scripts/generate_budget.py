@@ -1462,8 +1462,10 @@ def write_table_4_material(wb, materials: list[dict], project_name: str = ""):
     _unknown = [m for m in mats if (m.get("supply_type") or SEG_JIA) not in _KNOWN_SUPPLY]
     if _unknown:
         print(f"⚠ 表四主材：{len(_unknown)} 项 supply_type 非 甲供/乙供，已归入甲供段：{[m.get('supply_type') for m in _unknown[:5]]}")
-    seg_jia = [m for m in mats if (m.get("supply_type") or SEG_JIA) == SEG_JIA]
-    seg_yi = [m for m in mats if (m.get("supply_type") or SEG_JIA) == SEG_YI]
+    SEG_OF = lambda m: (m.get("supply_type") or SEG_JIA)
+    seg_yi = [m for m in mats if SEG_OF(m) == SEG_YI]
+    # 甲供 + 空 + 未知 supply_type 都归入甲供段（与 spec"归入甲供并 warn"及上面 warn 文案一致）
+    seg_jia = [m for m in mats if SEG_OF(m) != SEG_YI]
 
     # 容量校验需计入段间空行（乙供非空时占 1 行）
     occupancy = len(seg_jia) + len(seg_yi) + (1 if seg_yi else 0)
