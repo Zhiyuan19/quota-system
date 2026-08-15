@@ -704,7 +704,7 @@ async def download_budget(
     # 用预算模板作为基底
     from app.scripts.generate_budget import (
         get_template_path, write_table_4_equipment_v2, _clear_template_project_values,
-        write_table_4_material,
+        write_table_4_material, _normalize_material_category,
     )
     from openpyxl import load_workbook
     template_path = get_template_path()
@@ -729,7 +729,7 @@ async def download_budget(
                 "quantity": r.quantity or 0,
                 "unit_price": r.unit_price or 0,
                 "supply_type": r.supply_type or "甲供材料",
-                "material_category": r.material_category or "其他",
+                "material_category": _normalize_material_category(r.material_category),
                 "remark": r.remark or "",
             }
             for r in mat_rows

@@ -1516,6 +1516,18 @@ def _clear_cols_for_rows(ws, first: int, last: int):
                 c.value = None
 
 
+def _normalize_material_category(raw: str | None) -> str:
+    """归一 material_category: 电路→电缆; 限定 {光缆,电缆,塑料,木材,水泥,其他}; 非白名单/空 -> 其他。"""
+    if not raw:
+        return "其他"
+    raw = raw.strip()
+    if raw == "电路":
+        return "电缆"
+    if raw in {"光缆", "电缆", "塑料", "木材", "水泥", "其他"}:
+        return raw
+    return "其他"
+
+
 def write_table_4_equipment(wb, equipment: list[dict], config: dict, project_name: str = ""):
     """输出表四设备（国内设备表）sheet
 
