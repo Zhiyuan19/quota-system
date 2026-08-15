@@ -84,8 +84,7 @@ write_table_4_material(wb, materials: list[dict], project_name: str = "")
   `material_name / material_spec / unit / quantity / unit_price / supply_type / material_category /
   remark`（与 `api/agent.py` 现有装配一致）。`project_name` 当前未被标题公式用（标题 A1 用
   `="国内器材"&概算预算&"表（表四）甲"` 自取 `概算预算` 命名单元格），保留参数以维持向后兼容。
-- **调用方`api/agent.py` 不变**：仍先 `del wb["表四主材"]` 的旧逻辑需要调整为不删（见下文
-  "调用方适配"）。其余装配段（读 `BudgetMaterialEntry` → `materials_data`）保持不变。
+- **调用方 `api/agent.py` 适配**：去掉调用 `write_table_4_material` *之前* 的 `api/agent.py:724` 处的 `if "表四主材" in wb.sheetnames: del wb["表四主材"]`，改为**保留**模板 sheet 直接传入 `write_table_4_material` 复用。其余装配段（读 `BudgetMaterialEntry` → `materials_data`）保持不变。
 
 ### materials 条目装配（api/agent.py 现有段的归一补充）
 现有段：```python
@@ -114,7 +113,7 @@ BudgetMaterialEntry(rows, sort_order)
 ```
 
 ## 错误处理
-- 总数超 98：`raise HTTPException(500, "表四主材数据区不足，本期主材 {n} 项超过 {cap} 行上限；请减少明细或扩展模板数据区")`。在 `write_table_4_material` 内用普通 `ValueError` 抛出，`api/agent.py` 已有 `try/except` 不会吞掉（需确认调用处不静默抹错；若调用处只日志则改为 re-raise 让 HTTP 500 上抛）。
+- 总数超 98：`write_table_4_material` 内 `raise ValueError(f"表四主材数据区不足：本期主材 {n} 项超过 {cap} 行上限")`。函数位于 `generate_budget.py` 不依赖 FastAPI，故不直接抛 `HTTPException`；由 `api/agent.py` 调用处捕获 `ValueError` 后转 `HTTPException(500, ...)`。需确认调用处 `try/except` 不静默吞掉（若只记日志则改为 re-raise）。
 - 模板缺失/被误删：`表四主材 not in wb.sheetnames` 时 fallback 保留现有"创建新 sheet"的最小结构以保证不崩，并记日志 warn（属于降级，非正常路径）。
 - supply_type 未知值（非甲供/乙供）：归入甲供段并 warn（不丢数据）。
 
