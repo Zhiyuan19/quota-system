@@ -87,6 +87,25 @@ def test_over_capacity_raises():
         write_table_4_material(wb, mats, project_name="")
 
 
+def test_written_row_unit_price_format_shows_0_not_dash():
+    # 回归: 模板数据区 F/G/H/I 是会计格式(_ * #,##0.00_; ... "-")，会把 0 显示成横杠"-"。
+    # 写入数据行时必须把 F/G/H/I 数字格式改为普通 0.00，让单价即使为 0 也显示 0.00 而非 -。
+    wb = _wb()
+    mats = [_mat(category="光缆", price=0, qty=4)]
+    write_table_4_material(wb, mats, project_name="")
+    ws = wb["表四主材"]
+    # 值写入了
+    assert ws["F10"].value == 0
+    assert ws["E10"].value == 4
+    # 格式不再是会计格式(会计格式第三段把零显示成 -)；应为普通两位小数
+    assert ws["F10"].number_format == "0.00", ws["F10"].number_format
+    assert ws["G10"].number_format == "0.00", ws["G10"].number_format
+    assert ws["H10"].number_format == "0.00", ws["H10"].number_format
+    assert ws["I10"].number_format == "0.00", ws["I10"].number_format
+    # 公式仍保留(G/H/I 不覆写成值)
+    assert ws["G10"].value == "=E10*F10"
+
+
 def test_supply_type_written_into_J_for_sumifs_match():
     # 关键 bug 回归：supply_type 必须写进 J 列（SUMIFS 判别列）才能命中
     # 汇总公式; K 列为备注。甲供段写在数据区起始行 10；乙供段在段间留空行后。

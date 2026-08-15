@@ -1486,6 +1486,9 @@ def write_table_4_material(wb, materials: list[dict], project_name: str = ""):
         ws.cell(row=r, column=4, value=m.get("unit", ""))          # D
         ws.cell(row=r, column=5, value=m.get("quantity", 0) or 0)   # E
         ws.cell(row=r, column=6, value=m.get("unit_price", 0) or 0)  # F
+        # 数据行单价/金额列改用普通两位小数格式，避免模板会计格式把 0 显示成横杠"-"
+        for _col in (6, 7, 8, 9):  # F/G/H/I：单价、合计除税、增值税、含税
+            ws.cell(row=r, column=_col).number_format = "0.00"
         # G/H/I 不写，保留模板公式
         ws.cell(row=r, column=10, value=m.get("supply_type") or SEG_JIA)  # J 供货类型(SUMIFS 判别列)
         ws.cell(row=r, column=11, value=m.get("remark", ""))       # K 备注
