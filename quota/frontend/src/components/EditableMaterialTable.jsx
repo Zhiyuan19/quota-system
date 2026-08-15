@@ -6,7 +6,7 @@ import {
 } from '../lib/api/table4';
 
 const SUPPLY_TYPES = ['甲供材料', '乙供材料', '自购'];
-const CATEGORIES = ['光缆', '电路', '塑料', '木材', '水泥', '其他'];
+const CATEGORIES = ['光缆', '电缆', '塑料', '木材', '水泥', '其他'];
 
 const round2 = (n) => Math.round((n || 0) * 100) / 100;
 
