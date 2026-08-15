@@ -719,10 +719,8 @@ async def download_budget(
     construction_rows = [r for r in rows if r.budget_type == "construction"]
     instrument_rows = [r for r in rows if r.budget_type == "instrument"]
 
-    # ── 表四主材 ──
+    # ── 表四主材 ──（复用模板 sheet，不再删表）
     if mat_rows:
-        if "表四主材" in wb.sheetnames:
-            del wb["表四主材"]
         materials_data = [
             {
                 "material_name": r.material_name,
