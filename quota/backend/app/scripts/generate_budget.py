@@ -1447,6 +1447,7 @@ def write_table_4_material(wb, materials: list[dict], project_name: str = ""):
         ws = wb.create_sheet("表四主材")
         ws["A1"] = f"国内器材{project_name or ''}表（表四）甲"
         ws["A2"] = "(国内主材表)"
+        print("⚠ 表四主材模板缺失，已降级为最小结构（无汇总公式）")
     else:
         ws = wb["表四主材"]
 
@@ -1457,13 +1458,18 @@ def write_table_4_material(wb, materials: list[dict], project_name: str = ""):
     mats = materials or []
     # 分段：甲供段在前，乙供段在后，段间留一空行
     SEG_JIA, SEG_YI = "甲供材料", "乙供材料"
+    _KNOWN_SUPPLY = {SEG_JIA, SEG_YI}
+    _unknown = [m for m in mats if (m.get("supply_type") or SEG_JIA) not in _KNOWN_SUPPLY]
+    if _unknown:
+        print(f"⚠ 表四主材：{len(_unknown)} 项 supply_type 非 甲供/乙供，已归入甲供段：{[m.get('supply_type') for m in _unknown[:5]]}")
     seg_jia = [m for m in mats if (m.get("supply_type") or SEG_JIA) == SEG_JIA]
     seg_yi = [m for m in mats if (m.get("supply_type") or SEG_JIA) == SEG_YI]
 
-    total_rows = len(seg_jia) + len(seg_yi)
-    if total_rows > DATA_CAP:
+    # 容量校验需计入段间空行（乙供非空时占 1 行）
+    occupancy = len(seg_jia) + len(seg_yi) + (1 if seg_yi else 0)
+    if occupancy > DATA_CAP:
         raise ValueError(
-            f"表四主材数据区不足：本期主材 {total_rows} 项超过 {DATA_CAP} 行上限；请减少明细或扩展模板数据区"
+            f"表四主材数据区不足：本期主材 {len(seg_jia) + len(seg_yi)} 项(含段间空行共 {occupancy} 行)超过 {DATA_CAP} 行上限；请减少明细或扩展模板数据区"
         )
 
     # 清空数据区旧值（仅非公式列 A-F,J,K,L；保留 G/H/I 公式）
