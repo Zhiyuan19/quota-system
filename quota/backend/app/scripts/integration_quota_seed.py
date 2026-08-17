@@ -269,23 +269,31 @@ RECORDS = _HW_RECORDS + _SW_RECORDS + _MGMT_RECORDS + _FIN_RECORDS
 async def import_integration_quota(db, force=False):
     """幂等把 RECORDS 插入 integration_work_quota 表。
 
-    - 若表已有数据且未指定 force，则跳过（返回表中已有条数）。
-    - force=True 先清空该表再写入，返回本次写入条数。
+    函数内部显式界定事务：成功 commit、异常 rollback，不外溢 pending
+    脏状态到调用方会话（避免 autoflush 场景把无关变更一并提交）。
+
+    返回统一为 dict {written, skipped}，三个分支：
+    - 表已有数据且未指定 force：跳过，{written: 0, skipped: 表内已有条数}。
+    - force=True：先清空该表再写入，{written: 本次写入条数, skipped: 0}。
+    - 表为空首次写入：{written: 本次写入条数, skipped: 0}。
     """
     from sqlalchemy import delete, select, func
     from app.models import IntegrationWorkQuota
 
     cnt = await db.scalar(select(func.count()).select_from(IntegrationWorkQuota))
     if cnt and not force:
-        return cnt  # 幂等：已有数据则跳过
+        return {"written": 0, "skipped": cnt}
 
-    if force:
-        await db.execute(delete(IntegrationWorkQuota))
-
-    for r in RECORDS:
-        db.add(IntegrationWorkQuota(**r))
-    await db.commit()
-    return len(RECORDS)
+    try:
+        if force:
+            await db.execute(delete(IntegrationWorkQuota))
+        for r in RECORDS:
+            db.add(IntegrationWorkQuota(**r))
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return {"written": len(RECORDS), "skipped": 0}
 
 
 if __name__ == "__main__":
