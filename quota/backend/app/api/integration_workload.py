@@ -87,6 +87,7 @@ class ResolveOut(BaseModel):
     base_days: Optional[float] = None
     coef: Optional[float] = None
     unit_days: Optional[float] = None
+    message: Optional[str] = None
 
 
 # ──────────────────────
@@ -243,6 +244,7 @@ async def workload_options(
 async def resolve_workload(
     work_item: str = Query(..., description="集成内容（库表 work_item）"),
     attr: str = Query(..., description="属性（新增/利旧搬迁/扩容/现网调测）"),
+    item_name: Optional[str] = Query(None, description="可选消歧：库表 item_name，当同一 work_item 有多行时按 (work_item, item_name) 精确匹配"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -256,18 +258,28 @@ async def resolve_workload(
     if not col:
         return ResolveOut(ok=False)
 
-    row = (await db.execute(
-        select(IntegrationWorkQuota).where(
-            IntegrationWorkQuota.work_item == work_item,
-        )
-    )).scalars().first()
-    if not row:
+    conditions = [IntegrationWorkQuota.work_item == work_item]
+    if item_name:
+        conditions.append(IntegrationWorkQuota.item_name == item_name)
+
+    rows = (await db.execute(
+        select(IntegrationWorkQuota).where(*conditions)
+    )).scalars().all()
+
+    if not rows:
         return ResolveOut(ok=False)
+    if not item_name and len(rows) > 1:
+        # 同一 work_item 有多行（不同 item_name / base_days），无法唯一确定
+        return ResolveOut(ok=False, message="多个匹配,请传item_name消歧")
+
+    row = rows[0]
 
     coef = getattr(row, col, None)
     if coef is None:
         return ResolveOut(ok=False)
+    if row.base_days is None:
+        return ResolveOut(ok=False)
 
-    base_days = row.base_days or 0
+    base_days = row.base_days
     unit_days = round(base_days * coef, 2)
     return ResolveOut(ok=True, base_days=base_days, coef=coef, unit_days=unit_days)
