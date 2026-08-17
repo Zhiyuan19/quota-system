@@ -39,25 +39,29 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
   useEffect(() => { load(); }, [load]);
   useEffect(() => { loadOptions(); }, [loadOptions]);
 
-  const updateField = (idx, field, value) => {
-    setData(prev => {
-      const next = [...prev];
-      next[idx] = { ...next[idx], [field]: value };
-      return next;
-    });
+  const updateField = (key, field, value) => {
+    setData(prev => prev.map(r => (r.key === key ? { ...r, [field]: value } : r)));
   };
 
   // 联动：集成内容 + 属性都选了，则解析单位定额值
-  const handleResolve = async (idx, workItem, attr) => {
+  const handleResolve = async (key, workItem, attr) => {
     if (!workItem || !attr) return;
     try {
       const res = await resolveWorkloadDays(workItem, attr);
+      // stale 校验：响应回来时该行可能已改选别的 work_item/attr
+      const current = data.find(r => r.key === key);
+      if (!current || current.work_item !== workItem || current.attr !== attr) return;
       if (res && res.ok) {
-        updateField(idx, 'unit_days', res.unit_days != null ? res.unit_days : 0);
+        updateField(key, 'unit_days', res.unit_days != null ? res.unit_days : 0);
       } else {
-        if (res && res.message) message.warning(res.message);
-        else message.warning('该集成内容无此属性定额');
-        updateField(idx, 'unit_days', 0);
+        if (res && res.message && res.message.includes('多个匹配')) {
+          message.warning('该集成内容有多个匹配，请手动填写单位定额值');
+        } else if (res && res.message) {
+          message.warning(res.message);
+        } else {
+          message.warning('该集成内容无此属性定额');
+        }
+        updateField(key, 'unit_days', 0);
       }
     } catch (e) {
       message.error('定额解析失败：' + (e.message || ''));
@@ -72,8 +76,8 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
     }]);
   };
 
-  const handleDelete = (idx) => {
-    setData(prev => prev.filter((_, i) => i !== idx));
+  const handleDelete = (key) => {
+    setData(prev => prev.filter(r => r.key !== key));
   };
 
   const handleSave = async () => {
@@ -109,25 +113,26 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
   const columns = [
     { title: '序号', key: 'seq', width: '5%', render: (_, __, i) => i + 1 },
     { title: '设备型号', dataIndex: 'device_name', width: '14%',
-      render: (v, _, i) => <Input size="small" value={v || ''} onChange={e => updateField(i, 'device_name', e.target.value)} /> },
+      render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'device_name', e.target.value)} /> },
     { title: '集成内容', dataIndex: 'work_item', width: '16%',
-      render: (v, _, i) => <Select size="small" value={v || undefined} style={{ width: '100%' } }
+      render: (v, r) => <Select size="small" value={v || undefined} style={{ width: '100%' }}
         options={workItemOptions} placeholder="请选择"
-        onChange={val => { updateField(i, 'work_item', val); handleResolve(i, val, data[i]?.attr); }} /> },
+        onChange={val => { updateField(r.key, 'work_item', val); handleResolve(r.key, val, r.attr); }} /> },
     { title: '属性', dataIndex: 'attr', width: '11%',
-      render: (v, _, i) => <Select size="small" value={v || undefined} style={{ width: '100%' } }
+      render: (v, r) => <Select size="small" value={v || undefined} style={{ width: '100%' }}
         options={attrOptions} placeholder="请选择"
-        onChange={val => { updateField(i, 'attr', val); handleResolve(i, data[i]?.work_item, val); }} /> },
+        onChange={val => { updateField(r.key, 'attr', val); handleResolve(r.key, r.work_item, val); }} /> },
     { title: '单位', dataIndex: 'unit', width: '8%',
-      render: (v, _, i) => <Input size="small" value={v || ''} onChange={e => updateField(i, 'unit', e.target.value)} /> },
+      render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'unit', e.target.value)} /> },
     { title: '数量', dataIndex: 'quantity', width: '8%',
-      render: (v, _, i) => <InputNumber size="small" value={v} min={0} step={1} style={{ width: '100%' }} onChange={val => updateField(i, 'quantity', val || 0)} /> },
+      render: (v, r) => <InputNumber size="small" value={v} min={0} step={1} style={{ width: '100%' }} onChange={val => updateField(r.key, 'quantity', val || 0)} /> },
     { title: '单位定额值(工日)', dataIndex: 'unit_days', width: '10%',
-      render: (v) => round2(v || 0).toFixed(2) },
+      render: (v, r) => <InputNumber size="small" value={v || 0} min={0} step={0.01} style={{ width: '100%' }}
+        onChange={val => updateField(r.key, 'unit_days', val || 0)} /> },
     { title: '合计定额值(工日)', key: 'total_days', width: '11%',
       render: (_, r) => round2((r.quantity || 0) * (r.unit_days || 0)).toFixed(2) },
     { title: '操作', key: 'op', width: '6%',
-      render: (_, __, i) => <Button size="small" danger icon={<DeleteOutlined />} onClick={() => handleDelete(i)}>删除</Button> },
+      render: (_, r) => <Button size="small" danger icon={<DeleteOutlined />} onClick={() => handleDelete(r.key)}>删除</Button> },
   ];
 
   const totalDays = data.reduce((s, r) => s + (r.quantity || 0) * (r.unit_days || 0), 0);
