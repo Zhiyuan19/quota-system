@@ -351,3 +351,17 @@ class IntegrationWorkQuota(Base):
     attr_online = Column(Float, nullable=True)                   # 属性=现网调测 系数
     rule_notes = Column(Text, default="")                        # 备注原文
     source_doc = Column(String(128), default="")
+
+class IntegrationWorkloadEntry(Base):
+    __tablename__ = 'integration_workload_entries'
+    id = Column(Integer, primary_key=True, index=True)
+    agent_session_id = Column(Integer, ForeignKey('agent_sessions.id'), nullable=True, index=True)
+    sort_order = Column(Integer, default=0)
+    device_name = Column(String(256), default='')      # C 设备型号
+    work_item = Column(String(256), default='')        # D 集成内容(库表 work_item)
+    attr = Column(String(32), default='')              # E 属性(新增/利旧搬迁/扩容/现网调测)
+    unit = Column(String(32), default='')              # F 单位
+    quantity = Column(Float, default=0)                # G 数量
+    unit_days = Column(Float, default=0)               # H 单位定额值(工日)
+    total_days = Column(Float, default=0)              # I 合计定额值=G*H
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
