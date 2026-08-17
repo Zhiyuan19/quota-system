@@ -20,17 +20,22 @@
 _HW_DOC = "附件八 6.3实施阶段"
 
 
-def _hw(item_name, tiers, expand, online=None, grade_key=None, unit="台"):
+def _hw(item_name, tiers, expand, online=None, grade_key=None, unit="台", display=None):
     """硬件设备记录生成器。
 
     tiers: list[(grade, base_days)]；grade 为空串表示该设备不分档。
     grade_key: 可选的“档次前缀”，默认用 grade 本身；用于光电转换设备等 subtypes。
+    display: 可选的展示名；当提供时 work_item = grade+display（如 '高端服务器'），
+             item_name 仍保留原始设备名（如 'PC Server'）用于匹配。
     """
     records = []
     for grade, base_days in tiers:
         if grade_key:
             witem = f"{grade}{item_name}"
             g = grade
+        elif display:
+            g = grade or ""
+            witem = f"{g}{display}" if g else display
         else:
             g = grade or ""
             witem = f"{g}{item_name}" if g else item_name
@@ -55,7 +60,7 @@ def _hw(item_name, tiers, expand, online=None, grade_key=None, unit="台"):
 
 
 _HW_RECORDS = []
-_HW_RECORDS += _hw("PC Server", [("高档", 8), ("中档", 5), ("低档", 2.5)], expand=0.5, online=0.1)
+_HW_RECORDS += _hw("PC Server", [("高端", 8), ("中端", 5), ("低端", 2.5)], expand=0.5, online=0.1, display="服务器")
 _HW_RECORDS += _hw("网络交换机", [("高档", 20), ("中档", 5), ("低档", 2)], expand=0.3, online=0.1)
 _HW_RECORDS += _hw("路由器", [("高档", 24), ("中档A", 16), ("中档B", 7), ("低档", 2)], expand=0.3, online=0.1)
 _HW_RECORDS += _hw("安全类设备", [("高档", 8), ("中档", 6), ("低档", 4)], expand=0.5, online=0.3)
