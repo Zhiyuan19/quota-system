@@ -5,6 +5,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import EditableBudgetTable from '../components/EditableBudgetTable';
 import EditableMaterialTable from '../components/EditableMaterialTable';
 import EditableEquipmentTable from '../components/EditableEquipmentTable';
+import EditableIntegrationWorkloadTable from '../components/EditableIntegrationWorkloadTable';
 import api from '../api';
 
 const { Text } = Typography;
@@ -60,6 +61,9 @@ const BudgetEditorPage = () => {
         </div>
         <div style={{ marginTop: 16 }}>
           <EditableEquipmentTable sessionId={Number(sessionId)} />
+        </div>
+        <div style={{ marginTop: 16 }}>
+          <EditableIntegrationWorkloadTable sessionId={Number(sessionId)} />
         </div>
       </div>
     </div>
