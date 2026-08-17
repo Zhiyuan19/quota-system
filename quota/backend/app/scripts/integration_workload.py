@@ -20,6 +20,10 @@ _CELL_REF_RE = re.compile(r"(\$?[A-Za-z]{1,3}\$?)(\d+)")
 # 插行点: 在 64 (DATA_LAST_RESERVED+1) 之前插入 extra 行, 即所有引用行号 >=64 的 +extra
 _INSERT_AT = DATA_LAST_RESERVED + 1  # 64
 
+# 其他 sheet 对 集成工作量细表 的跨表引用(如 '=集成工作量细表!I76')在插行后同样
+# 需要 +extra 修正, 否则会错位指向插空出来的数据行。只改指向集成工作量细表的引用。
+_CROSS_SHEET_RE = re.compile(r"(集成工作量细表!\$?[A-Za-z]{1,3}\$?)(\d+)")
+
 
 def _write_data_row(ws, row, r):
     ws.cell(row=row, column=2, value='="2."&ROW()-10')
@@ -33,22 +37,58 @@ def _write_data_row(ws, row, r):
     ws.cell(row=row, column=9, value=f"=G{row}*H{row}")
 
 
-def _clear_data_area(ws, first, last):
-    """清空数据区 C-H 值(保留 I 列公式模板无需要重置)."""
-    for r in range(first, last + 1):
-        for col in range(3, 9):  # C..H
+def _find_subtotal_row(ws, start_row):
+    """在 start_row 之后找含'实施阶段小计'的行.
+
+    小计行会随之前多次插行而下移, 窗口需覆盖到当前表的最大行, 而非固定 +20。
+    """
+    for r in range(start_row, ws.max_row + 1):
+        v = ws.cell(row=r, column=3).value
+        if isinstance(v, str) and SUBTOTAL_LABEL in v:
+            return r
+    return None
+
+
+def _clear_data_area_dynamic(ws):
+    """清空整个数据区(含插行延伸), 从 DATA_FIRST 到'实施阶段小计'前一行。
+
+    之前插行会把数据区延伸到 64+extra 甚至之后; 若只清固定 11-63, shrink(先 fill 大
+    再 fill 小)时会残留旧数据。此处动态找到当前小计行(其位置随历史插行下移), 把其上方
+    所有数据行的 C-H 及 I(旧 =G*H 残留)一律清空。小计及以下(联调/再小计/验收段)的模板
+    公式不动。
+    """
+    st = _find_subtotal_row(ws, DATA_FIRST)
+    if st is None:
+        return
+    for r in range(DATA_FIRST, st):
+        for col in range(3, 10):  # C..I
             c = ws.cell(row=r, column=col)
             if c.value is not None:
                 c.value = None
 
 
-def _find_subtotal_row(ws, start_row):
-    """在 start_row 之后找含'实施阶段小计'的行."""
-    for r in range(start_row, start_row + 20):
-        v = ws.cell(row=r, column=3).value
-        if isinstance(v, str) and SUBTOTAL_LABEL in v:
-            return r
-    return None
+def _shift_cross_sheet_refs(wb, insert_at, extra):
+    """插行后修正整个工作簿里其他 sheet 对 集成工作量细表 的跨表引用。
+
+    只处理指向 集成工作量细表 且行号 >=insert_at 的引用, +extra; 不改任何其他
+    sheet 的引用。fill 只拿到了本 sheet(ws), 经 ws.parent 取回 workbook 传入。
+    """
+    if extra <= 0:
+        return
+    for other_ws in wb.worksheets:
+        for row in other_ws.iter_rows():
+            for cell in row:
+                v = cell.value
+                if isinstance(v, str) and "集成工作量细表!" in v:
+                    def _repl(m):
+                        col = m.group(1)
+                        r = int(m.group(2))
+                        if r >= insert_at:
+                            return f"{col}{r + extra}"
+                        return m.group(0)
+                    shifted = _CROSS_SHEET_RE.sub(_repl, v)
+                    if shifted != v:
+                        cell.value = shifted
 
 
 def _shift_row_refs(text: str, insert_at: int, extra: int) -> str:
@@ -75,9 +115,10 @@ def fill_integration_workload_sheet(ws, workload_rows):
     """
     rows = list(workload_rows or [])
     n = len(rows)
+    wb = ws.parent  # 取回工作簿, 用于修正其他 sheet 的跨表引用
 
-    # 清空原数据区(适配已写过的 sheet)
-    _clear_data_area(ws, DATA_FIRST, DATA_LAST_RESERVED)
+    # 清空整个数据区(含历史插行延伸), 覆盖 shrink 场景的残留
+    _clear_data_area_dynamic(ws)
 
     if n == 0:
         # n==0 时不再写 =SUM(I11:I10) 这类退化区间, 直接清空小计的 I 列。
@@ -92,6 +133,7 @@ def fill_integration_workload_sheet(ws, workload_rows):
     dyn_cells = set()
 
     # 超出预留则插行(在64前插)
+    extra = 0
     if n > DATA_RESERVED:
         extra = n - DATA_RESERVED
         ws.insert_rows(_INSERT_AT, extra)  # 在 64 前插 extra 行
@@ -114,8 +156,7 @@ def fill_integration_workload_sheet(ws, workload_rows):
     # 模板的小计/联调/再小计/验收段/合计/总计等公式仍引用旧行号。此处按插行点
     # 把所有引用行号 >= insert_at 的公式 +extra; 本函数动态写入的公式已使用最终
     # 行号, 跳过。
-    if n > DATA_RESERVED:
-        extra = n - DATA_RESERVED
+    if extra > 0:
         for row_cells in ws.iter_rows():
             for cell in row_cells:
                 v = cell.value
@@ -124,3 +165,6 @@ def fill_integration_workload_sheet(ws, workload_rows):
                     shifted = _shift_row_refs(v, _INSERT_AT, extra)
                     if shifted != v:
                         cell.value = shifted
+        # Critical-1: 修正其他 sheet(如表五)对 集成工作量细表 行号的跨表引用,
+        # 否则插行后它们会错位指向插空出来的数据行。
+        _shift_cross_sheet_refs(wb, _INSERT_AT, extra)

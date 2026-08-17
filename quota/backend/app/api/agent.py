@@ -866,7 +866,9 @@ async def download_budget(
             ws.column_dimensions[col].width = w
 
     # ── 集成工作量细表 sheet 填充（从 integration_workload_entries 读 DB 行重建）──
-    try:
+    # 无论数据是否为空都调用 fill：空列表会清空数据区，避免残留；填充失败直接
+    # re-raise 让下载返回 500（而非静默返回一个缺数据/破损的预算表）。
+    if "集成工作量细表" in wb.sheetnames:
         from app.models import IntegrationWorkloadEntry
         from app.scripts.integration_workload import fill_integration_workload_sheet
         _wl_rows = (await db.execute(
@@ -874,20 +876,21 @@ async def download_budget(
             .where(IntegrationWorkloadEntry.agent_session_id == session_id)
             .order_by(IntegrationWorkloadEntry.sort_order, IntegrationWorkloadEntry.id)
         )).scalars().all()
-        if _wl_rows and "集成工作量细表" in wb.sheetnames:
-            _wl_payload = [{
-                "device_name": r.device_name or "",
-                "work_item": r.work_item or "",
-                "attr": r.attr or "",
-                "unit": r.unit or "",
-                "quantity": r.quantity or 0,
-                "unit_days": r.unit_days or 0,
-                "total_days": r.total_days or 0,
-            } for r in _wl_rows]
+        _wl_payload = [{
+            "device_name": r.device_name or "",
+            "work_item": r.work_item or "",
+            "attr": r.attr or "",
+            "unit": r.unit or "",
+            "quantity": r.quantity or 0,
+            "unit_days": r.unit_days or 0,
+            "total_days": r.total_days or 0,
+        } for r in _wl_rows]
+        try:
             fill_integration_workload_sheet(wb["集成工作量细表"], _wl_payload)
-    except Exception as _e:
-        import logging
-        logging.getLogger(__name__).warning(f"集成工作量细表填充失败: {_e}")
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("集成工作量细表填充失败，下载中止")
+            raise
 
     # ── 重排 sheet 顺序与预算模板一致 ──
     # 表三甲/表三丙 在此函数里 del 后 create_sheet 重建，默认被追加到末尾，
