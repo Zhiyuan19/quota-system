@@ -350,4 +350,4 @@ class IntegrationWorkQuota(Base):
     attr_expand = Column(Float, nullable=True)                   # 属性=扩容 系数
     attr_online = Column(Float, nullable=True)                   # 属性=现网调测 系数
     rule_notes = Column(Text, default="")                        # 备注原文
-    source_doc = Column(String(128), default="附件八 6.3实施阶段")
+    source_doc = Column(String(128), default="")
