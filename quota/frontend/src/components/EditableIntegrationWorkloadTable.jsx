@@ -12,6 +12,8 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
   const [options, setOptions] = useState({ categories: [], attrs: [] });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  // 集成内容 Select 搜索文本(组件顶层 state, 不在 render 内)
+  const [searchWorkItem, setSearchWorkItem] = useState('');
 
   const load = useCallback(async () => {
     if (!sessionId) return;
@@ -121,19 +123,25 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
     { title: '设备型号', dataIndex: 'device_name', width: '14%',
       render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'device_name', e.target.value)} /> },
     { title: '集成内容', dataIndex: 'work_item', width: '16%',
-      render: (v, r) => <Select size="small" value={v || undefined} style={{ width: '100%' }}
-        showSearch placeholder="请选择或搜索(如 交换机)"
-        optionFilterProp="label"
-        filterOption={(input, option) => {
-          // 递归匹配 OptGroup 内的 work_item label(输入如 '交换机' 匹配 '高档网络交换机')
-          if (!option) return false;
-          if (option.label && Array.isArray(option.options)) {
-            return option.options.some(o => (o.label || '').toLowerCase().includes(input.toLowerCase()));
-          }
-          return (option.label || '').toLowerCase().includes(input.toLowerCase());
-        }}
-        options={workItemOptions}
-        onChange={val => { updateField(r.key, 'work_item', val); handleResolve(r.key, val, r.attr); }} /> },
+      render: (v, r) => {
+        // 按 searchWorkItem 预过滤:仅显示含匹配项的 OptGroup + 叶子项;避免 AntD 默认保留整个 OptGroup 的行为
+        const q = (searchWorkItem || '').toLowerCase();
+        const listSource = q ? workItemOptions.map(c => ({
+          ...c, options: (c.options || []).filter(o => (o.label || '').toLowerCase().includes(q))
+        })).filter(c => c.options && c.options.length > 0) : workItemOptions;
+        return (
+          <Select
+            size="small" value={v || undefined} style={{ width: '100%' }}
+            placeholder="请选择或搜索(如 交换机)"
+            showSearch searchValue={searchWorkItem} onSearch={setSearchWorkItem}
+            options={listSource}
+            filterOption={() => true}
+            notFoundContent={listSource.length === 0 ? '无匹配' : '暂无数据'}
+            onChange={val => { updateField(r.key, 'work_item', val); handleResolve(r.key, val, r.attr); setSearchWorkItem(''); }}
+            onBlur={() => setSearchWorkItem('')}
+          />
+        );
+      } },
     { title: '属性', dataIndex: 'attr', width: '11%',
       render: (v, r) => <Select size="small" value={v || undefined} style={{ width: '100%' }}
         showSearch placeholder="请选择"
