@@ -123,14 +123,14 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
     { title: '集成内容', dataIndex: 'work_item', width: '16%',
       render: (v, r) => <Select size="small" value={v || undefined} style={{ width: '100%' }}
         showSearch placeholder="请选择或搜索(如 交换机)"
-        optionFilterProp="label"
         filterOption={(input, option) => {
-          // 递归匹配 OptGroup 内的 work_item label(输入如 '交换机' 匹配 '高档网络交换机')
+          // 仅叶子项(label 无 options 子数组)匹配;OptGroup 仅当任一子项匹配才保留
           if (!option) return false;
+          const q = input.toLowerCase();
           if (option.label && Array.isArray(option.options)) {
-            return option.options.some(o => (o.label || '').toLowerCase().includes(input.toLowerCase()));
+            return option.options.some(o => (o.label || '').toLowerCase().includes(q));
           }
-          return (option.label || '').toLowerCase().includes(input.toLowerCase());
+          return (option.label || '').toLowerCase().includes(q);
         }}
         options={workItemOptions}
         onChange={val => { updateField(r.key, 'work_item', val); handleResolve(r.key, val, r.attr); }} /> },
