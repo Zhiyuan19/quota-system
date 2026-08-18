@@ -121,28 +121,19 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
     { title: '设备型号', dataIndex: 'device_name', width: '14%',
       render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'device_name', e.target.value)} /> },
     { title: '集成内容', dataIndex: 'work_item', width: '16%',
-      render: (v, r) => {
-        const [searchText, setSearchText] = useState('');
-        const q = (searchText || '').toLowerCase();
-        const filteredCategories = workItemOptions
-          .map(c => ({
-            ...c,
-            options: (c.options || []).filter(o => (o.label || '').toLowerCase().includes(q))
-          }))
-          .filter(c => c.options.length > 0);
-        return (
-          <Select
-            size="small" value={v || undefined} style={{ width: '100%' }}
-            placeholder="请选择或搜索(如 交换机)"
-            showSearch value={searchText}
-            onSearch={setSearchText}
-            onChange={val => { updateField(r.key, 'work_item', val); handleResolve(r.key, val, r.attr); setSearchText(''); }}
-            searchValue={searchText}
-            filterOption={(input, option) => true}
-            options={q ? filteredCategories : workItemOptions}
-          />
-        );
-      } },
+      render: (v, r) => <Select size="small" value={v || undefined} style={{ width: '100%' }}
+        showSearch placeholder="请选择或搜索(如 交换机)"
+        filterOption={(input, option) => {
+          // 仅叶子项(label 无 options 子数组)匹配;OptGroup 仅当任一子项匹配才保留
+          if (!option) return false;
+          const q = input.toLowerCase();
+          if (option.label && Array.isArray(option.options)) {
+            return option.options.some(o => (o.label || '').toLowerCase().includes(q));
+          }
+          return (option.label || '').toLowerCase().includes(q);
+        }}
+        options={workItemOptions}
+        onChange={val => { updateField(r.key, 'work_item', val); handleResolve(r.key, val, r.attr); }} /> },
     { title: '属性', dataIndex: 'attr', width: '11%',
       render: (v, r) => <Select size="small" value={v || undefined} style={{ width: '100%' }}
         showSearch placeholder="请选择"
