@@ -122,11 +122,23 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
       render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'device_name', e.target.value)} /> },
     { title: '集成内容', dataIndex: 'work_item', width: '16%',
       render: (v, r) => <Select size="small" value={v || undefined} style={{ width: '100%' }}
-        options={workItemOptions} placeholder="请选择"
+        showSearch placeholder="请选择或搜索(如 交换机)"
+        optionFilterProp="label"
+        filterOption={(input, option) => {
+          // 递归匹配 OptGroup 内的 work_item label(输入如 '交换机' 匹配 '高档网络交换机')
+          if (!option) return false;
+          if (option.label && Array.isArray(option.options)) {
+            return option.options.some(o => (o.label || '').toLowerCase().includes(input.toLowerCase()));
+          }
+          return (option.label || '').toLowerCase().includes(input.toLowerCase());
+        }}
+        options={workItemOptions}
         onChange={val => { updateField(r.key, 'work_item', val); handleResolve(r.key, val, r.attr); }} /> },
     { title: '属性', dataIndex: 'attr', width: '11%',
       render: (v, r) => <Select size="small" value={v || undefined} style={{ width: '100%' }}
-        options={attrOptions} placeholder="请选择"
+        showSearch placeholder="请选择"
+        optionFilterProp="label"
+        options={attrOptions}
         onChange={val => { updateField(r.key, 'attr', val); handleResolve(r.key, r.work_item, val); }} /> },
     { title: '单位', dataIndex: 'unit', width: '8%',
       render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'unit', e.target.value)} /> },
