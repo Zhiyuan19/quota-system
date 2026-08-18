@@ -2555,11 +2555,22 @@ def write_table_3a_template(ws, rows: list[dict]) -> None:
             ws.cell(row=row, column=8).number_format = "0.00"
             ws.cell(row=row, column=9).number_format = "0.00"
             dyn_cells.update({f"H{row}", f"I{row}"})
-            # openpyxl insert_rows 不复制样式：补 thin 全边框，与模板数据行一致
+            # openpyxl insert_rows 不复制样式：从模板最后预留行(DATA_LAST)复制
+            # 字体/对齐/行高，补 thin 全边框，与模板数据行一致（避免插行行显示
+            # 默认 11号 + 无对齐，与预留行字体大小/对齐不一致）。
+            import copy as _copy
             from openpyxl.styles import Border as _Border, Side as _Side
             _s = _Side(style="thin")
+            _tmpl_row = DATA_LAST  # 模板最后预留行（插行前固定，插行在其后不影响）
+            ws.row_dimensions[row].height = ws.row_dimensions[_tmpl_row].height
             for col in range(1, 10):
-                ws.cell(row=row, column=col).border = _Border(left=_s, right=_s, top=_s, bottom=_s)
+                _c = ws.cell(row=row, column=col)
+                _t = ws.cell(row=_tmpl_row, column=col)
+                _c.border = _Border(left=_s, right=_s, top=_s, bottom=_s)
+                if _t.font is not None and _t.font != _c.font:
+                    _c.font = _copy.copy(_t.font)
+                if _t.alignment is not None and _t.alignment != _c.alignment:
+                    _c.alignment = _copy.copy(_t.alignment)
 
     if insertions:
         # insert_rows 只移动单元格、不改写其他单元格公式；对小计/再小计/总计等模板公式
@@ -2638,11 +2649,22 @@ def write_table_3c_template(ws, rows: list[dict]) -> None:
             ws.cell(row=row, column=9).number_format = "0.00"
             ws.cell(row=row, column=10).number_format = "0.00"
             dyn_cells.update({f"I{row}", f"J{row}"})
-            # openpyxl insert_rows 不复制样式：补 thin 全边框，与模板数据行一致
+            # openpyxl insert_rows 不复制样式：从模板最后预留行(DATA_LAST)复制
+            # 字体/对齐/行高，补 thin 全边框，与模板数据行一致（避免插行行显示
+            # 默认 11号 + 无对齐，与预留行字体大小/对齐不一致）。
+            import copy as _copy
             from openpyxl.styles import Border as _Border, Side as _Side
             _s = _Side(style="thin")
+            _tmpl_row = DATA_LAST  # 模板最后预留行（插行前固定，插行在其后不影响）
+            ws.row_dimensions[row].height = ws.row_dimensions[_tmpl_row].height
             for col in range(1, 11):
-                ws.cell(row=row, column=col).border = _Border(left=_s, right=_s, top=_s, bottom=_s)
+                _c = ws.cell(row=row, column=col)
+                _t = ws.cell(row=_tmpl_row, column=col)
+                _c.border = _Border(left=_s, right=_s, top=_s, bottom=_s)
+                if _t.font is not None and _t.font != _c.font:
+                    _c.font = _copy.copy(_t.font)
+                if _t.alignment is not None and _t.alignment != _c.alignment:
+                    _c.alignment = _copy.copy(_t.alignment)
 
     if insertions:
         sheet_title = ws.title
