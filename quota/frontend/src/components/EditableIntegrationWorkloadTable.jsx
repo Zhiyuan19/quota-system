@@ -48,11 +48,13 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
     if (!workItem || !attr) return;
     try {
       const res = await resolveWorkloadDays(workItem, attr);
-      // stale 校验：响应回来时该行可能已改选别的 work_item/attr
-      const current = data.find(r => r.key === key);
-      if (!current || current.work_item !== workItem || current.attr !== attr) return;
       if (res && res.ok) {
-        updateField(key, 'unit_days', res.unit_days != null ? res.unit_days : 0);
+        // stale 校验在 setData updater 里做（那里有最新 prev），避免闭包旧 data 误拦
+        setData(prev => prev.map(r => {
+          if (r.key !== key) return r;
+          if (r.work_item !== workItem || r.attr !== attr) return r; // 已改选，丢弃旧响应
+          return { ...r, unit_days: res.unit_days != null ? res.unit_days : 0 };
+        }));
       } else {
         if (res && res.message && res.message.includes('多个匹配')) {
           message.warning('该集成内容有多个匹配，请手动填写单位定额值');
@@ -61,7 +63,11 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
         } else {
           message.warning('该集成内容无此属性定额');
         }
-        updateField(key, 'unit_days', 0);
+        setData(prev => prev.map(r => {
+          if (r.key !== key) return r;
+          if (r.work_item !== workItem || r.attr !== attr) return r;
+          return { ...r, unit_days: 0 };
+        }));
       }
     } catch (e) {
       message.error('定额解析失败：' + (e.message || ''));
