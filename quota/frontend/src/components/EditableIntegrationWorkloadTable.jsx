@@ -12,8 +12,6 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
   const [options, setOptions] = useState({ categories: [], attrs: [] });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  // 集成内容 Select 搜索文本(组件顶层 state, 不在 render 内)
-  const [searchWorkItem, setSearchWorkItem] = useState('');
 
   const load = useCallback(async () => {
     if (!sessionId) return;
@@ -124,8 +122,8 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
       render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'device_name', e.target.value)} /> },
     { title: '集成内容', dataIndex: 'work_item', width: '16%',
       render: (v, r) => {
-        // 按 searchWorkItem 预过滤:仅显示含匹配项的 OptGroup + 叶子项;避免 AntD 默认保留整个 OptGroup 的行为
-        const q = (searchWorkItem || '').toLowerCase();
+        // 每行独立 searchValue 存在 r._search 中,避免多行同时打开下拉互相干扰
+        const q = (r._search || '').toLowerCase();
         const listSource = q ? workItemOptions.map(c => ({
           ...c, options: (c.options || []).filter(o => (o.label || '').toLowerCase().includes(q))
         })).filter(c => c.options && c.options.length > 0) : workItemOptions;
@@ -133,12 +131,12 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
           <Select
             size="small" value={v || undefined} style={{ width: '100%' }}
             placeholder="请选择或搜索(如 交换机)"
-            showSearch searchValue={searchWorkItem} onSearch={setSearchWorkItem}
+            showSearch searchValue={r._search || ''} onSearch={txt => updateField(r.key, '_search', txt)}
             options={listSource}
             filterOption={() => true}
             notFoundContent={listSource.length === 0 ? '无匹配' : '暂无数据'}
-            onChange={val => { updateField(r.key, 'work_item', val); handleResolve(r.key, val, r.attr); setSearchWorkItem(''); }}
-            onBlur={() => setSearchWorkItem('')}
+            onChange={val => { updateField(r.key, 'work_item', val); handleResolve(r.key, val, r.attr); updateField(r.key, '_search', ''); }}
+            onBlur={() => updateField(r.key, '_search', '')}
           />
         );
       } },
