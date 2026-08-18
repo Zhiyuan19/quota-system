@@ -793,8 +793,10 @@ async def download_budget(
             ],
         )
     elif "表三丙" in wb.sheetnames:
-        # 无仪表数据：保留模板干净空结构
-        pass
+        # 无仪表数据：仍调用填充函数清空数据区并清理模板残留(如 F29 =0.18*2)，
+        # 保留模板表头/占位行/I/J 公式，避免残留逃逸到下载文件。
+        from app.scripts.generate_budget import write_table_3c_template
+        write_table_3c_template(wb["表三丙"], [])
 
     # ── 集成工作量细表 sheet 填充（从 integration_workload_entries 读 DB 行重建）──
     # 无论数据是否为空都调用 fill：空列表会清空数据区，避免残留；填充失败直接
