@@ -640,7 +640,6 @@ async def download_budget(
     from urllib.parse import quote as url_quote
     from fastapi.responses import StreamingResponse
     from openpyxl import Workbook
-    from openpyxl.styles import Font, Alignment, Border, Side
     from io import BytesIO
     from sqlalchemy import select as sql_select
     from app.models import BudgetEntry
@@ -760,110 +759,42 @@ async def download_budget(
         # 无设备数据：保留模板空结构
         pass
 
-    _BOLD = Font(bold=True, size=11)
-    _CENTER = Alignment(horizontal="center", vertical="center")
-    _HEADER_BOTTOM = Border(bottom=Side(style="thin"))
-
-    def _header_row(ws, row_num, headers):
-        for ci, h in enumerate(headers, 1):
-            c = ws.cell(row=row_num, column=ci, value=h)
-            c.font = _BOLD
-            c.alignment = _CENTER
-            c.border = _HEADER_BOTTOM
-
-    def _data_cell(ws, row_num, col, value):
-        c = ws.cell(row=row_num, column=col, value=value)
-        return c
-
-    # 表三甲
+    # 表三甲 —— 填模板干净 sheet（保留模板表头/占位行/H/I 公式/小计-总计公式链）
     if construction_rows:
-        if "表三甲" in wb.sheetnames:
-            del wb["表三甲"]
-        ws = wb.create_sheet("表三甲")
-        ws.merge_cells("A1:H1")
-        ws["A1"] = "建筑安装工程量预算表（表三）甲"
-        ws["A1"].font = Font(bold=True, size=14)
-        ws.merge_cells("A2:H2")
-        ws["A2"] = f"项目名称: {session.project_name or f'项目_{session_id}'}"
+        from app.scripts.generate_budget import write_table_3a_template
+        write_table_3a_template(
+            wb["表三甲"],
+            [
+                {
+                    "quota_no": e.quota_no, "quota_name": e.quota_name,
+                    "unit": e.unit, "quantity": e.quantity,
+                    "skilled_days": e.skilled_days, "unskilled_days": e.unskilled_days,
+                }
+                for e in construction_rows
+            ],
+        )
+    elif "表三甲" in wb.sheetnames:
+        # 无施工数据：保留模板干净空结构（数据区 A-G 空，H/I 公式原样）
+        pass
 
-        headers = ["序号", "定额编号", "项目名称", "单位", "数量",
-                    "技工(工日)", "普工(工日)", "技工合计", "普工合计"]
-        _header_row(ws, 4, headers)
-        r = 5
-        grand_skilled = 0
-        grand_unskilled = 0
-        grand_skilled_total = 0
-        grand_unskilled_total = 0
-        grand_total = 0
-        for i, e in enumerate(construction_rows):
-            _data_cell(ws, r, 1, i + 1)
-            _data_cell(ws, r, 2, e.quota_no)
-            _data_cell(ws, r, 3, e.quota_name)
-            _data_cell(ws, r, 4, e.unit)
-            _data_cell(ws, r, 5, e.quantity)
-            _data_cell(ws, r, 6, round(e.skilled_days or 0, 2))
-            _data_cell(ws, r, 7, round(e.unskilled_days or 0, 2))
-            row_skilled_total = round((e.skilled_days or 0) * (e.quantity or 0), 2)
-            row_unskilled_total = round((e.unskilled_days or 0) * (e.quantity or 0), 2)
-            _data_cell(ws, r, 8, row_skilled_total)
-            _data_cell(ws, r, 9, row_unskilled_total)
-            grand_skilled += e.skilled_days or 0
-            grand_unskilled += e.unskilled_days or 0
-            grand_skilled_total += row_skilled_total
-            grand_unskilled_total += row_unskilled_total
-            grand_total += e.total_cost or 0
-            r += 1
-        # 合计行
-        _data_cell(ws, r, 1, "合计").font = _BOLD
-        _data_cell(ws, r, 6, round(grand_skilled, 2)).font = _BOLD
-        _data_cell(ws, r, 7, round(grand_unskilled, 2)).font = _BOLD
-        _data_cell(ws, r, 8, round(grand_skilled_total, 2)).font = _BOLD
-        _data_cell(ws, r, 9, round(grand_unskilled_total, 2)).font = _BOLD
-        _data_cell(ws, r, 8, round(grand_total, 2)).font = _BOLD
-        col_widths = {"A": 8, "B": 14, "C": 40, "D": 10, "E": 10,
-                      "F": 12, "G": 12, "H": 12, "I": 12}
-        for col, w in col_widths.items():
-            ws.column_dimensions[col].width = w
-
-    # 表三丙
+    # 表三丙 —— 填模板干净 sheet（保留模板表头/占位行/I/J 公式/总计公式链）
     if instrument_rows:
-        if "表三丙" in wb.sheetnames:
-            del wb["表三丙"]
-        ws = wb.create_sheet("表三丙")
-        ws.merge_cells("A1:G1")
-        ws["A1"] = "建筑安装工程仪器仪表使用费预算表（表三）丙"
-        ws["A1"].font = Font(bold=True, size=14)
-        ws.merge_cells("A2:G2")
-        ws["A2"] = f"项目名称: {session.project_name or f'项目_{session_id}'}"
-
-        headers = ["序号", "定额编号", "项目名称", "单位", "数量",
-                     "仪表名称", "台班定额", "单价(元)", "台班合计", "合价(元)"]
-        _header_row(ws, 4, headers)
-        r = 5
-        grand_instr = 0
-        grand_total = 0
-        for i, e in enumerate(instrument_rows):
-            _data_cell(ws, r, 1, i + 1)
-            _data_cell(ws, r, 2, e.quota_no)
-            _data_cell(ws, r, 3, e.quota_name)
-            _data_cell(ws, r, 4, e.unit)
-            _data_cell(ws, r, 5, e.quantity)
-            _data_cell(ws, r, 6, e.machine_name or "")
-            _data_cell(ws, r, 7, round(e.machine_qty_per_unit or 0, 4))
-            _data_cell(ws, r, 8, round(e.machine_unit_price or 0, 2))
-            _data_cell(ws, r, 9, round(e.instrument_cost or 0, 2))
-            _data_cell(ws, r, 10, round(e.total_cost or 0, 2))
-            grand_instr += e.instrument_cost or 0
-            grand_total += e.total_cost or 0
-            r += 1
-        _data_cell(ws, r, 1, "合计").font = _BOLD
-        ws.cell(row=r, column=9).value = round(grand_instr, 2)
-        ws.cell(row=r, column=9).font = _BOLD
-        ws.cell(row=r, column=10).value = round(grand_total, 2)
-        ws.cell(row=r, column=10).font = _BOLD
-        for col, w in {"A": 8, "B": 14, "C": 40, "D": 10, "E": 10,
-                        "F": 24, "G": 10, "H": 10, "I": 10, "J": 12}.items():
-            ws.column_dimensions[col].width = w
+        from app.scripts.generate_budget import write_table_3c_template
+        write_table_3c_template(
+            wb["表三丙"],
+            [
+                {
+                    "quota_no": e.quota_no, "quota_name": e.quota_name,
+                    "unit": e.unit, "quantity": e.quantity,
+                    "machine_name": e.machine_name, "machine_qty_per_unit": e.machine_qty_per_unit,
+                    "machine_unit_price": e.machine_unit_price,
+                }
+                for e in instrument_rows
+            ],
+        )
+    elif "表三丙" in wb.sheetnames:
+        # 无仪表数据：保留模板干净空结构
+        pass
 
     # ── 集成工作量细表 sheet 填充（从 integration_workload_entries 读 DB 行重建）──
     # 无论数据是否为空都调用 fill：空列表会清空数据区，避免残留；填充失败直接
@@ -893,9 +824,8 @@ async def download_budget(
             raise
 
     # ── 重排 sheet 顺序与预算模板一致 ──
-    # 表三甲/表三丙 在此函数里 del 后 create_sheet 重建，默认被追加到末尾，
-    # 破坏模板顺序（表三甲/表三乙/表三丙 应相邻且在表四主材之前）。
-    # 保存前按模板 sheetnames 重排 wb._sheets，使下载文件的 sheet 顺序恒等于模板。
+    # 表三甲/表三丙 等直接填模板自带 sheet，顺序天然与模板一致；此重排作为防御
+    # 保留（防止模板 sheet 顺序在别处被打乱）。保存前按模板 sheetnames 重排 wb._sheets。
     try:
         from openpyxl import load_workbook as _reload
         _tpl = _reload(str(get_template_path()), read_only=True)

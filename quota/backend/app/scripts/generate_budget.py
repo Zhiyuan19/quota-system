@@ -2079,6 +2079,11 @@ def _shift_table4_defined_names(wb, sheet_title: str, insertions: list) -> None:
             name.attr_text = new_attr
 
 
+def _wb_of(ws) -> "Workbook":
+    """返回 worksheet 所属的 Workbook（openpyxl 的 ws.parent 即 Workbook）。"""
+    return ws.parent
+
+
 def _clear_template_project_values(ws, sheet_name: str) -> None:
     """清空参数表/表五的具体项目值（保留格式/公式/结构）"""
     if sheet_name == "参数表":
@@ -2372,3 +2377,180 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
                 ws.cell(row=target, column=7, value=f"=SUM(G{sum_start}:G{last_over})")
 
     return ws
+
+
+# =====================================================================
+# 表三甲 / 表三丙 —— 填模板干净 sheet（保留模板表头/占位行/公式）
+# =====================================================================
+# 模板行结构依赖（模板 预算模板.xlsx 手工清理后的固定结构，行结构变更需同步更新）：
+#   表三甲：r1 标题公式、r2 表号、r3-5 表头+罗马数字、r6 数据占位符、r7 统计项占位符、
+#           r8 空、r9-r26 数据区（18 行，H=F*E / I=G*E 预置公式，A-G 空）、
+#           r27 小计 =SUBTOTAL(109,H8:H26)/=SUM(I8:I26)、r28 再小计 =H27*改扩建系数*特殊地区人工系数、
+#           r29 总计 =ROUND(H28,2)、r30 签字、r32 哨兵
+#   表三丙：r1 标题公式、r2 表号、r3-6 表头+罗马数字、r7 数据占位符、r8 统计项占位符、
+#           r9 空（A9:C9 合并）、r10-r17 数据区（8 行，I=E*G / J=I*H 预置公式，A-H 空）、
+#           r18-20 空、r21 总计 =ROUND(SUBTOTAL(109,J8:J19),2)、r22 再总计 =ROUND(J21,2)、
+#           r23 签字、r24 哨兵、r29 F29 模板残留 =0.18*2 需清理
+
+
+def write_table_3a_template(ws, rows: list[dict]) -> None:
+    """往模板表三甲 sheet 数据区填数据，保留模板表头/占位行/H/I 公式/小计-总计公式。
+
+    rows 每项: {quota_no, quota_name, unit, quantity, skilled_days, unskilled_days}
+    数据区 r9-r26（18 行），只写 A-G；H(=F*E) I(=G*E) 保留模板公式。
+    行数超出 18 时在小计行(27)上方插行，并对模板公式/定义名称做行号移位。
+    """
+    # 数据区边界（与模板小计 =SUBTOTAL(109,H8:H26) 对齐）
+    DATA_FIRST, DATA_LAST = 9, 26
+    DATA_CAP = DATA_LAST - DATA_FIRST + 1  # 18
+    SUBTOTAL_ROW = 27  # 小计（模板原始行号）；再小计=28、总计=29
+
+    _clear_cols_for_rows(ws, DATA_FIRST, DATA_LAST)  # 清 A-F/J/K/L（非公式列）
+    for r in range(DATA_FIRST, DATA_LAST + 1):       # 再清 G（普工，值列，_clear_cols_for_rows 不覆盖）
+        if ws.cell(row=r, column=7).value is not None:
+            ws.cell(row=r, column=7).value = None
+    # H/I 是模板公式列，不清（保留预置 =F*E / =G*E）
+
+    data_rows: list[int] = []
+    insertions: list = []  # (pos, count)，pos 为模板原始行号位置
+    dyn_cells: set = set()  # 本函数动态写入的公式坐标（插行后行号已是最终值，移位时跳过）
+    data = rows or []
+    shift = 0
+    for i, r in enumerate(data):
+        if i < DATA_CAP:
+            row = DATA_FIRST + i + shift
+        else:
+            insert_at = DATA_LAST + shift + 1  # 小计行(27)上方插行
+            ws.insert_rows(insert_at)
+            insertions.append((insert_at, 1))
+            shift += 1
+            row = insert_at
+        data_rows.append(row)
+        ws.cell(row=row, column=1, value=i + 1)                                 # A 序号
+        ws.cell(row=row, column=2, value=r.get("quota_no", ""))                 # B 定额编号
+        ws.cell(row=row, column=3, value=r.get("quota_name", ""))               # C 项目名称
+        ws.cell(row=row, column=4, value=r.get("unit", ""))                     # D 单位
+        ws.cell(row=row, column=5, value=r.get("quantity", 0) or 0)             # E 数量
+        ws.cell(row=row, column=6, value=r.get("skilled_days", 0) or 0)         # F 技工
+        ws.cell(row=row, column=7, value=r.get("unskilled_days", 0) or 0)       # G 普工
+        # 数值列统一为两位小数格式（模板数据行会计格式，避免 0 显示成横杠"-"）
+        ws.cell(row=row, column=5).number_format = "0.00"
+        ws.cell(row=row, column=6).number_format = "0.00"
+        ws.cell(row=row, column=7).number_format = "0.00"
+        if row > DATA_LAST:
+            # 插行产生的行没有模板预置 H(=F*E)/I(=G*E) 公式，需按最终行号补齐；
+            # 预留行(≤DATA_LAST)的 H/I 模板公式已指向自身行，保持不变。
+            ws.cell(row=row, column=8, value=f"=F{row}*E{row}")
+            ws.cell(row=row, column=9, value=f"=G{row}*E{row}")
+            ws.cell(row=row, column=8).number_format = "0.00"
+            ws.cell(row=row, column=9).number_format = "0.00"
+            dyn_cells.update({f"H{row}", f"I{row}"})
+            # openpyxl insert_rows 不复制样式：补 thin 全边框，与模板数据行一致
+            from openpyxl.styles import Border as _Border, Side as _Side
+            _s = _Side(style="thin")
+            for col in range(1, 10):
+                ws.cell(row=row, column=col).border = _Border(left=_s, right=_s, top=_s, bottom=_s)
+
+    if insertions:
+        # insert_rows 只移动单元格、不改写其他单元格公式；对小计/再小计/总计等模板公式
+        # 按插行点做行号移位，并更新指向表三甲行的定义名称（表五跨表公式依赖）。
+        sheet_title = ws.title
+        for row_cells in ws.iter_rows():
+            for cell in row_cells:
+                v = cell.value
+                if isinstance(v, str) and v.startswith("=") and cell.coordinate not in dyn_cells:
+                    shifted = _shift_cell_refs(v, sheet_title, insertions)
+                    if shifted != v:
+                        cell.value = shifted
+        _shift_table4_defined_names(_wb_of(ws), sheet_title, insertions)
+
+    # 小计 SUM 范围：仅在溢出把数据区扩到模板范围(H8:H26)之外时重写到实际最后数据行；
+    # 未溢出时保留模板公式不动。再小计/总计引用小计行已随移位自动正确。
+    last_data = data_rows[-1] if data_rows else DATA_FIRST
+    if last_data > DATA_LAST:
+        subtotal = _shift_table4_row(SUBTOTAL_ROW, insertions)  # 插行后小计行实际行号
+        ws.cell(row=subtotal, column=8, value=f"=SUBTOTAL(109,H8:H{last_data})")
+        ws.cell(row=subtotal, column=9, value=f"=SUM(I8:I{last_data})")
+
+
+def write_table_3c_template(ws, rows: list[dict]) -> None:
+    """往模板表三丙 sheet 数据区填数据。
+
+    rows 每项: {quota_no, quota_name, unit, quantity, machine_name,
+                machine_qty_per_unit, machine_unit_price}
+    数据区 r10-r17（8 行），只写 A-H；I(=E*G) J(=I*H) 保留模板公式。
+    行数超出 8 时在总计行(21)上方插行 + 公式移位。同时清理 r29 F29 残留。
+    """
+    DATA_FIRST, DATA_LAST = 10, 17
+    DATA_CAP = DATA_LAST - DATA_FIRST + 1  # 8
+    TOTAL_ROW = 21  # 总计（模板原始行号）；再总计=22
+
+    # 清 A-H（非公式列），保留 I/J 公式。模板数据行 A-H 为空，这里按需清以免残留旧值
+    for r in range(DATA_FIRST, DATA_LAST + 1):
+        for col in (1, 2, 3, 4, 5, 6, 7, 8):
+            c = ws.cell(row=r, column=col)
+            if c.value is not None:
+                c.value = None
+
+    data_rows: list[int] = []
+    insertions: list = []
+    dyn_cells: set = set()  # 本函数动态写入的公式坐标（插行后行号已是最终值，移位时跳过）
+    data = rows or []
+    shift = 0
+    for i, r in enumerate(data):
+        if i < DATA_CAP:
+            row = DATA_FIRST + i + shift
+        else:
+            insert_at = DATA_LAST + shift + 1  # 总计行(21)上方插行
+            ws.insert_rows(insert_at)
+            insertions.append((insert_at, 1))
+            shift += 1
+            row = insert_at
+        data_rows.append(row)
+        ws.cell(row=row, column=1, value=i + 1)                                 # A 序号
+        ws.cell(row=row, column=2, value=r.get("quota_no", ""))                 # B 定额编号
+        ws.cell(row=row, column=3, value=r.get("quota_name", ""))               # C 项目名称
+        ws.cell(row=row, column=4, value=r.get("unit", ""))                     # D 单位
+        ws.cell(row=row, column=5, value=r.get("quantity", 0) or 0)             # E 数量
+        ws.cell(row=row, column=6, value=r.get("machine_name", ""))             # F 仪表名称
+        ws.cell(row=row, column=7, value=r.get("machine_qty_per_unit", 0) or 0)  # G 消耗量(台班)
+        ws.cell(row=row, column=8, value=r.get("machine_unit_price", 0) or 0)   # H 单价(元)
+        # 数值列统一为两位小数格式（模板数据行会计格式，避免 0 显示成横杠"-"）
+        ws.cell(row=row, column=5).number_format = "0.00"
+        ws.cell(row=row, column=7).number_format = "0.00"
+        ws.cell(row=row, column=8).number_format = "0.00"
+        if row > DATA_LAST:
+            # 插行产生的行没有模板预置 I(=E*G)/J(=I*H) 公式，需按最终行号补齐；
+            # 预留行(≤DATA_LAST)的 I/J 模板公式已指向自身行，保持不变。
+            ws.cell(row=row, column=9, value=f"=E{row}*G{row}")
+            ws.cell(row=row, column=10, value=f"=I{row}*H{row}")
+            ws.cell(row=row, column=9).number_format = "0.00"
+            ws.cell(row=row, column=10).number_format = "0.00"
+            dyn_cells.update({f"I{row}", f"J{row}"})
+            # openpyxl insert_rows 不复制样式：补 thin 全边框，与模板数据行一致
+            from openpyxl.styles import Border as _Border, Side as _Side
+            _s = _Side(style="thin")
+            for col in range(1, 11):
+                ws.cell(row=row, column=col).border = _Border(left=_s, right=_s, top=_s, bottom=_s)
+
+    if insertions:
+        sheet_title = ws.title
+        for row_cells in ws.iter_rows():
+            for cell in row_cells:
+                v = cell.value
+                if isinstance(v, str) and v.startswith("=") and cell.coordinate not in dyn_cells:
+                    shifted = _shift_cell_refs(v, sheet_title, insertions)
+                    if shifted != v:
+                        cell.value = shifted
+        _shift_table4_defined_names(_wb_of(ws), sheet_title, insertions)
+
+    # 总计 SUM 范围：仅在溢出把数据区扩到模板范围(J8:J19)之外时重写到实际最后数据行；
+    # 未溢出时保留模板公式不动。再总计引用总计行已随移位自动正确。
+    last_data = data_rows[-1] if data_rows else DATA_FIRST
+    if last_data > DATA_LAST:
+        total = _shift_table4_row(TOTAL_ROW, insertions)  # 插行后总计行实际行号
+        ws.cell(row=total, column=10, value=f"=ROUND(SUBTOTAL(109,J8:J{last_data}),2)")
+
+    # 模板残留：r29 F29 有 =0.18*2 公式，须清理（该行不在本函数数据区，与插行无关）
+    if ws.cell(row=29, column=6).value is not None:
+        ws.cell(row=29, column=6).value = None
