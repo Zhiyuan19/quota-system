@@ -169,10 +169,10 @@ def fill_integration_workload_sheet(ws, workload_rows):
         # 否则插行后它们会错位指向插空出来的数据行。
         _shift_cross_sheet_refs(wb, _INSERT_AT, extra)
 
-    # 清掉集成工作量细表 sheet 里残留的 HLOOKUP(集成定额, ...) 公式（模板里这些
-    # 公式依赖外部 Data 命名区域、当前断链; Excel 打开会显示 #N/A）。模板本身不修改
-    # （保持模板原样），仅在 fill 输出下载产物时清掉这些位置，避免 #N/A。
+    # 集成工作量细表 sheet 里残留的 HLOOKUP(集成定额, ...) 公式依赖外部 Data 命名区域、
+    # 当前断链; Excel 打开会显示 #N/A。将这些公式包成 IFERROR(..., 0) 保留可读公式同时
+    # 失败时返回 0（避免 #N/A）。模板本身不修改；仅在 fill 输出下载产物时重写。
     for row in ws.iter_rows():
         for cell in row:
-            if isinstance(cell.value, str) and "HLOOKUP" in cell.value and "集成定额" in cell.value:
-                cell.value = 0
+            if isinstance(cell.value, str) and cell.value.startswith("=") and "HLOOKUP" in cell.value and "集成定额" in cell.value:
+                cell.value = f"=IFERROR({cell.value[1:]},0)"
