@@ -38,6 +38,20 @@ ATTR_COLUMN_MAP = {
     "现网调测": "attr_online",
 }
 
+# 预填映射: equipment_type -> item_name
+ETYPE_TO_ITEM = {
+    "server": "PC Server",
+    "switch": "网络交换机",
+    "router": "路由器",
+}
+# 等级 -> 库表 grade（按等级语义映射）
+GRADE_MAP = {
+    "PC Server": {"high": "高端", "mid": "中端", "low": "低端"},
+    "网络交换机": {"high": "高档", "mid": "中档", "low": "低档"},
+    "路由器": {"high": "高档", "mid": "中档A", "low": "低档"},
+}
+SWITCH_CARD_GRADE = "高端"  # 板卡扩容默认高端
+
 
 # ──────────────────────
 # Schemas
@@ -150,23 +164,53 @@ async def list_workload(
         select(AgentSession.equipment_confirmed).where(AgentSession.id == session_id)
     )).scalar_one_or_none()
     devices = sess or []
+    # 构建库表索引 (item_name, grade) -> work_item，用于智能匹配预填
+    quota_rows = (await db.execute(select(IntegrationWorkQuota))).scalars().all()
+    quota_idx = {(r.item_name, r.grade or ""): r for r in quota_rows}
     prefill = []
     for i, dev in enumerate(devices):
         if not isinstance(dev, dict):
             continue
         if not dev.get("include_in_budget"):
             continue
+        # 智能匹配 work_item + attr
+        etype = (dev.get("equipment_type") or "").lower()
+        work_item = ""
+        attr = ""
+        unit_days = 0
+        if etype == "switch_card":
+            item = "网络交换机"
+            grade_key = SWITCH_CARD_GRADE
+            attr = "扩容"
+        elif etype in ETYPE_TO_ITEM:
+            item = ETYPE_TO_ITEM[etype]
+            raw_grade = (dev.get("grade") or "").lower()
+            grade_key = GRADE_MAP.get(item, {}).get(raw_grade, "")
+            ps = (dev.get("purchase_status") or "new").lower()
+            attr = "新增" if ps == "new" else "利旧搬迁"
+        else:
+            item = None  # optical_module 等跳过
+        # 查库表拿 work_item 和系数
+        if item:
+            rec = quota_idx.get((item, grade_key)) or quota_idx.get((item, ""))
+            if rec:
+                work_item = rec.work_item or ""
+                coef = getattr(rec, ATTR_COLUMN_MAP.get(attr, ""), None)
+                if coef is not None:
+                    unit_days = round((rec.base_days or 0) * coef, 2)
+                else:
+                    attr = ""  # 该属性无系数，留空让用户手选
         prefill.append(IntegrationWorkloadOut(
             id=0,
             agent_session_id=session_id,
             sort_order=i,
             device_name=dev.get("name") or "",
-            work_item="",
-            attr="",
+            work_item=work_item,
+            attr=attr,
             unit=dev.get("unit") or "",
             quantity=dev.get("quantity", 0) or 0,
-            unit_days=0,
-            total_days=0,
+            unit_days=unit_days,
+            total_days=round((dev.get("quantity", 0) or 0) * unit_days, 0),
         ))
     return prefill
 
