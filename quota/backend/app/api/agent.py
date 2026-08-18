@@ -774,8 +774,10 @@ async def download_budget(
             ],
         )
     elif "表三甲" in wb.sheetnames:
-        # 无施工数据：保留模板干净空结构（数据区 A-G 空，H/I 公式原样）
-        pass
+        # 无施工数据：仍调用填充函数清空数据区并清理模板残留，
+        # 保留模板表头/占位行/H/I 公式（与表三丙 F29 逃逸教训对称防御）。
+        from app.scripts.generate_budget import write_table_3a_template
+        write_table_3a_template(wb["表三甲"], [])
 
     # 表三丙 —— 填模板干净 sheet（保留模板表头/占位行/I/J 公式/总计公式链）
     if instrument_rows:
