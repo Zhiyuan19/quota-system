@@ -338,18 +338,18 @@ async def bulk_upsert(
 
     # 批量插入新条目
     for ent in req.entries:
-        q = ent.quantity or 0
-        # 前端传来的 skilled_days 是"工日合计"，DB 存"工日定额"
-        skilled_rate = (ent.skilled_days or 0) / q if q > 0 else 0
-        unskilled_rate = (ent.unskilled_days or 0) / q if q > 0 else 0
+        # skilled_days / unskilled_days 已是"单位工日定额"（与生成脚本回填、
+        # 单条 create_entry 的语义一致）。此前这里误把定额 ÷quantity 当作
+        # "合计→定额"换算，导致每次整表保存都会把定额再除一次数量、DB 持续
+        # 缩水（如 0.375 → 0.0341）。直接存前端传来的定额值。
         row = BudgetEntry(
             agent_session_id=session_id,
             quota_no=ent.quota_no,
             quota_name=ent.quota_name,
             unit=ent.unit,
             quantity=ent.quantity,
-            skilled_days=round4(skilled_rate),
-            unskilled_days=round4(unskilled_rate),
+            skilled_days=round4(ent.skilled_days or 0),
+            unskilled_days=round4(ent.unskilled_days or 0),
             labor_cost=ent.labor_cost,
             material_cost=ent.material_cost,
             machine_cost=ent.machine_cost,
