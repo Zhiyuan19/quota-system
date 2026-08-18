@@ -57,6 +57,9 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
           instrument_cost: r.instrument_cost || 0,
           total_cost: r.total_cost || 0,
           budget_type: budgetType,
+          machine_name: r.machine_name || '',
+          machine_qty_per_unit: r.machine_qty_per_unit || 0,
+          machine_unit_price: r.machine_unit_price || 0,
         })),
       });
       message.success('已保存');
