@@ -2479,7 +2479,8 @@ def write_table_3c_template(ws, rows: list[dict]) -> None:
     rows 每项: {quota_no, quota_name, unit, quantity, machine_name,
                 machine_qty_per_unit, machine_unit_price}
     数据区 r10-r17（8 行），只写 A-H；I(=E*G) J(=I*H) 保留模板公式。
-    行数超出 8 时在总计行(21)上方插行 + 公式移位。同时清理 r29 F29 残留。
+    行数超出 8 时在总计行(21)上方插行 + 公式移位。同时按区域清理模板 F29 残留
+    (=0.18*2)，插行会把它下移，故从 r29 起迭代到 ws.max_row 清除。
     """
     DATA_FIRST, DATA_LAST = 10, 17
     DATA_CAP = DATA_LAST - DATA_FIRST + 1  # 8
@@ -2551,6 +2552,13 @@ def write_table_3c_template(ws, rows: list[dict]) -> None:
         total = _shift_table4_row(TOTAL_ROW, insertions)  # 插行后总计行实际行号
         ws.cell(row=total, column=10, value=f"=ROUND(SUBTOTAL(109,J8:J{last_data}),2)")
 
-    # 模板残留：r29 F29 有 =0.18*2 公式，须清理（该行不在本函数数据区，与插行无关）
-    if ws.cell(row=29, column=6).value is not None:
-        ws.cell(row=29, column=6).value = None
+    # 模板残留清理：模板 F29 残留 =0.18*2 公式（该行在本函数数据区之下）。
+    # 溢出插行会把该残留随插行下移（溢出 1 行 → F30，溢出 4 行 → F33），
+    # 因此不能用绝对行号锚定，改为从残留起始行(29)迭代到 ws.max_row，
+    # 清除 F 列所有残留公式（含 0.18 的 = 公式）。
+    # 只清含 0.18 的公式：签字(CONCATENATE, r23)/哨兵(r24)在 r29 之上且不含 0.18，
+    # 新插行数据行的 I/J 公式(=E*G/=I*H)在 I/J 列且不含 0.18，均不会被误清。
+    for r in range(29, ws.max_row + 1):
+        v = ws.cell(row=r, column=6).value
+        if isinstance(v, str) and v.startswith("=") and "0.18" in v:
+            ws.cell(row=r, column=6).value = None
