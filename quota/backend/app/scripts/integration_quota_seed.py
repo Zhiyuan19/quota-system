@@ -61,7 +61,7 @@ def _hw(item_name, tiers, expand, online=None, grade_key=None, unit="台", displ
 
 _HW_RECORDS = []
 _HW_RECORDS += _hw("PC Server", [("高端", 8), ("中端", 5), ("低端", 2.5)], expand=0.5, online=0.1, display="服务器")
-_HW_RECORDS += _hw("网络交换机", [("高档", 20), ("中档", 5), ("低档", 2)], expand=0.3, online=0.1)
+_HW_RECORDS += _hw("网络交换机", [("高端", 20), ("中端", 5), ("低端", 2)], expand=0.3, online=0.1)
 _HW_RECORDS += _hw("路由器", [("高档", 24), ("中档A", 16), ("中档B", 7), ("低档", 2)], expand=0.3, online=0.1)
 _HW_RECORDS += _hw("安全类设备", [("高档", 8), ("中档", 6), ("低档", 4)], expand=0.5, online=0.3)
 _HW_RECORDS += _hw("4-7层网络交换机", [("高端", 16), ("中端", 8), ("低端", 4)], expand=0.5, online=0.3)

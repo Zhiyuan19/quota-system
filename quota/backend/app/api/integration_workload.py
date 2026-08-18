@@ -47,10 +47,10 @@ ETYPE_TO_ITEM = {
 # 等级 -> 库表 grade（按等级语义映射）
 GRADE_MAP = {
     "PC Server": {"high": "高端", "mid": "中端", "low": "低端"},
-    "网络交换机": {"high": "高档", "mid": "中档", "low": "低档"},
+    "网络交换机": {"high": "高端", "mid": "中端", "low": "低端"},
     "路由器": {"high": "高档", "mid": "中档A", "low": "低档"},
 }
-SWITCH_CARD_GRADE = "高档"  # 板卡扩容默认高档（与网络交换机库表 grade 对齐）
+SWITCH_CARD_GRADE = "高端"  # 板卡扩容默认高端（与网络交换机库表 grade 对齐）
 
 
 # ──────────────────────
