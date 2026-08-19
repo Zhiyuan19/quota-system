@@ -122,6 +122,34 @@ def test_power_sheet_brand_new_counts_all_rack_totals():
     assert totals == [("风冷舱功耗表", 14803.0)], totals
 
 
+
+
+def test_power_fuzzy_header_matching_rack_total_variants():
+    """表头模糊匹配：机架总功耗 代替 机柜总功耗、列顺序不同、表头不在首行。
+
+    - 表头在第 3 行（前两行是标题/说明）
+    - 机柜编号列在第 2 列、设备列在第 1 列（顺序与默认布局相反）
+    - 总功耗列名写作"机架总功耗"（用户提到的变体）
+    """
+    import os
+    from tempfile import mkdtemp
+    from app.scripts.generate_budget import compute_power_sheet_totals
+
+    d = mkdtemp()
+    path = os.path.join(d, "drawing.xlsx")
+    rows = [
+        ["A2栋四层综合机房06功耗表", "", "", "", "", "", "", "", ""],
+        ["（单位：W）", "", "", "", "", "", "", "", ""],
+        ["设备", "机柜编号", "厂家型号", "数量", "单位", "单台功耗", "功耗小计", "机架总功耗", "备注"],
+        ["新GPU-1", "15-06", "G1", 1, "台", "/", "/", 54000, "新增设备"],
+        ["新GPU-2", "", "G2", 1, "台", "/", "/", "", "新增设备"],
+        ["老交换机", "09-02", "M1", 1, "台", 100, 100, 11032, "原有设备"],
+    ]
+    _make_power_drawing(path, {"功耗表": rows})
+    totals = compute_power_sheet_totals(path)
+    # 15-06 整柜新增 → 机架总功耗 54000；09-02 原有 → 跳过
+    assert totals == [("功耗表", 54000.0)], totals
+
 def test_power_no_sheet_returns_empty():
     import os
     from tempfile import mkdtemp

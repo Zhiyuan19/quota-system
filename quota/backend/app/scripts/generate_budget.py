@@ -2189,13 +2189,25 @@ def _clear_template_project_values(ws, sheet_name: str) -> None:
 
 POWER_SHEET_KEYWORD = "功耗表"  # sheet 名含此关键字即视为功耗表
 _POWER_STATUS_KWS = ("原有设备", "新增设备", "搬迁设备", "相关设备")
-# 功耗表列布局（0-based）：
+# 功耗表列布局（0-based）——固定索引仅作表头模糊匹配失败时的兜底：
 # 0机柜编号 1设备 2厂家型号 3数量 4单位 5单台功耗 6功耗小计 7机柜总功耗
 _POWER_COL_RACK_NO = 0
 _POWER_COL_DEVICE = 1
 _POWER_COL_SUBTOTAL = 6
 _POWER_COL_RACK_TOTAL = 7
-_POWER_SKIP_DEVICE = {"设备", "厂家型号", "数量", "单位", ""}
+_POWER_SKIP_DEVICE = {"设备", "设备名称", "设备型号", "厂家型号", "数量", "单位", ""}
+
+# 表头模糊匹配关键字：不同图纸列名有差异（如 机柜总功耗/机架总功耗/总功耗、
+# 功耗小计/小计、机柜编号/机架编号 等），按包含关系匹配。顺序即优先级：
+# rack_total 必须最先（"总功耗"同时命中 机柜总功耗/机架总功耗/总功耗），
+# 否则 "机柜" 会被 rack_no 抢走。
+_POWER_HEADER_KEYWORDS = {
+    "rack_total": ["总功耗", "功耗总计", "功耗合计"],
+    "subtotal": ["功耗小计", "小计功耗", "小计"],
+    "rack_no": ["机柜编号", "机架编号", "机柜号", "机架号", "柜号", "机柜", "机架"],
+    "device": ["设备名称", "设备型号", "设备"],
+    "per_unit": ["单台功耗", "单台功率"],
+}
 
 
 def _power_parse_num(v):
@@ -2206,7 +2218,7 @@ def _power_parse_num(v):
 
 
 def _power_detect_status(cells):
-    """在行各列文本中找状态标记：原有/新增/搬迁/相关设备"""
+    """在行各列文本中找状态标记：原有/新增/搬迁/相关设备（跨列模糊匹配）"""
     for c in cells:
         if c is None:
             continue
@@ -2225,6 +2237,39 @@ def _power_is_rack_no(v) -> bool:
     return bool(s) and s[0].isdigit() and ("-" in s or len(s) <= 6)
 
 
+def _power_find_columns(rows, max_header_rows: int = 10):
+    """在前若干行里模糊匹配功耗表表头，返回 (列映射, 表头行号)。
+
+    列映射 key: rack_no / device / subtotal / rack_total / per_unit（找不到的 key 缺省）。
+    表头行的判定：至少同时找到 rack_no + device + (rack_total 或 subtotal)。
+    """
+    def _norm(s):
+        return re.sub(r"[\s（）()]", "", str(s))
+
+    for r in range(min(max_header_rows, len(rows))):
+        row = rows[r]
+        if not row:
+            continue
+        cols: dict = {}
+        for c, v in enumerate(row):
+            if v is None:
+                continue
+            s = _norm(v)
+            if not s:
+                continue
+            for kind, kws in _POWER_HEADER_KEYWORDS.items():
+                if kind in cols:
+                    continue
+                for kw in kws:
+                    if kw in s:
+                        cols[kind] = c
+                        break
+        if ("rack_no" in cols and "device" in cols
+                and ("rack_total" in cols or "subtotal" in cols)):
+            return cols, r
+    return {}, None
+
+
 def _power_sheet_total(ws) -> float:
     """按规则计算单个功耗表 sheet 的总功耗（W）。
 
@@ -2233,18 +2278,27 @@ def _power_sheet_total(ws) -> float:
         * 整柜都为新增/搬迁 → 用该柜"机柜总功耗"（即机架总功耗，覆盖功耗列写"/"的设备）
         * 混合柜（柜内同时含原有设备）→ 只累加柜内新增/搬迁设备的"功耗小计"
     - sheet 中无"原有设备"（机房全新）→ 累加全部机柜的"机柜总功耗"。
+    列位置按表头模糊匹配（机柜总功耗/机架总功耗/总功耗 等变体），匹配失败兜底固定索引。
     """
     rows = list(ws.iter_rows(values_only=True))
     has_original = any(
         "原有设备" in str(c) for row in rows for c in row if c is not None
     )
 
+    cols, _ = _power_find_columns(rows)
+    rack_no_col = cols.get("rack_no", _POWER_COL_RACK_NO)
+    device_col = cols.get("device", _POWER_COL_DEVICE)
+    subtotal_col = cols.get("subtotal", _POWER_COL_SUBTOTAL)
+    rack_total_col = cols.get("rack_total", _POWER_COL_RACK_TOTAL)
+    per_unit_col = cols.get("per_unit")  # 可选：无功耗小计列时退而用单台功耗
+
+    def _cell(row, idx):
+        return row[idx] if idx is not None and len(row) > idx else None
+
     if not has_original:
         total = 0.0
         for row in rows:
-            v = _power_parse_num(
-                row[_POWER_COL_RACK_TOTAL] if len(row) > _POWER_COL_RACK_TOTAL else None
-            )
+            v = _power_parse_num(_cell(row, rack_total_col))
             if v is not None:
                 total += v
         return total
@@ -2278,31 +2332,27 @@ def _power_sheet_total(ws) -> float:
         rack_devs = []
 
     def _add_device(cells):
-        dev = cells[_POWER_COL_DEVICE] if len(cells) > _POWER_COL_DEVICE else None
+        dev = _cell(cells, device_col)
         if dev is None:
             return
         d = str(dev).strip()
         if d in _POWER_SKIP_DEVICE:
             return
         st = _power_detect_status(cells)
-        sub = _power_parse_num(
-            cells[_POWER_COL_SUBTOTAL] if len(cells) > _POWER_COL_SUBTOTAL else None
-        )
+        sub = _power_parse_num(_cell(cells, subtotal_col))
+        if sub is None and per_unit_col is not None:
+            sub = _power_parse_num(_cell(cells, per_unit_col))
         rack_devs.append((st, sub))
 
     for row in rows:
         cells = list(row)
         if not cells:
             continue
-        if _power_is_rack_no(
-            cells[_POWER_COL_RACK_NO] if len(cells) > _POWER_COL_RACK_NO else None
-        ):
+        if _power_is_rack_no(_cell(cells, rack_no_col)):
             flush()
-            current_rack_total = _power_parse_num(
-                cells[_POWER_COL_RACK_TOTAL] if len(cells) > _POWER_COL_RACK_TOTAL else None
-            )
+            current_rack_total = _power_parse_num(_cell(cells, rack_total_col))
             _add_device(cells)  # 机柜编号行同时是该柜第一台设备行
-        elif cells[_POWER_COL_DEVICE] if len(cells) > _POWER_COL_DEVICE else None:
+        elif _cell(cells, device_col):
             _add_device(cells)
     flush()
     return total
