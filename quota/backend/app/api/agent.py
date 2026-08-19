@@ -831,6 +831,25 @@ async def download_budget(
             logging.getLogger(__name__).exception("集成工作量细表填充失败，下载中止")
             raise
 
+    # ── 表五 工程用电：从设计图纸功耗表动态计算本期总功耗，重写 D21 ──
+    # 模板 D21 里硬编码的 4 个功耗数字是固定机房的值；这里按用户规则从上传
+    # 图纸的功耗表 sheet 计算：sheet 有"原有设备"→只计新增/搬迁设备功耗，
+    # 全新 sheet →计全部机架总功耗。图纸缺失/无功耗表时保留模板公式。
+    if "表五" in wb.sheetnames:
+        from app.scripts.generate_budget import (
+            compute_power_sheet_totals, format_power_term,
+        )
+        try:
+            _power_totals = compute_power_sheet_totals(session.file_path or "")
+            if _power_totals:
+                # 功耗表列单位为 W，模板原公式 4 个数字为 kW（1805.713356 等），
+                # 故 ÷1000 统一为 kW 再入式，避免电费放大 1000 倍。
+                _terms = "+".join(format_power_term(t / 1000) for _, t in _power_totals)
+                wb["表五"]["D21"] = f"=0.62*({_terms})*0.7*24*30*1.2"
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("表五工程用电功耗计算失败，保留模板公式")
+
     # ── 重排 sheet 顺序与预算模板一致 ──
     # 表三甲/表三丙 等直接填模板自带 sheet，顺序天然与模板一致；此重排作为防御
     # 保留（防止模板 sheet 顺序在别处被打乱）。保存前按模板 sheetnames 重排 wb._sheets。

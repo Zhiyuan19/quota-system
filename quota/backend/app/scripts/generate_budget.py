@@ -2182,6 +2182,165 @@ def _clear_template_project_values(ws, sheet_name: str) -> None:
                     ws.cell(row=r, column=c).value = None
 
 
+
+# ═══════════════════════════════════════════════════════════════
+# 表五 工程用电：从设计图纸功耗表计算本期设备总功耗
+# ═══════════════════════════════════════════════════════════════
+
+POWER_SHEET_KEYWORD = "功耗表"  # sheet 名含此关键字即视为功耗表
+_POWER_STATUS_KWS = ("原有设备", "新增设备", "搬迁设备", "相关设备")
+# 功耗表列布局（0-based）：
+# 0机柜编号 1设备 2厂家型号 3数量 4单位 5单台功耗 6功耗小计 7机柜总功耗
+_POWER_COL_RACK_NO = 0
+_POWER_COL_DEVICE = 1
+_POWER_COL_SUBTOTAL = 6
+_POWER_COL_RACK_TOTAL = 7
+_POWER_SKIP_DEVICE = {"设备", "厂家型号", "数量", "单位", ""}
+
+
+def _power_parse_num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _power_detect_status(cells):
+    """在行各列文本中找状态标记：原有/新增/搬迁/相关设备"""
+    for c in cells:
+        if c is None:
+            continue
+        s = str(c).strip()
+        for k in _POWER_STATUS_KWS:
+            if k in s:
+                return k
+    return ""
+
+
+def _power_is_rack_no(v) -> bool:
+    """功耗表机柜编号行：如 '09-02'、'15-01'（首字符数字且含- 或纯短数字）"""
+    if v is None:
+        return False
+    s = str(v).strip()
+    return bool(s) and s[0].isdigit() and ("-" in s or len(s) <= 6)
+
+
+def _power_sheet_total(ws) -> float:
+    """按规则计算单个功耗表 sheet 的总功耗（W）。
+
+    - sheet 中存在"原有设备"标记（机房已有以往项目设备）→ 只累加标记为
+      新增设备/搬迁设备（利旧搬迁）的功耗：
+        * 整柜都为新增/搬迁 → 用该柜"机柜总功耗"（即机架总功耗，覆盖功耗列写"/"的设备）
+        * 混合柜（柜内同时含原有设备）→ 只累加柜内新增/搬迁设备的"功耗小计"
+    - sheet 中无"原有设备"（机房全新）→ 累加全部机柜的"机柜总功耗"。
+    """
+    rows = list(ws.iter_rows(values_only=True))
+    has_original = any(
+        "原有设备" in str(c) for row in rows for c in row if c is not None
+    )
+
+    if not has_original:
+        total = 0.0
+        for row in rows:
+            v = _power_parse_num(
+                row[_POWER_COL_RACK_TOTAL] if len(row) > _POWER_COL_RACK_TOTAL else None
+            )
+            if v is not None:
+                total += v
+        return total
+
+    total = 0.0
+    current_rack_total = None
+    rack_devs: list = []  # [(status, 功耗小计)]
+
+    def flush():
+        nonlocal total, current_rack_total, rack_devs
+        if not rack_devs:
+            return
+        statuses = {s for s, _ in rack_devs}
+        if not (statuses & {"新增设备", "搬迁设备"}):
+            rack_devs = []
+            return
+        if "原有设备" in statuses:
+            # 混合柜：只加新增/搬迁设备自身的功耗小计
+            total += sum(
+                sub for st, sub in rack_devs
+                if st in ("新增设备", "搬迁设备") and sub is not None
+            )
+        elif current_rack_total is not None:
+            # 整柜都是本期新增/搬迁 → 用机架总功耗
+            total += current_rack_total
+        else:
+            total += sum(
+                sub for st, sub in rack_devs
+                if st in ("新增设备", "搬迁设备") and sub is not None
+            )
+        rack_devs = []
+
+    def _add_device(cells):
+        dev = cells[_POWER_COL_DEVICE] if len(cells) > _POWER_COL_DEVICE else None
+        if dev is None:
+            return
+        d = str(dev).strip()
+        if d in _POWER_SKIP_DEVICE:
+            return
+        st = _power_detect_status(cells)
+        sub = _power_parse_num(
+            cells[_POWER_COL_SUBTOTAL] if len(cells) > _POWER_COL_SUBTOTAL else None
+        )
+        rack_devs.append((st, sub))
+
+    for row in rows:
+        cells = list(row)
+        if not cells:
+            continue
+        if _power_is_rack_no(
+            cells[_POWER_COL_RACK_NO] if len(cells) > _POWER_COL_RACK_NO else None
+        ):
+            flush()
+            current_rack_total = _power_parse_num(
+                cells[_POWER_COL_RACK_TOTAL] if len(cells) > _POWER_COL_RACK_TOTAL else None
+            )
+            _add_device(cells)  # 机柜编号行同时是该柜第一台设备行
+        elif cells[_POWER_COL_DEVICE] if len(cells) > _POWER_COL_DEVICE else None:
+            _add_device(cells)
+    flush()
+    return total
+
+
+def compute_power_sheet_totals(drawing_path) -> list:
+    """从设计图纸 Excel 中找出所有功耗表 sheet，按规则计算各 sheet 本期总功耗（W）。
+
+    返回 [(sheet名, 总功耗W), ...]；图纸缺失/无功耗表/读取失败返回 []。
+    """
+    from openpyxl import load_workbook
+
+    path = Path(drawing_path)
+    if not path.exists():
+        return []
+    try:
+        wb = load_workbook(str(path), read_only=True, data_only=True)
+    except Exception:
+        return []
+    results = []
+    for sn in wb.sheetnames:
+        if POWER_SHEET_KEYWORD in sn:
+            try:
+                total = _power_sheet_total(wb[sn])
+            except Exception:
+                continue
+            if total and total > 0:
+                results.append((sn, round(total, 4)))
+    return results
+
+
+def format_power_term(v: float) -> str:
+    """公式里的功耗数字格式化：整数不带小数，其余最多 4 位小数并去尾零"""
+    r = round(v, 4)
+    if r == int(r):
+        return str(int(r))
+    return f"{r:.4f}".rstrip("0").rstrip(".")
+
 def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
     """按预算模板结构重写表四设备 sheet（复用模板行 + 超出插行）
 

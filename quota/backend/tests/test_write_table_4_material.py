@@ -55,6 +55,83 @@ def test_does_not_touch_summary_region():
 from app.scripts.generate_budget import _normalize_material_category
 
 
+
+
+
+# ── 表五工程用电：功耗表 sheet 总功耗计算 ──
+
+def _make_power_drawing(path, sheets):
+    """构造测试用功耗表图纸。
+
+    sheets: dict[sheet名, rows]；每行是列值列表：
+      [机柜编号, 设备, 厂家型号, 数量, 单位, 单台功耗, 功耗小计, 机柜总功耗, ..., 备注]
+    备注列（index 14）可放 原有设备/新增设备/搬迁设备 等状态标记。
+    """
+    from openpyxl import Workbook
+    wb = Workbook()
+    wb.remove(wb.active)
+    for sn, rows in sheets.items():
+        ws = wb.create_sheet(sn)
+        for r in rows:
+            ws.append(r)
+    wb.save(str(path))
+    return path
+
+
+def test_power_sheet_mixed_original_counts_only_new_migrated():
+    """有原有设备标记 → 只累加 新增设备/搬迁设备 的功耗。
+
+    机柜 09-01（原有，整柜跳过）；15-01（整柜新增：功耗列写/但有机柜总功耗，
+    应计入机柜总功耗）；02-05（混合：原有+搬迁，只加搬迁设备功耗小计）。
+    """
+    from tempfile import NamedTemporaryFile, mkdtemp
+    import os
+    from app.scripts.generate_budget import compute_power_sheet_totals
+
+    d = mkdtemp()
+    path = os.path.join(d, "drawing.xlsx")
+    rows = [
+        ["机柜编号", "设备", "厂家型号", "数量", "单位", "单台功耗", "功耗小计", "机柜总功耗", "", "", "", "", "", "", "备注"],
+        ["09-01", "老交换机", "M1", 1, "台", 100, 100, 500, "", "", "", "", "", "", "原有设备"],
+        ["15-01", "新GPU服务器", "G1", 1, "台", "/", "/", 54000, "", "", "", "", "", "", "新增设备"],
+        ["", "新GPU服务器2", "G2", 1, "台", "/", "/", "", "", "", "", "", "", "", "新增设备"],
+        ["02-05", "老路由器", "R1", 1, "台", 100, 100, 8000, "", "", "", "", "", "", "原有设备"],
+        ["", "搬迁Spine", "S1", 1, "台", 3000, 3000, "", "", "", "", "", "", "", "搬迁设备"],
+    ]
+    _make_power_drawing(path, {"功耗表": rows})
+    totals = compute_power_sheet_totals(path)
+    # 15-01 整柜新增 → 机柜总功耗 54000；02-05 混合 → 搬迁设备 3000
+    assert totals == [("功耗表", 57000.0)], totals
+
+
+def test_power_sheet_brand_new_counts_all_rack_totals():
+    """全新 sheet（无原有设备标记）→ 累加全部机柜总功耗。"""
+    import os
+    from tempfile import mkdtemp
+    from app.scripts.generate_budget import compute_power_sheet_totals
+
+    d = mkdtemp()
+    path = os.path.join(d, "drawing.xlsx")
+    rows = [
+        ["机柜编号", "设备", "厂家型号", "数量", "单位", "单台功耗", "功耗小计", "机柜总功耗"],
+        ["01-01", "新设备A", "X1", 1, "台", 100, 100, 7001],
+        ["01-02", "新设备B", "X2", 1, "台", 200, 200, 7802],
+    ]
+    _make_power_drawing(path, {"风冷舱功耗表": rows})
+    totals = compute_power_sheet_totals(path)
+    assert totals == [("风冷舱功耗表", 14803.0)], totals
+
+
+def test_power_no_sheet_returns_empty():
+    import os
+    from tempfile import mkdtemp
+    from app.scripts.generate_budget import compute_power_sheet_totals
+    d = mkdtemp()
+    path = os.path.join(d, "drawing.xlsx")
+    _make_power_drawing(path, {"设备清单": [["a", "b"]]})
+    assert compute_power_sheet_totals(path) == []
+    assert compute_power_sheet_totals(os.path.join(d, "missing.xlsx")) == []
+
 def test_normalize_material_category_helper():
     assert _normalize_material_category(None) == "其他"
     assert _normalize_material_category("") == "其他"
