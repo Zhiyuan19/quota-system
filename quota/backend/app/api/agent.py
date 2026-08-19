@@ -713,6 +713,10 @@ async def download_budget(
         for _sn in ["参数表", "表五"]:
             if _sn in wb.sheetnames:
                 _clear_template_project_values(wb[_sn], _sn)
+        # 参数表回填本项目名称（D3=项目名称；D5 项目性质等结构值保留模板默认，
+        # 保证整本预算的费率链/表二/表二下浮后正常联动计算）
+        if "参数表" in wb.sheetnames and session.project_name:
+            wb["参数表"]["D3"] = session.project_name
     else:
         wb = Workbook()
     construction_rows = [r for r in rows if r.budget_type == "construction"]
