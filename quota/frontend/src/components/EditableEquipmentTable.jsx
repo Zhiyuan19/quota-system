@@ -120,7 +120,7 @@ const EditableEquipmentTable = ({ sessionId }) => {
       render: (_, r) => round2((r.quantity || 0) * (r.unit_price || 0) * 0.13).toFixed(2) },
     { title: '含税价', key: 'total', align: 'right', width: '8%',
       render: (_, r) => round2((r.quantity || 0) * (r.unit_price || 0) * 1.13).toFixed(2) },
-    { title: '物料代码', dataIndex: 'material_code', width: '10%',
+    { title: '物料代码', dataIndex: 'material_code', className: 'col-code', width: '10%',
       render: (v, _, i) => <Input size="small" value={v || ''} onChange={e => updateField(i, 'material_code', e.target.value)} /> },
     { title: '需安装', dataIndex: 'needs_installation', width: '6%',
       render: (v, _, i) => <Checkbox checked={!!v} onChange={e => updateField(i, 'needs_installation', e.target.checked)} /> },

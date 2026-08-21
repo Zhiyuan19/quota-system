@@ -52,7 +52,7 @@ const BudgetEditorPage = () => {
       </div>
 
       {/* 4 段可编辑预算表 */}
-      <div style={{ flex: 1, overflow: 'auto', padding: 16 }}>
+      <div className="budget-scroll" style={{ flex: 1, overflow: 'auto', padding: 16 }}>
         <EditableBudgetTable sessionId={Number(sessionId)} budgetType="construction" />
         <div style={{ marginTop: 16 }}>
           <EditableBudgetTable sessionId={Number(sessionId)} budgetType="instrument" />

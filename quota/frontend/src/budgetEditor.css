@@ -254,3 +254,103 @@
   outline: 2px solid rgba(47, 111, 178, 0.4);
   outline-offset: 1px;
 }
+
+/* ============================================================
+   国企风 / 科技感 细节层（纯样式，不影响结构）
+   ============================================================ */
+
+/* 顶部品牌条：3px 品牌蓝（庄重正式） */
+.budget-editor::before {
+  content: '';
+  flex: none;
+  height: 3px;
+  background: #2f6fb2;
+}
+
+/* 页面背景：极淡科技点阵纹理（超低透明度，不抢内容） */
+.budget-editor {
+  background-image: radial-gradient(rgba(31, 45, 61, 0.032) 1px, transparent 1px) !important;
+  background-size: 18px 18px;
+}
+
+/* 区块标题左侧品牌竖线锚点 */
+.budget-section > div:first-child > strong {
+  position: relative;
+  padding-left: 10px;
+}
+.budget-section > div:first-child > strong::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: #2f6fb2;
+}
+
+/* 代码类列（定额编号 / 物料代码）：等宽字体，增强科技感 */
+.budget-editor .col-code {
+  font-family: 'JetBrains Mono', 'SF Mono', 'Consolas', 'Menlo', monospace;
+  font-size: 12px;
+  letter-spacing: 0.3px;
+  color: #3d4d63;
+}
+
+/* 细滚动条（页面滚动区 + 表格体） */
+.budget-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #c9d2de transparent;
+}
+.budget-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.budget-scroll::-webkit-scrollbar-thumb {
+  background: #c9d2de;
+  border-radius: 4px;
+}
+.budget-scroll::-webkit-scrollbar-thumb:hover {
+  background: #aeb9c9;
+}
+.budget-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.budget-editor .ant-table-body {
+  scrollbar-width: thin;
+  scrollbar-color: #c9d2de transparent;
+}
+.budget-editor .ant-table-body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.budget-editor .ant-table-body::-webkit-scrollbar-thumb {
+  background: #c9d2de;
+  border-radius: 4px;
+}
+.budget-editor .ant-table-body::-webkit-scrollbar-thumb:hover {
+  background: #aeb9c9;
+}
+
+/* 空态：克制低调 */
+.budget-editor .ant-empty {
+  margin: 28px 0;
+}
+.budget-editor .ant-empty-description {
+  color: #9aa5b5;
+  font-size: 12.5px;
+}
+
+/* 附加费配置条：标签统一小号次级灰 */
+.budget-config-bar > div > span,
+.budget-config-bar span[style] {
+  font-size: 12.5px;
+  color: #5b6b7c;
+}
+
+/* 选中文本：品牌蓝淡染色（科技感细节） */
+.budget-editor ::selection {
+  background: rgba(47, 111, 178, 0.15);
+}

@@ -195,7 +195,7 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
 
   const columns = isConstruction ? [
     { title: '序号', key: 'seq', width: '5%', render: (_, __, i) => i + 1 },
-    { title: '定额编号', dataIndex: 'quota_no', width: '12%', render: (v) => v || '' },
+    { title: '定额编号', dataIndex: 'quota_no', className: 'col-code', width: '12%', render: (v) => v || '' },
     { title: '项目名称', dataIndex: 'quota_name', width: '22%', render: renderQuotaName },
     { title: '单位', dataIndex: 'unit', width: '7%',
       render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'unit', e.target.value)} /> },
@@ -208,7 +208,7 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
     { title: '操作', key: 'op', width: '6%', render: opRender },
   ] : [
     { title: '序号', key: 'seq', width: '4%', render: (_, __, i) => i + 1 },
-    { title: '定额编号', dataIndex: 'quota_no', width: '10%', render: (v) => v || '' },
+    { title: '定额编号', dataIndex: 'quota_no', className: 'col-code', width: '10%', render: (v) => v || '' },
     { title: '项目名称', dataIndex: 'quota_name', width: '18%', render: renderQuotaName },
     { title: '单位', dataIndex: 'unit', width: '5%',
       render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'unit', e.target.value)} /> },
