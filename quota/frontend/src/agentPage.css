@@ -127,7 +127,7 @@
 }
 
 /* Logo 区 */
-.ant-layout-sider > div:first-child {
+.ant-layout-sider .ant-layout-sider-children > div:first-child {
   font-size: 20px !important;
   font-weight: 700 !important;
   letter-spacing: 1px;
@@ -137,12 +137,12 @@
 }
 
 /* 历史会话分区 */
-.ant-layout-sider > div:last-child {
+.ant-layout-sider .ant-layout-sider-children > div:last-child {
   border-top: 1px solid rgba(31, 45, 61, 0.06) !important;
   margin-top: 6px;
   padding: 6px 8px 8px !important;
 }
-.ant-layout-sider > div:last-child > div:first-child {
+.ant-layout-sider .ant-layout-sider-children > div:last-child > div:first-child {
   font-size: 11px !important;
   letter-spacing: 1.5px;
   color: #8a94a6 !important;
