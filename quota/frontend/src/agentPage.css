@@ -128,7 +128,8 @@
 
 /* Logo 区 */
 .ant-layout-sider > div:first-child {
-  font-size: 15px !important;
+  font-size: 17px !important;
+  font-weight: 600 !important;
   letter-spacing: 1.5px;
   color: #1f2d3d !important;
   border-bottom: 1px solid rgba(31, 45, 61, 0.06) !important;
