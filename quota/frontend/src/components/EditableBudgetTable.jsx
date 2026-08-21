@@ -79,8 +79,9 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
         machine_name: m0.machine_name != null ? m0.machine_name : r.machine_name,
         machine_qty_per_unit: m0.machine_qty_per_unit != null ? m0.machine_qty_per_unit : r.machine_qty_per_unit,
         machine_unit_price: m0.machine_unit_price != null ? m0.machine_unit_price : r.machine_unit_price,
-        // 台班合计 = 台班定额 × 数量（自动算）
+        // 台班合计 = 台班定额 × 数量；合价 = 台班合计 × 单价（自动算）
         instrument_cost: round2((m0.machine_qty_per_unit || 0) * (r.quantity || 0)),
+        total_cost: round2((m0.machine_qty_per_unit || 0) * (r.quantity || 0) * (m0.machine_unit_price || 0)),
       };
     }));
   };
@@ -100,16 +101,18 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
         // 工日是定额(单位值)，改数量绝不清空工日：合计 = 工日 × 数量
         item.skilled_total = round2((r.skilled_days || 0) * newQty);
         item.unskilled_total = round2((r.unskilled_days || 0) * newQty);
-        // 表三丙：台班合计 = 台班定额 × 数量（自动算）
+        // 表三丙：台班合计 = 台班定额 × 数量；合价 = 台班合计 × 单价（自动算）
         item.instrument_cost = round2((r.machine_qty_per_unit || 0) * newQty);
-        if (oldQty > 0 && newQty > 0) {
-          const factor = newQty / oldQty;
-          item.total_cost = round2((r.total_cost || 0) * factor);
-        }
+        item.total_cost = round2((r.machine_qty_per_unit || 0) * newQty * (r.machine_unit_price || 0));
         item._r_quantity = newQty;
       } else if (field === 'machine_qty_per_unit') {
-        // 改台班定额时同步算台班合计
-        item.instrument_cost = round2((value || 0) * (r.quantity || 0));
+        // 改台班定额时同步算台班合计与合价
+        const inst = round2((value || 0) * (r.quantity || 0));
+        item.instrument_cost = inst;
+        item.total_cost = round2(inst * (r.machine_unit_price || 0));
+      } else if (field === 'machine_unit_price') {
+        // 改单价时同步算合价
+        item.total_cost = round2((r.machine_qty_per_unit || 0) * (r.quantity || 0) * (value || 0));
       }
       return item;
     }));
