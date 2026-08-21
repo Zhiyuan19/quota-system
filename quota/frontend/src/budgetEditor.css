@@ -3,6 +3,19 @@
    仅作用于 .budget-editor 作用域；不改变任何业务逻辑/DOM 结构
    ============================================================ */
 
+/* 全局盒模型统一：避免 width:100% + padding 撑出水平滚动条 */
+.budget-editor,
+.budget-editor *,
+.budget-editor *::before,
+.budget-editor *::after {
+  box-sizing: border-box;
+}
+
+/* 页面滚动容器内元素不超过容器宽度（兜底防溢出） */
+.budget-scroll > * {
+  max-width: 100%;
+}
+
 /* ---------- 页面骨架：B端浅灰底 + 白色内容区 ---------- */
 .budget-editor {
   background: #f3f5f8 !important;
