@@ -68,7 +68,9 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
     if (!opt) return;
     setData(prev => prev.map(r => {
       if (r.key !== key) return r;
-      const m0 = (opt.machines && opt.machines[0]) || {};
+      // 台班由「定额编号 + 仪表名称」共同决定：先记录该定额的仪表列表，
+      // 仪表名称留空待选择，选中仪表后再匹配台班/单价。
+      const machines = (opt.machines || []).filter(m => (m.machine_qty_per_unit || 0) > 0);
       return {
         ...r,
         quota_name: opt.value,
@@ -76,12 +78,32 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
         unit: opt.unit || r.unit,
         skilled_days: opt.skilled || 0,
         unskilled_days: opt.unskilled || 0,
-        machine_name: m0.machine_name != null ? m0.machine_name : r.machine_name,
-        machine_qty_per_unit: m0.machine_qty_per_unit != null ? m0.machine_qty_per_unit : r.machine_qty_per_unit,
-        machine_unit_price: m0.machine_unit_price != null ? m0.machine_unit_price : r.machine_unit_price,
-        // 台班合计 = 台班定额 × 数量；合价 = 台班合计 × 单价（自动算）
-        instrument_cost: round2((m0.machine_qty_per_unit || 0) * (r.quantity || 0)),
-        total_cost: round2((m0.machine_qty_per_unit || 0) * (r.quantity || 0) * (m0.machine_unit_price || 0)),
+        _machines: machines,
+        machine_name: '',
+        machine_qty_per_unit: 0,
+        machine_unit_price: 0,
+        instrument_cost: 0,
+        total_cost: 0,
+      };
+    }));
+  };
+
+  // 选中仪表名称后，从该定额的仪表列表匹配 台班定额/单价，并算 台班合计/合价
+  const handleMachineChange = (key, val) => {
+    setData(prev => prev.map(r => {
+      if (r.key !== key) return r;
+      const m = (r._machines || []).find(mm => mm.machine_name === val);
+      const qty = r.quantity || 0;
+      const mq = m ? m.machine_qty_per_unit || 0 : 0;
+      const mp = m ? m.machine_unit_price || 0 : 0;
+      const inst = round2(mq * qty);
+      return {
+        ...r,
+        machine_name: val,
+        machine_qty_per_unit: mq,
+        machine_unit_price: mp,
+        instrument_cost: inst,
+        total_cost: round2(inst * mp),
       };
     }));
   };
@@ -136,7 +158,11 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
 
   const renderQuotaName = (v, r) => {
     const q = (r._search || '').toLowerCase();
-    const list = quotaOptions
+    // 表三丙：只保留至少有一个「台班>0」的仪表的项目（无台班/台班为0的过滤掉）
+    const usable = isConstruction
+      ? quotaOptions
+      : quotaOptions.filter(o => (o.machines || []).some(m => (m.machine_qty_per_unit || 0) > 0));
+    const list = usable
       .filter(o => !q || (o.label || '').toLowerCase().includes(q))
       .map(o => ({ value: o.value, label: o.label }));
     return (
@@ -188,8 +214,20 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
       render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'unit', e.target.value)} /> },
     { title: '数量', dataIndex: 'quantity', width: '7%',
       render: (v, r) => <InputNumber size="small" value={v} min={0} step={0.01} style={{ width: '100%' }} onChange={val => updateField(r.key, 'quantity', val)} /> },
-    { title: '仪表名称', dataIndex: 'machine_name', width: '13%', ellipsis: true,
-      render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'machine_name', e.target.value)} /> },
+    { title: '仪表名称', dataIndex: 'machine_name', width: '16%', ellipsis: true,
+      render: (v, r) => {
+        const opts = (r._machines || [])
+          .filter(mm => (mm.machine_qty_per_unit || 0) > 0)
+          .map(mm => ({ value: mm.machine_name, label: mm.machine_name }));
+        if (opts.length === 0) {
+          return <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'machine_name', e.target.value)} />;
+        }
+        return (
+          <Select size="small" value={v || undefined} style={{ width: '100%' }}
+            placeholder="请选择仪表" options={opts}
+            onChange={val => handleMachineChange(r.key, val)} />
+        );
+      } },
     { title: '台班定额', dataIndex: 'machine_qty_per_unit', width: '9%', render: (v, r) => numberInput(r.key, 'machine_qty_per_unit', v, 0.0001) },
     { title: '单价(元)', dataIndex: 'machine_unit_price', width: '9%', render: (v, r) => numberInput(r.key, 'machine_unit_price', v) },
     { title: '台班合计', dataIndex: 'instrument_cost', width: '8%', render: (v, r) => numberInput(r.key, 'instrument_cost', v) },
