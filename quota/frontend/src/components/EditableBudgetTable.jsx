@@ -95,14 +95,11 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
       if (field === 'quantity') {
         const oldQty = r._r_quantity || 0;
         const newQty = value || 0;
+        // 工日是定额(单位值)，改数量绝不清空工日：合计 = 工日 × 数量
+        item.skilled_total = round2((r.skilled_days || 0) * newQty);
+        item.unskilled_total = round2((r.unskilled_days || 0) * newQty);
         if (oldQty > 0 && newQty > 0) {
           const factor = newQty / oldQty;
-          const skilledRate = (r.skilled_total || 0) / oldQty;
-          item.skilled_days = round2(skilledRate);
-          item.skilled_total = round2(skilledRate * newQty);
-          const unskilledRate = (r.unskilled_total || 0) / oldQty;
-          item.unskilled_days = round2(unskilledRate);
-          item.unskilled_total = round2(unskilledRate * newQty);
           item.instrument_cost = round2((r.instrument_cost || 0) * factor);
           item.total_cost = round2((r.total_cost || 0) * factor);
         }
