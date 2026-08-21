@@ -108,17 +108,17 @@ const EditableEquipmentTable = ({ sessionId }) => {
       render: (v, _, i) => <Input size="small" value={v || ''} onChange={e => updateField(i, 'equipment_spec', e.target.value)} /> },
     { title: '单位', dataIndex: 'unit', width: '5%',
       render: (v, _, i) => <Input size="small" value={v || ''} onChange={e => updateField(i, 'unit', e.target.value)} /> },
-    { title: '数量', dataIndex: 'quantity', width: '7%',
+    { title: '数量', dataIndex: 'quantity', align: 'right', width: '7%',
       render: (v, _, i) => <InputNumber size="small" value={v} min={0} step={1}
         style={{ width: '100%' }} onChange={val => updateField(i, 'quantity', val || 0)} /> },
-    { title: '单价(元)', dataIndex: 'unit_price', width: '8%',
+    { title: '单价(元)', dataIndex: 'unit_price', align: 'right', width: '8%',
       render: (v, _, i) => <InputNumber size="small" value={v} min={0} step={0.01}
         style={{ width: '100%' }} onChange={val => updateField(i, 'unit_price', val || 0)} /> },
-    { title: '合计(除税)', key: 'subtotal', width: '8%',
+    { title: '合计(除税)', key: 'subtotal', align: 'right', width: '8%',
       render: (_, r) => round2((r.quantity || 0) * (r.unit_price || 0)).toFixed(2) },
-    { title: '增值税(13%)', key: 'vat', width: '8%',
+    { title: '增值税(13%)', key: 'vat', align: 'right', width: '8%',
       render: (_, r) => round2((r.quantity || 0) * (r.unit_price || 0) * 0.13).toFixed(2) },
-    { title: '含税价', key: 'total', width: '8%',
+    { title: '含税价', key: 'total', align: 'right', width: '8%',
       render: (_, r) => round2((r.quantity || 0) * (r.unit_price || 0) * 1.13).toFixed(2) },
     { title: '物料代码', dataIndex: 'material_code', width: '10%',
       render: (v, _, i) => <Input size="small" value={v || ''} onChange={e => updateField(i, 'material_code', e.target.value)} /> },
@@ -151,7 +151,7 @@ const EditableEquipmentTable = ({ sessionId }) => {
   const b = { fontWeight: 'bold' };
 
   return (
-    <div style={{ marginBottom: 16, width: '100%', minWidth: 0 }}>
+    <div className="budget-section" style={{ marginBottom: 16, width: '100%', minWidth: 0 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <strong>表四设备（国内设备表）</strong>
         <Space>
@@ -161,7 +161,7 @@ const EditableEquipmentTable = ({ sessionId }) => {
       </div>
 
       {/* 附加费配置区 */}
-      <Row gutter={16} style={{ marginBottom: 8, padding: '8px 12px', background: '#fafafa', borderRadius: 4 }}>
+      <Row className="budget-config-bar" gutter={16} style={{ marginBottom: 8, padding: '8px 12px', background: '#fafafa', borderRadius: 4 }}>
         <Col>
           <span style={{ marginRight: 8 }}>干线物流费：</span>
           <InputNumber

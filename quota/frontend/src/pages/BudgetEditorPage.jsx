@@ -7,6 +7,7 @@ import EditableMaterialTable from '../components/EditableMaterialTable';
 import EditableEquipmentTable from '../components/EditableEquipmentTable';
 import EditableIntegrationWorkloadTable from '../components/EditableIntegrationWorkloadTable';
 import api from '../api';
+import '../budgetEditor.css';
 
 const { Text } = Typography;
 
@@ -33,9 +34,9 @@ const BudgetEditorPage = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#fff' }}>
+    <div className="budget-editor" style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#f3f5f8' }}>
       {/* 顶部栏 */}
-      <div style={{
+      <div className="budget-header" style={{
         display: 'flex', justifyContent: 'space-between', alignItems: 'center',
         padding: '12px 24px', borderBottom: '1px solid #e8e8e8',
       }}>

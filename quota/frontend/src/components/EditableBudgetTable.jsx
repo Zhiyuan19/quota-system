@@ -199,12 +199,12 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
     { title: '项目名称', dataIndex: 'quota_name', width: '22%', render: renderQuotaName },
     { title: '单位', dataIndex: 'unit', width: '7%',
       render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'unit', e.target.value)} /> },
-    { title: '数量', dataIndex: 'quantity', width: '9%',
+    { title: '数量', dataIndex: 'quantity', align: 'right', width: '9%',
       render: (v, r) => <InputNumber size="small" value={v} min={0} step={0.01} style={{ width: '100%' }} onChange={val => updateField(r.key, 'quantity', val)} /> },
-    { title: '技工(工日)', dataIndex: 'skilled_days', width: '10%', render: (v, r) => numberInput(r.key, 'skilled_days', v) },
-    { title: '普工(工日)', dataIndex: 'unskilled_days', width: '10%', render: (v, r) => numberInput(r.key, 'unskilled_days', v) },
-    { title: '技工合计', dataIndex: 'skilled_total', width: '11%', render: (_, r) => round2((r.quantity || 0) * (r.skilled_days || 0)).toFixed(2) },
-    { title: '普工合计', dataIndex: 'unskilled_total', width: '11%', render: (_, r) => round2((r.quantity || 0) * (r.unskilled_days || 0)).toFixed(2) },
+    { title: '技工(工日)', dataIndex: 'skilled_days', align: 'right', width: '10%', render: (v, r) => numberInput(r.key, 'skilled_days', v) },
+    { title: '普工(工日)', dataIndex: 'unskilled_days', align: 'right', width: '10%', render: (v, r) => numberInput(r.key, 'unskilled_days', v) },
+    { title: '技工合计', dataIndex: 'skilled_total', align: 'right', width: '11%', render: (_, r) => round2((r.quantity || 0) * (r.skilled_days || 0)).toFixed(2) },
+    { title: '普工合计', dataIndex: 'unskilled_total', align: 'right', width: '11%', render: (_, r) => round2((r.quantity || 0) * (r.unskilled_days || 0)).toFixed(2) },
     { title: '操作', key: 'op', width: '6%', render: opRender },
   ] : [
     { title: '序号', key: 'seq', width: '4%', render: (_, __, i) => i + 1 },
@@ -212,7 +212,7 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
     { title: '项目名称', dataIndex: 'quota_name', width: '18%', render: renderQuotaName },
     { title: '单位', dataIndex: 'unit', width: '5%',
       render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'unit', e.target.value)} /> },
-    { title: '数量', dataIndex: 'quantity', width: '7%',
+    { title: '数量', dataIndex: 'quantity', align: 'right', width: '7%',
       render: (v, r) => <InputNumber size="small" value={v} min={0} step={0.01} style={{ width: '100%' }} onChange={val => updateField(r.key, 'quantity', val)} /> },
     { title: '仪表名称', dataIndex: 'machine_name', width: '16%', ellipsis: true,
       render: (v, r) => {
@@ -228,10 +228,10 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
             onChange={val => handleMachineChange(r.key, val)} />
         );
       } },
-    { title: '台班定额', dataIndex: 'machine_qty_per_unit', width: '9%', render: (v, r) => numberInput(r.key, 'machine_qty_per_unit', v, 0.0001) },
-    { title: '单价(元)', dataIndex: 'machine_unit_price', width: '9%', render: (v, r) => numberInput(r.key, 'machine_unit_price', v) },
-    { title: '台班合计', dataIndex: 'instrument_cost', width: '8%', render: (v, r) => numberInput(r.key, 'instrument_cost', v) },
-    { title: '合价(元)', dataIndex: 'total_cost', width: '8%', render: (v, r) => numberInput(r.key, 'total_cost', v) },
+    { title: '台班定额', dataIndex: 'machine_qty_per_unit', align: 'right', width: '9%', render: (v, r) => numberInput(r.key, 'machine_qty_per_unit', v, 0.0001) },
+    { title: '单价(元)', dataIndex: 'machine_unit_price', align: 'right', width: '9%', render: (v, r) => numberInput(r.key, 'machine_unit_price', v) },
+    { title: '台班合计', dataIndex: 'instrument_cost', align: 'right', width: '8%', render: (v, r) => numberInput(r.key, 'instrument_cost', v) },
+    { title: '合价(元)', dataIndex: 'total_cost', align: 'right', width: '8%', render: (v, r) => numberInput(r.key, 'total_cost', v) },
     { title: '操作', key: 'op', width: '6%', render: opRender },
   ];
 
@@ -279,7 +279,7 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
   const b = { fontWeight: 'bold' };
 
   return (
-    <div style={{ marginBottom: 16, width: '100%', minWidth: 0 }}>
+    <div className="budget-section" style={{ marginBottom: 16, width: '100%', minWidth: 0 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <strong>{titleLabel}</strong>
         <Space>

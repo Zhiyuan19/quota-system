@@ -1,0 +1,155 @@
+/* ============================================================
+   budgetEditor.css — 预算表编辑器（/agent/:id/budget）纯样式层优化
+   仅作用于 .budget-editor 作用域；不改变任何业务逻辑/DOM 结构
+   ============================================================ */
+
+/* ---------- 页面骨架：B端浅灰底 + 白色内容区 ---------- */
+.budget-editor {
+  background: #f3f5f8 !important;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif;
+  font-size: 13px;
+  color: #1f2d3d;
+  letter-spacing: 0;
+}
+
+/* 顶部栏 */
+.budget-header {
+  background: #fff;
+  border-bottom: 1px solid #e4e8ef !important;
+  box-shadow: 0 1px 3px rgba(30, 41, 59, 0.04);
+}
+
+/* ---------- 区块视觉分割：每张预算表 = 一张白色卡片 ---------- */
+.budget-section {
+  background: #fff;
+  border: 1px solid #e4e8ef;
+  border-radius: 10px;
+  padding: 14px 16px 16px;
+  box-shadow: 0 1px 2px rgba(30, 41, 59, 0.04),
+    0 1px 4px rgba(30, 41, 59, 0.05);
+}
+
+/* 区块标题 */
+.budget-section > div:first-child > strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2d3d;
+  letter-spacing: 0.2px;
+}
+
+/* ---------- 表格基础：弱化边框噪音 ---------- */
+.budget-editor .ant-table-wrapper .ant-table {
+  border-color: #e4e8ef;
+  background: #fff;
+}
+
+.budget-editor .ant-table-cell {
+  border-color: #eef0f3 !important;
+  padding: 6px 8px !important;
+  font-size: 12.5px !important;
+  line-height: 1.45 !important;
+  color: #26364a;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 表头视觉强化 */
+.budget-editor .ant-table-thead > tr > th {
+  background: #f2f5f9 !important;
+  color: #33415c !important;
+  font-weight: 600;
+  font-size: 12.5px;
+  padding: 8px 10px !important;
+  border-bottom: 2px solid #dbe3ee !important;
+  white-space: nowrap;
+}
+
+/* 隔行斑马底色 */
+.budget-editor .ant-table-tbody > tr:nth-child(even) > td {
+  background-color: #f7f9fc;
+}
+
+/* 行 hover 高亮（需覆盖斑马底） */
+.budget-editor .ant-table-tbody > tr.ant-table-row:hover > td {
+  background-color: #eef4fb !important;
+}
+
+/* 序号列居中 */
+.budget-editor .ant-table-thead > tr > th:first-child,
+.budget-editor .ant-table-tbody > tr > td:first-child {
+  text-align: center;
+  color: #8a94a6;
+}
+
+/* 数字单元格内的输入框：默认无边框，hover/focus 再浮现（减少边框噪音） */
+.budget-editor .ant-table-cell .ant-input,
+.budget-editor .ant-table-cell .ant-input-number,
+.budget-editor .ant-table-cell .ant-select .ant-select-selector {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  border-radius: 4px;
+}
+
+.budget-editor .ant-table-cell .ant-input:hover,
+.budget-editor .ant-table-cell .ant-input-number:hover,
+.budget-editor .ant-table-cell .ant-select:hover .ant-select-selector {
+  background: #fff !important;
+  border-color: #cdd7e4 !important;
+}
+
+.budget-editor .ant-table-cell .ant-input:focus,
+.budget-editor .ant-table-cell .ant-input-number-focused,
+.budget-editor .ant-table-cell .ant-select-focused .ant-select-selector {
+  background: #fff !important;
+  border-color: #2f6fb2 !important;
+  box-shadow: 0 0 0 2px rgba(47, 111, 178, 0.12) !important;
+}
+
+/* 数字输入框内容右对齐、等宽数字 */
+.budget-editor .ant-input-number-input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-editor .ant-table-cell .ant-select-selection-item {
+  font-size: 12.5px;
+}
+
+.budget-editor .ant-table-cell .ant-select-arrow {
+  color: #9aa5b5;
+}
+
+/* 单元格内 Checkbox 居中 */
+.budget-editor .ant-table-cell .ant-checkbox-wrapper {
+  display: flex;
+  justify-content: center;
+}
+
+/* 合计行（summary） */
+.budget-editor .ant-table-summary {
+  background: #fbfcfe;
+}
+
+.budget-editor .ant-table-summary > tr > td {
+  background: #f6f8fb !important;
+  border-top: 2px solid #dbe3ee !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+}
+
+/* ---------- 表四设备：附加费配置条 ---------- */
+.budget-config-bar {
+  background: #f6f8fb !important;
+  border: 1px solid #e4e8ef;
+  border-radius: 8px;
+}
+
+.budget-config-bar .ant-input-number {
+  border-radius: 4px;
+}
+
+/* ---------- 操作按钮：克制的 hover 反馈 ---------- */
+.budget-editor .ant-btn-sm {
+  font-size: 12.5px;
+}

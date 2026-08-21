@@ -148,12 +148,12 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
         onChange={val => { updateField(r.key, 'attr', val); handleResolve(r.key, r.work_item, val); }} /> },
     { title: '单位', dataIndex: 'unit', width: '8%',
       render: (v, r) => <Input size="small" value={v || ''} onChange={e => updateField(r.key, 'unit', e.target.value)} /> },
-    { title: '数量', dataIndex: 'quantity', width: '8%',
+    { title: '数量', dataIndex: 'quantity', align: 'right', width: '8%',
       render: (v, r) => <InputNumber size="small" value={v} min={0} step={1} style={{ width: '100%' }} onChange={val => updateField(r.key, 'quantity', val || 0)} /> },
-    { title: '单位定额值(工日)', dataIndex: 'unit_days', width: '10%',
+    { title: '单位定额值(工日)', dataIndex: 'unit_days', align: 'right', width: '10%',
       render: (v, r) => <InputNumber size="small" value={v || 0} min={0} step={0.01} style={{ width: '100%' }}
         onChange={val => updateField(r.key, 'unit_days', val || 0)} /> },
-    { title: '合计定额值(工日)', key: 'total_days', width: '11%',
+    { title: '合计定额值(工日)', key: 'total_days', align: 'right', width: '11%',
       render: (_, r) => round2((r.quantity || 0) * (r.unit_days || 0)).toFixed(2) },
     { title: '操作', key: 'op', width: '6%',
       render: (_, r) => <Button size="small" danger icon={<DeleteOutlined />} onClick={() => handleDelete(r.key)}>删除</Button> },
@@ -162,7 +162,7 @@ const EditableIntegrationWorkloadTable = ({ sessionId }) => {
   const totalDays = data.reduce((s, r) => s + (r.quantity || 0) * (r.unit_days || 0), 0);
 
   return (
-    <div style={{ marginBottom: 16, width: '100%', minWidth: 0 }}>
+    <div className="budget-section" style={{ marginBottom: 16, width: '100%', minWidth: 0 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <strong>集成工作量细表（施工阶段）</strong>
         <Space>
