@@ -112,6 +112,9 @@
   margin: 4px 4px !important;
   padding-inline: 12px !important;
   color: #3d4d63;
+  /* 防御性还原：锁定菜单项字号/字距，不受 Logo 字号改动影响 */
+  font-size: 14px !important;
+  letter-spacing: 0 !important;
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 .ant-layout-sider .ant-menu-item:hover {
