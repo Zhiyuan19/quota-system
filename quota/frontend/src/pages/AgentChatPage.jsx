@@ -1289,7 +1289,6 @@ const AgentChatPage = () => {
                     label: (
                       <Text strong>
                         设备信息表
-                        {!tableEditable && <Text type="secondary" style={{ fontWeight: 'normal', marginLeft: 8 }}>（只读）</Text>}
                       </Text>
                     ),
                     children: (
@@ -1342,7 +1341,6 @@ const AgentChatPage = () => {
                       label: (
                         <Text strong>
                           耗材信息表
-                          {materialsConfirmed && <Text type="secondary" style={{ fontWeight: 'normal', marginLeft: 8 }}>（已确认）</Text>}
                         </Text>
                       ),
                       children: (
