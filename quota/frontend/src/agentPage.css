@@ -135,7 +135,7 @@
   background: linear-gradient(180deg, rgba(47, 111, 178, 0.05), rgba(255, 255, 255, 0)) !important;
 }
 .ant-layout-sider .ant-layout-sider-children > div:first-child {
-  font-size: 17px !important;
+  font-size: 15px !important;
   letter-spacing: 1.5px;
   color: #1f2d3d !important;
 }
