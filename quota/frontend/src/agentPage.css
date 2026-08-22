@@ -119,7 +119,7 @@
   display: flex;
   align-items: center;
   justify-content: center !important;
-  font-size: 15px !important;
+  font-size: 16px !important;
   font-weight: 600 !important;
   letter-spacing: 0.5px;
   color: #1f2d3d !important;
@@ -143,6 +143,7 @@
   padding-inline: 14px !important;
   color: #33415c;
   font-size: 14px !important;
+  font-weight: 500 !important;
   letter-spacing: 0 !important;
   transition: background-color 0.25s ease, color 0.25s ease;
 }
@@ -152,13 +153,12 @@
 }
 .ant-layout-sider .ant-menu-item:hover {
   background: rgba(47, 111, 178, 0.08) !important;
-  color: #2f6fb2 !important;
+  color: #33415c !important;
 }
 /* 选中项：柔和低饱和蓝渐变，无生硬纯色块/指示条 */
 .ant-layout-sider .ant-menu-item-selected {
   background: linear-gradient(90deg, rgba(47, 111, 178, 0.2) 0%, rgba(47, 111, 178, 0.08) 100%) !important;
   color: #2f6fb2 !important;
-  font-weight: 500;
   box-shadow: none;
 }
 
