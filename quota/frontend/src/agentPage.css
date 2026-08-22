@@ -118,7 +118,7 @@
 .ant-layout-sider .ant-layout-sider-children > div:first-child {
   display: flex;
   align-items: center;
-  justify-content: flex-start !important;
+  justify-content: center !important;
   font-size: 15px !important;
   font-weight: 600 !important;
   letter-spacing: 0.5px;
