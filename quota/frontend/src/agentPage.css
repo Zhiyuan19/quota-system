@@ -112,6 +112,9 @@
   margin: 4px 4px !important;
   padding-inline: 12px !important;
   color: #3d4d63;
+  /* 锁定菜单项字号/字距，保持与改字号前完全一致 */
+  font-size: 14px !important;
+  letter-spacing: 1.5px !important;
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 .ant-layout-sider .ant-menu-item:hover {
@@ -126,22 +129,24 @@
   box-shadow: inset 3px 0 0 rgba(47, 111, 178, 0.55);
 }
 
-/* Logo 区 */
-.ant-layout-sider > div:first-child {
-  font-size: 15px !important;
-  letter-spacing: 1.5px;
-  color: #1f2d3d !important;
+/* Logo 区：侧栏容器保留原有渐变/分隔；字号只作用于 Logo 本身 */
+.ant-layout-sider .ant-layout-sider-children {
   border-bottom: 1px solid rgba(31, 45, 61, 0.06) !important;
   background: linear-gradient(180deg, rgba(47, 111, 178, 0.05), rgba(255, 255, 255, 0)) !important;
 }
+.ant-layout-sider .ant-layout-sider-children > div:first-child {
+  font-size: 17px !important;
+  letter-spacing: 1.5px;
+  color: #1f2d3d !important;
+}
 
 /* 历史会话分区 */
-.ant-layout-sider > div:last-child {
+.ant-layout-sider .ant-layout-sider-children > div:last-child {
   border-top: 1px solid rgba(31, 45, 61, 0.06) !important;
   margin-top: 6px;
   padding: 6px 8px 8px !important;
 }
-.ant-layout-sider > div:last-child > div:first-child {
+.ant-layout-sider .ant-layout-sider-children > div:last-child > div:first-child {
   font-size: 11px !important;
   letter-spacing: 1.5px;
   color: #8a94a6 !important;
