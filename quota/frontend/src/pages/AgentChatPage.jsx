@@ -117,6 +117,9 @@ const AgentChatPage = () => {
   const [rightWidth, setRightWidth] = useState(580);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [rightPanelMode, setRightPanelMode] = useState('tables'); // 'tables' | 'budget'
+  // 右侧设备表/耗材表展开控制（分析完成后自动展开）
+  const [equipOpen, setEquipOpen] = useState(false);
+  const [materialsOpen, setMaterialsOpen] = useState(false);
   const [budgetData, setBudgetData] = useState(null); // parsed xlsx data
   const dragRef = useRef(null);
   // 拖拽调整宽度
@@ -213,6 +216,8 @@ const AgentChatPage = () => {
           sessionRes.data.materials_confirmed || {},
         );
         initInstallMethodData(sessionRes.data.equipment_confirmed || []);
+        setEquipOpen((sessionRes.data.equipment_raw || []).length > 0);
+        setMaterialsOpen((sessionRes.data.materials_raw || []).length > 0);
       } catch (e) {
         message.error('加载会话失败');
       } finally {
@@ -253,6 +258,8 @@ const AgentChatPage = () => {
           setEquipment(res.data.equipment_raw || []);
           setTableEditable(false);
           setAnalyzing(false);
+          setEquipOpen(true);
+          setMaterialsOpen(true);
           // 去掉 loading 消息，加载真实消息
           const msgRes = await api.get(`/agent/sessions/${sid}/messages`);
           setMessages(msgRes.data.filter(filterAnalysisMsg));
@@ -320,6 +327,8 @@ const AgentChatPage = () => {
         sessionRes.data.materials_confirmed || {},
       );
       initInstallMethodData(sessionRes.data.equipment_confirmed || []);
+      setEquipOpen((sessionRes.data.equipment_raw || []).length > 0);
+      setMaterialsOpen((sessionRes.data.materials_raw || []).length > 0);
     } catch (e) {
       message.error('加载会话失败');
     } finally {
@@ -350,6 +359,8 @@ const AgentChatPage = () => {
       initMaterialsData([], []);
       setInstallMethodData({});
       setInstallMethodsSubmitted(false);
+      setEquipOpen(false);
+      setMaterialsOpen(false);
       // ★ 关键：setActiveSession 之前先把守卫打开，
       // 这样 effect 跑的时候 streamingRef=true，会跳过 setMessages 全量替换
       streamingRef.current = true;
@@ -409,6 +420,8 @@ const AgentChatPage = () => {
               // SSE 结束：进入表格确认状态（不再 reload）
               setAnalyzing(false);
               setTableEditable(true);
+              setEquipOpen(true);
+              setMaterialsOpen(true);
               localStorage.setItem('quota_last_session', String(res.data.id));
               // 只把临时 assistantId 替换成 DB 数字 id（保留 content/events），
               // 不全量 setMessages，避免与 activeSession effect 竞争
@@ -792,6 +805,8 @@ const AgentChatPage = () => {
     setInstallMethodsVisible(false);
     setInstallMethodData({});
     setInstallMethodsSubmitted(false);
+    setEquipOpen(false);
+    setMaterialsOpen(false);
     // 清掉 ref 守卫，否则下次再点同一个历史会话时，
     // 顶部 useEffect 会被 `id === loadedSessionRef.current` 拦截，不会重新拉数据
     loadedSessionRef.current = null;
@@ -1266,7 +1281,8 @@ const AgentChatPage = () => {
         >
             <>
               <Collapse
-                defaultActiveKey={tableEditable ? ['equipment'] : []}
+                activeKey={equipOpen ? ['equipment'] : []}
+                onChange={(keys) => setEquipOpen(keys.includes('equipment'))}
                 items={[
                   {
                     key: 'equipment',
@@ -1318,7 +1334,8 @@ const AgentChatPage = () => {
               {materialsData.length > 0 && (
                 <Collapse
                   style={{ marginTop: 8 }}
-                  defaultActiveKey={!installMethodsSubmitted ? ['materials'] : []}
+                  activeKey={materialsOpen ? ['materials'] : []}
+                  onChange={(keys) => setMaterialsOpen(keys.includes('materials'))}
                   items={[
                     {
                       key: 'materials',
