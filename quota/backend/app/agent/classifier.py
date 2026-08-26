@@ -42,7 +42,7 @@ EQUIPMENT_CLASSIFIERS = [
     (["路由器", "Router", "STN", "DC-Leaf", "MSR", "NetEngine", "NE20", "AR"], "router", "mid"),
     (["光保护器", "OLP", "光线路保护"], "optical_protector", ""),
     (["光模块", "SFP", "SFP+", "QSFP", "光收发"], "optical_module", ""),
-    (["磁盘阵列", "存储", "磁盘"], "storage", "high"),
+    (["磁盘阵列", "存储", "磁盘"], "storage", ""),  # 存储不区分等级
     (["配电单元", "PDU", "空开", "电源分配", "列头柜", "UPS", "开关电源", "直流配电"], "pdu", ""),
     (["无源机柜", "综合架", "机架", "机柜", "ODF", "配线架", "光纤配线架", "光纤终端盒"], "cabinet", ""),
     (["理线器", "集线器"], "cable_mgmt", ""),
