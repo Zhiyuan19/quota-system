@@ -21,6 +21,8 @@ EQUIPMENT_CLASSIFIERS = [
             "G8600",
             # 联想: ThinkSystem SR675 V3 / 宁畅: Nettrix X660
             "SR675", "X660",
+            # 阿里云: ECS GPU 实例 (gn7/A100, gn8is/L20, gn6/V100) / 神龙 / 灵骏智算集群
+            "gn7", "gn8", "gn6", "ebmgn", "神龙", "灵骏",
             # ── 国产 AI 加速卡/芯片 ──
             "寒武纪", "思元", "昆仑芯", "沐曦", "天数智芯", "摩尔线程", "壁仞", "深算",
         ],
