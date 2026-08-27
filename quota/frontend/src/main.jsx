@@ -2,6 +2,7 @@ import { StrictMode, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Spin } from "antd";
 import "./index.css";
+import "./agentPage.css";
 import App from "./App.jsx";
 
 function Root() {

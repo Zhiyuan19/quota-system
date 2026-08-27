@@ -331,3 +331,37 @@ class BudgetEquipmentEntry(Base):
     remark = Column(String(512), default="")
     sort_order = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class IntegrationWorkQuota(Base):
+    """集成工日定额（附件八 6.3实施阶段+收尾）"""
+    __tablename__ = "integration_work_quota"
+
+    id = Column(Integer, primary_key=True, index=True)
+    stage = Column(String(32), nullable=False, default="实施")   # 阶段：实施 / 收尾
+    category = Column(String(32), nullable=False)                # 大类：硬件设备类/通用软件类/系统及数据管理类/收尾类
+    item_name = Column(String(256), nullable=False)              # 设备或工作名称
+    grade = Column(String(32), default="")                       # 档次(高档/中档/低档/中档A...)
+    unit = Column(String(32), default="")                        # 单位(台/套/条/个/分区)
+    work_item = Column(String(512), default="")                  # 工作内容步骤 / 硬件填 X端XX设备
+    base_days = Column(Float, default=0)                         # 基准工作人日
+    attr_new = Column(Float, default=1.0)                        # 属性=新增 系数
+    attr_reloc = Column(Float, nullable=True)                    # 属性=利旧搬迁 系数（无则 None）
+    attr_expand = Column(Float, nullable=True)                   # 属性=扩容 系数
+    attr_online = Column(Float, nullable=True)                   # 属性=现网调测 系数
+    rule_notes = Column(Text, default="")                        # 备注原文
+    source_doc = Column(String(128), default="")
+
+class IntegrationWorkloadEntry(Base):
+    __tablename__ = 'integration_workload_entries'
+    id = Column(Integer, primary_key=True, index=True)
+    agent_session_id = Column(Integer, ForeignKey('agent_sessions.id'), nullable=True, index=True)
+    sort_order = Column(Integer, default=0)
+    device_name = Column(String(256), default='')      # C 设备型号
+    work_item = Column(String(256), default='')        # D 集成内容(库表 work_item)
+    attr = Column(String(32), default='')              # E 属性(新增/利旧搬迁/扩容/现网调测)
+    unit = Column(String(32), default='')              # F 单位
+    quantity = Column(Float, default=0)                # G 数量
+    unit_days = Column(Float, default=0)               # H 单位定额值(工日)
+    total_days = Column(Float, default=0)              # I 合计定额值=G*H
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)

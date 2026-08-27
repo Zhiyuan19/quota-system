@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import User
 from app.services.auth import get_current_user
-from app.models import BudgetEntry
+from app.models import BudgetEntry, QuotaEntry, QuotaMachine
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +158,76 @@ async def _verify_session(session_id: int, user_id: int, db: AsyncSession) -> in
     if not row:
         raise HTTPException(404, "会话不存在")
     return user_id
+
+
+# ──────────────────────
+# 定额数据库模糊搜索（项目名称下拉用）
+# ──────────────────────
+class QuotaMachineHit(BaseModel):
+    machine_name: str = ""
+    machine_qty_per_unit: float = 0
+    machine_unit_price: float = 0
+    fee_type: str = ""
+
+
+class QuotaSearchHit(BaseModel):
+    quota_no: str
+    quota_name: str
+    unit: str
+    skilled_days: float = 0
+    unskilled_days: float = 0
+    machines: list[QuotaMachineHit] = []
+
+
+@router.get("/quota-search", response_model=list[QuotaSearchHit])
+async def quota_search(
+    q: str = Query("", description="关键字，模糊匹配项目名称或定额编号"),
+    limit: int = Query(30, ge=1, le=200),
+    budget_type: str = "construction",
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """按关键字模糊搜索定额数据库。
+
+    q 匹配 项目名称(name) 或 定额编号(quota_no)。
+    返回该定额的工日(skilled_days/unskilled_days)；
+    budget_type="instrument"(表三丙) 时附带其 仪表费(台班) 明细。
+    """
+    kw = (q or "").strip()
+    if not kw:
+        return []
+    like = f"%{kw}%"
+    rows = (await db.execute(
+        select(QuotaEntry)
+        .where(QuotaEntry.name.like(like))
+        .order_by(QuotaEntry.quota_no)
+        .limit(limit)
+    )).scalars().all()
+    hits: list[QuotaSearchHit] = []
+    for en in rows:
+        machines: list[QuotaMachineHit] = []
+        if budget_type == "instrument":
+            mq = (await db.execute(
+                select(QuotaMachine).where(
+                    QuotaMachine.quota_no == en.quota_no,
+                    QuotaMachine.fee_type == "仪表费",
+                )
+            )).scalars().all()
+            machines = [QuotaMachineHit(
+                machine_name=(m.machine_name or ""),
+                machine_qty_per_unit=(m.quantity or 0),
+                machine_unit_price=(m.unit_price or 0),
+                fee_type=(m.fee_type or ""),
+            ) for m in mq]
+        hits.append(QuotaSearchHit(
+            quota_no=en.quota_no,
+            quota_name=en.name,
+            unit=en.unit or "",
+            skilled_days=en.skilled_labor_days or 0,
+            unskilled_days=en.unskilled_labor_days or 0,
+            machines=machines,
+        ))
+    return hits
 
 
 # ──────────────────────
@@ -338,18 +408,18 @@ async def bulk_upsert(
 
     # 批量插入新条目
     for ent in req.entries:
-        q = ent.quantity or 0
-        # 前端传来的 skilled_days 是"工日合计"，DB 存"工日定额"
-        skilled_rate = (ent.skilled_days or 0) / q if q > 0 else 0
-        unskilled_rate = (ent.unskilled_days or 0) / q if q > 0 else 0
+        # skilled_days / unskilled_days 已是"单位工日定额"（与生成脚本回填、
+        # 单条 create_entry 的语义一致）。此前这里误把定额 ÷quantity 当作
+        # "合计→定额"换算，导致每次整表保存都会把定额再除一次数量、DB 持续
+        # 缩水（如 0.375 → 0.0341）。直接存前端传来的定额值。
         row = BudgetEntry(
             agent_session_id=session_id,
             quota_no=ent.quota_no,
             quota_name=ent.quota_name,
             unit=ent.unit,
             quantity=ent.quantity,
-            skilled_days=round4(skilled_rate),
-            unskilled_days=round4(unskilled_rate),
+            skilled_days=round4(ent.skilled_days or 0),
+            unskilled_days=round4(ent.unskilled_days or 0),
             labor_cost=ent.labor_cost,
             material_cost=ent.material_cost,
             machine_cost=ent.machine_cost,

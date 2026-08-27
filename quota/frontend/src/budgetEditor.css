@@ -1,0 +1,369 @@
+/* ============================================================
+   budgetEditor.css — 预算表编辑器（/agent/:id/budget）纯样式层优化
+   仅作用于 .budget-editor 作用域；不改变任何业务逻辑/DOM 结构
+   ============================================================ */
+
+/* 全局盒模型统一：避免 width:100% + padding 撑出水平滚动条 */
+.budget-editor,
+.budget-editor *,
+.budget-editor *::before,
+.budget-editor *::after {
+  box-sizing: border-box;
+}
+
+/* 页面滚动容器内元素不超过容器宽度（兜底防溢出） */
+.budget-scroll > * {
+  max-width: 100%;
+}
+
+/* ---------- 页面骨架：B端浅灰底 + 白色内容区 ---------- */
+.budget-editor {
+  background: #f3f5f8 !important;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif;
+  font-size: 13px;
+  color: #1f2d3d;
+  letter-spacing: 0;
+}
+
+/* 顶部栏 */
+.budget-header {
+  background: #fff;
+  border-bottom: 1px solid #e4e8ef !important;
+  box-shadow: 0 1px 3px rgba(30, 41, 59, 0.04);
+}
+
+/* ---------- 区块视觉分割：每张预算表 = 一张白色卡片 ---------- */
+.budget-section {
+  background: #fff;
+  border: 1px solid #e4e8ef;
+  border-radius: 10px;
+  padding: 14px 16px 16px;
+  box-shadow: 0 1px 2px rgba(30, 41, 59, 0.04),
+    0 1px 4px rgba(30, 41, 59, 0.05);
+}
+
+/* 区块标题 */
+.budget-section > div:first-child > strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2d3d;
+  letter-spacing: 0.2px;
+}
+
+/* ---------- 表格基础：弱化边框噪音 ---------- */
+.budget-editor .ant-table-wrapper .ant-table {
+  border-color: #e4e8ef;
+  background: #fff;
+}
+
+.budget-editor .ant-table-cell {
+  border-color: #eef0f3 !important;
+  padding: 6px 8px !important;
+  font-size: 12.5px !important;
+  line-height: 1.45 !important;
+  color: #26364a;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 表头视觉强化 */
+.budget-editor .ant-table-thead > tr > th {
+  background: #f2f5f9 !important;
+  color: #33415c !important;
+  font-weight: 600;
+  font-size: 12.5px;
+  padding: 8px 10px !important;
+  border-bottom: 2px solid #dbe3ee !important;
+  white-space: nowrap;
+}
+
+/* 隔行斑马底色 */
+.budget-editor .ant-table-tbody > tr:nth-child(even) > td {
+  background-color: #f7f9fc;
+}
+
+/* 行 hover 高亮（需覆盖斑马底） */
+.budget-editor .ant-table-tbody > tr.ant-table-row:hover > td {
+  background-color: #eef4fb !important;
+}
+
+/* 序号列居中 */
+.budget-editor .ant-table-thead > tr > th:first-child,
+.budget-editor .ant-table-tbody > tr > td:first-child {
+  text-align: center;
+  color: #8a94a6;
+}
+
+/* 数字单元格内的输入框：默认无边框，hover/focus 再浮现（减少边框噪音） */
+.budget-editor .ant-table-cell .ant-input,
+.budget-editor .ant-table-cell .ant-input-number,
+.budget-editor .ant-table-cell .ant-select .ant-select-selector {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  border-radius: 4px;
+}
+
+.budget-editor .ant-table-cell .ant-input:hover,
+.budget-editor .ant-table-cell .ant-input-number:hover,
+.budget-editor .ant-table-cell .ant-select:hover .ant-select-selector {
+  background: #fff !important;
+  border-color: #cdd7e4 !important;
+}
+
+.budget-editor .ant-table-cell .ant-input:focus,
+.budget-editor .ant-table-cell .ant-input-number-focused,
+.budget-editor .ant-table-cell .ant-select-focused .ant-select-selector {
+  background: #fff !important;
+  border-color: #2f6fb2 !important;
+  box-shadow: 0 0 0 2px rgba(47, 111, 178, 0.12) !important;
+}
+
+/* 数字输入框内容右对齐、等宽数字 */
+.budget-editor .ant-input-number-input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-editor .ant-table-cell .ant-select-selection-item {
+  font-size: 12.5px;
+}
+
+.budget-editor .ant-table-cell .ant-select-arrow {
+  color: #9aa5b5;
+}
+
+/* 单元格内 Checkbox 居中 */
+.budget-editor .ant-table-cell .ant-checkbox-wrapper {
+  display: flex;
+  justify-content: center;
+}
+
+/* 合计行（summary） */
+.budget-editor .ant-table-summary {
+  background: #fbfcfe;
+}
+
+.budget-editor .ant-table-summary > tr > td {
+  background: #f6f8fb !important;
+  border-top: 2px solid #dbe3ee !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+}
+
+/* ---------- 表四设备：附加费配置条 ---------- */
+.budget-config-bar {
+  background: #f6f8fb !important;
+  border: 1px solid #e4e8ef;
+  border-radius: 8px;
+}
+
+.budget-config-bar .ant-input-number {
+  border-radius: 4px;
+}
+
+/* ============================================================
+   按钮体系（国企B端：稳重 / 轻量 / 层级清晰）
+   ============================================================ */
+
+/* ---- 全局几何统一：高度 / 内边距 / 圆角 / 文字对齐 ---- */
+.budget-editor .ant-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: none;
+  transition: background-color 0.18s ease, border-color 0.18s ease,
+    color 0.18s ease, box-shadow 0.18s ease;
+}
+.budget-editor .ant-btn .ant-btn-icon {
+  font-size: 13px;
+}
+
+/* ---- 主按钮：低饱和品牌蓝实心 + 白色文字 + 极淡柔和阴影 ----
+   下载预算表 / 保存修改 */
+.budget-editor .ant-btn-primary {
+  background: #2f6fb2 !important;
+  border-color: #2f6fb2 !important;
+  color: #fff !important;
+  box-shadow: 0 1px 2px rgba(47, 111, 178, 0.18);
+}
+.budget-editor .ant-btn-primary:hover {
+  background: #285f99 !important;
+  border-color: #285f99 !important;
+  color: #fff !important;
+}
+.budget-editor .ant-btn-primary:active {
+  background: #23527f !important;
+  border-color: #23527f !important;
+  color: #fff !important;
+}
+
+/* ---- 次要按钮：透明底 + 主题蓝描边 + 蓝色文字 ----
+   新增行 / 保存附加费 */
+.budget-editor .ant-btn-default {
+  background: transparent !important;
+  border-color: #2f6fb2 !important;
+  color: #2f6fb2 !important;
+}
+.budget-editor .ant-btn-default:hover {
+  background: rgba(47, 111, 178, 0.06) !important;
+  border-color: #285f99 !important;
+  color: #285f99 !important;
+}
+.budget-editor .ant-btn-default:active {
+  background: rgba(47, 111, 178, 0.12) !important;
+  border-color: #285f99 !important;
+  color: #23527f !important;
+}
+
+/* ---- 危险按钮：浅低饱和红填充 + 深红文字（醒目不刺眼） ----
+   删除 */
+.budget-editor .ant-btn-dangerous {
+  background: #fdf0ef !important;
+  border-color: #f3cfcc !important;
+  color: #b93a32 !important;
+}
+.budget-editor .ant-btn-dangerous:hover {
+  background: #fae3e1 !important;
+  border-color: #eab8b3 !important;
+  color: #a53029 !important;
+}
+.budget-editor .ant-btn-dangerous:active {
+  background: #f6d6d3 !important;
+  border-color: #e2a29c !important;
+  color: #922a24 !important;
+}
+
+/* ---- 文本按钮（返回预算助手）：低调，仅 hover 轻反馈 ---- */
+.budget-editor .ant-btn-text {
+  background: transparent !important;
+  border-color: transparent !important;
+  color: #5b6b7c !important;
+}
+.budget-editor .ant-btn-text:hover {
+  background: rgba(31, 45, 61, 0.06) !important;
+  color: #1f2d3d !important;
+}
+.budget-editor .ant-btn-text:active {
+  background: rgba(31, 45, 61, 0.1) !important;
+  color: #1f2d3d !important;
+}
+
+/* ---- 禁用态：统一弱化 ---- */
+.budget-editor .ant-btn[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none !important;
+}
+
+/* ---- 键盘焦点环（无障碍） ---- */
+.budget-editor .ant-btn:focus-visible {
+  outline: 2px solid rgba(47, 111, 178, 0.4);
+  outline-offset: 1px;
+}
+
+/* ============================================================
+   国企风 / 科技感 细节层（纯样式，不影响结构）
+   ============================================================ */
+
+/* 顶部品牌条：3px 品牌蓝（庄重正式） */
+.budget-editor::before {
+  content: '';
+  flex: none;
+  height: 3px;
+  background: #2f6fb2;
+}
+
+/* 页面背景：极淡科技点阵纹理（超低透明度，不抢内容） */
+.budget-editor {
+  background-image: radial-gradient(rgba(31, 45, 61, 0.032) 1px, transparent 1px) !important;
+  background-size: 18px 18px;
+}
+
+/* 区块标题左侧品牌竖线锚点 */
+.budget-section > div:first-child > strong {
+  position: relative;
+  padding-left: 10px;
+}
+.budget-section > div:first-child > strong::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: #2f6fb2;
+}
+
+/* 代码类列（定额编号 / 物料代码）：等宽字体，增强科技感 */
+.budget-editor .col-code {
+  font-family: 'JetBrains Mono', 'SF Mono', 'Consolas', 'Menlo', monospace;
+  font-size: 12px;
+  letter-spacing: 0.3px;
+  color: #3d4d63;
+}
+
+/* 细滚动条（页面滚动区 + 表格体） */
+.budget-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #c9d2de transparent;
+}
+.budget-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.budget-scroll::-webkit-scrollbar-thumb {
+  background: #c9d2de;
+  border-radius: 4px;
+}
+.budget-scroll::-webkit-scrollbar-thumb:hover {
+  background: #aeb9c9;
+}
+.budget-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.budget-editor .ant-table-body {
+  scrollbar-width: thin;
+  scrollbar-color: #c9d2de transparent;
+}
+.budget-editor .ant-table-body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.budget-editor .ant-table-body::-webkit-scrollbar-thumb {
+  background: #c9d2de;
+  border-radius: 4px;
+}
+.budget-editor .ant-table-body::-webkit-scrollbar-thumb:hover {
+  background: #aeb9c9;
+}
+
+/* 空态：克制低调 */
+.budget-editor .ant-empty {
+  margin: 28px 0;
+}
+.budget-editor .ant-empty-description {
+  color: #9aa5b5;
+  font-size: 12.5px;
+}
+
+/* 附加费配置条：标签统一小号次级灰 */
+.budget-config-bar > div > span,
+.budget-config-bar span[style] {
+  font-size: 12.5px;
+  color: #5b6b7c;
+}
+
+/* 选中文本：品牌蓝淡染色（科技感细节） */
+.budget-editor ::selection {
+  background: rgba(47, 111, 178, 0.15);
+}

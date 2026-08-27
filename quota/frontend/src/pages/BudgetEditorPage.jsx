@@ -5,7 +5,9 @@ import { useParams, useNavigate } from 'react-router-dom';
 import EditableBudgetTable from '../components/EditableBudgetTable';
 import EditableMaterialTable from '../components/EditableMaterialTable';
 import EditableEquipmentTable from '../components/EditableEquipmentTable';
+import EditableIntegrationWorkloadTable from '../components/EditableIntegrationWorkloadTable';
 import api from '../api';
+import '../budgetEditor.css';
 
 const { Text } = Typography;
 
@@ -32,9 +34,9 @@ const BudgetEditorPage = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#fff' }}>
+    <div className="budget-editor" style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#f3f5f8' }}>
       {/* 顶部栏 */}
-      <div style={{
+      <div className="budget-header" style={{
         display: 'flex', justifyContent: 'space-between', alignItems: 'center',
         padding: '12px 24px', borderBottom: '1px solid #e8e8e8',
       }}>
@@ -50,7 +52,7 @@ const BudgetEditorPage = () => {
       </div>
 
       {/* 4 段可编辑预算表 */}
-      <div style={{ flex: 1, overflow: 'auto', padding: 16 }}>
+      <div className="budget-scroll" style={{ flex: 1, overflow: 'auto', padding: 16 }}>
         <EditableBudgetTable sessionId={Number(sessionId)} budgetType="construction" />
         <div style={{ marginTop: 16 }}>
           <EditableBudgetTable sessionId={Number(sessionId)} budgetType="instrument" />
@@ -60,6 +62,9 @@ const BudgetEditorPage = () => {
         </div>
         <div style={{ marginTop: 16 }}>
           <EditableEquipmentTable sessionId={Number(sessionId)} />
+        </div>
+        <div style={{ marginTop: 16 }}>
+          <EditableIntegrationWorkloadTable sessionId={Number(sessionId)} />
         </div>
       </div>
     </div>

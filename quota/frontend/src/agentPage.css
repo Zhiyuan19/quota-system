@@ -1,0 +1,236 @@
+/* ============================================================
+   agentPage.css — /agent 预算助手页（AppLayout 内）视觉/交互层优化
+   纯样式：不改路由/菜单/上传逻辑、不改 DOM 结构、不改数据绑定
+   基调：低饱和蓝灰 + 微弱渐变 + 轻玻璃卡片 + 0.2~0.3s 克制动效
+   ============================================================ */
+
+/* ---------- 1. 页面背景：极克制浅中性灰渐变 ---------- */
+.ant-layout {
+  background: linear-gradient(180deg, #f7f9fc 0%, #fcfdff 100%) !important;
+}
+.ant-layout-content {
+  background: transparent !important;
+}
+
+/* ---------- 2. 卡片：柔和分层 + 微弱玻璃拟态 + 淡入 ---------- */
+.ant-layout .ant-card {
+  border-radius: 12px !important;
+  border: 1px solid rgba(31, 45, 61, 0.08) !important;
+  background: rgba(255, 255, 255, 0.86) !important;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 1px 2px rgba(31, 45, 61, 0.04),
+    0 6px 20px rgba(31, 45, 61, 0.05);
+  animation: agentCardIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes agentCardIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.ant-layout .ant-card-head {
+  border-bottom: 1px solid rgba(31, 45, 61, 0.06) !important;
+}
+.ant-layout .ant-card-head-title {
+  font-weight: 600 !important;
+  color: #1f2d3d;
+}
+.ant-layout .ant-card-body .ant-typography {
+  margin-bottom: 8px;
+}
+
+/* ---------- 3. 按钮：品牌蓝渐变 + hover 微浮 + 柔光 ---------- */
+.ant-layout .ant-btn {
+  border-radius: 8px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.25s ease, border-color 0.25s ease,
+    color 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease;
+}
+.ant-layout .ant-btn-sm { padding: 0 12px; border-radius: 7px; }
+.ant-layout .ant-btn-lg { padding: 0 20px; border-radius: 9px; }
+.ant-layout .ant-btn:hover { transform: translateY(-1px); }
+.ant-layout .ant-btn:active { transform: translateY(0); }
+
+/* 主按钮（含「发送」紫色渐变覆盖） */
+.ant-layout .ant-btn-primary {
+  background: linear-gradient(135deg, #3b7ac0 0%, #2f6fb2 100%) !important;
+  border-color: transparent !important;
+  box-shadow: 0 2px 6px rgba(47, 111, 178, 0.22) !important;
+}
+.ant-layout .ant-btn-primary:hover {
+  background: linear-gradient(135deg, #356fb0 0%, #285f99 100%) !important;
+  box-shadow: 0 4px 12px rgba(47, 111, 178, 0.3) !important;
+}
+.ant-layout .ant-btn-primary:active {
+  background: linear-gradient(135deg, #2f659f 0%, #23527f 100%) !important;
+  box-shadow: 0 1px 3px rgba(47, 111, 178, 0.2) !important;
+}
+
+/* 「新建会话」（卡片头部上传包装）：统一品牌蓝渐变 */
+.ant-layout .ant-card-extra .ant-upload-wrapper .ant-btn {
+  background: linear-gradient(135deg, #3b7ac0 0%, #2f6fb2 100%) !important;
+  border-color: transparent !important;
+  color: #fff !important;
+  box-shadow: 0 2px 6px rgba(47, 111, 178, 0.22) !important;
+}
+.ant-layout .ant-card-extra .ant-upload-wrapper .ant-btn:hover {
+  background: linear-gradient(135deg, #356fb0 0%, #285f99 100%) !important;
+  color: #fff !important;
+}
+
+/* 次级按钮 */
+.ant-layout .ant-btn-default {
+  background: #fff;
+  border-color: rgba(31, 45, 61, 0.16) !important;
+  color: #3d4d63 !important;
+}
+.ant-layout .ant-btn-default:hover {
+  background: rgba(47, 111, 178, 0.05) !important;
+  border-color: rgba(47, 111, 178, 0.4) !important;
+  color: #2f6fb2 !important;
+}
+
+/* 文本按钮 */
+.ant-layout .ant-btn-text {
+  color: #5b6b7c !important;
+}
+.ant-layout .ant-btn-text:hover {
+  background: rgba(31, 45, 61, 0.05) !important;
+  color: #1f2d3d !important;
+}
+
+/* ---------- 4. 左侧导航：卡片化侧栏 + 菜单 + 历史会话分区 ---------- */
+
+/* 侧栏整体：微弱卡片层次，极淡阴影，合适圆角，去除厚重玻璃 */
+.ant-layout .ant-layout-sider {
+  background: linear-gradient(180deg, #eef4fb 0%, #f7fafd 100%) !important;
+  backdrop-filter: none !important;
+  border: 1px solid rgba(31, 45, 61, 0.05) !important;
+  border-radius: 12px !important;
+  margin: 10px 10px 10px 12px !important;
+  box-shadow: 0 2px 10px rgba(31, 45, 61, 0.05),
+    0 1px 2px rgba(31, 45, 61, 0.04);
+  overflow: hidden !important;
+}
+
+/* 系统标题：层级最高但字重克制、顶部留白、柔和浅背景、左对齐 */
+.ant-layout-sider .ant-layout-sider-children > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: center !important;
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.5px;
+  color: #1f2d3d !important;
+  height: auto !important;
+  padding: 24px 18px 16px !important;
+  border-bottom: 1px solid rgba(31, 45, 61, 0.05) !important;
+  background: linear-gradient(180deg, rgba(47, 111, 178, 0.04), rgba(255, 255, 255, 0)) !important;
+}
+
+/* 一级菜单：行高舒展、内边距适中、图标与文字间距加大 */
+.ant-layout-sider .ant-menu {
+  background: transparent !important;
+  padding: 12px 10px;
+  border-inline-end: none !important;
+}
+.ant-layout-sider .ant-menu-item {
+  height: 42px;
+  line-height: 42px;
+  border-radius: 8px !important;
+  margin: 4px 0 !important;
+  padding-inline: 14px !important;
+  color: #33415c;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0 !important;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+.ant-layout-sider .ant-menu-item .ant-menu-item-icon {
+  margin-inline-end: 14px !important;
+  font-size: 15px !important;
+}
+.ant-layout-sider .ant-menu-item:hover {
+  background: rgba(47, 111, 178, 0.08) !important;
+  color: #33415c !important;
+}
+/* 选中项：柔和低饱和蓝渐变，无生硬纯色块/指示条 */
+.ant-layout-sider .ant-menu-item-selected {
+  background: linear-gradient(90deg, rgba(47, 111, 178, 0.2) 0%, rgba(47, 111, 178, 0.08) 100%) !important;
+  color: #2f6fb2 !important;
+  box-shadow: none;
+}
+
+/* 历史会话分组：分组标题弱化 + 分区分割 */
+.ant-layout-sider .ant-layout-sider-children > div:last-child {
+  border-top: 1px solid rgba(31, 45, 61, 0.05) !important;
+  margin-top: 8px;
+  padding: 8px 10px 12px !important;
+}
+.ant-layout-sider .ant-layout-sider-children > div:last-child > div:first-child {
+  font-size: 11px !important;
+  font-weight: 400 !important;
+  letter-spacing: 1px;
+  color: #9aa5b5 !important;
+  padding: 12px 8px 8px !important;
+}
+/* 会话条目：间距优化 + hover 柔和底色 */
+.ant-layout-sider .ant-dropdown-trigger {
+  border-radius: 8px !important;
+  padding: 8px 10px !important;
+  margin-bottom: 3px;
+  transition: background-color 0.25s ease, box-shadow 0.25s ease;
+}
+.ant-layout-sider .ant-dropdown-trigger:hover {
+  background: rgba(47, 111, 178, 0.06) !important;
+}
+/* 选中会话：柔和低饱和蓝渐变（覆盖内联 #e6f4ff） */
+.ant-layout-sider .ant-dropdown-trigger[style*="230, 244, 255"] {
+  background: linear-gradient(90deg, rgba(47, 111, 178, 0.16) 0%, rgba(47, 111, 178, 0.06) 100%) !important;
+  box-shadow: none;
+}
+
+/* ---------- 5. 顶部栏（用户区）微调 ---------- */
+.ant-layout-header {
+  background: rgba(255, 255, 255, 0.9) !important;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 1px 3px rgba(31, 45, 61, 0.04);
+  padding: 0 24px !important;
+}
+.ant-layout-header .ant-btn {
+  height: 32px;
+  border-radius: 8px;
+  color: #3d4d63;
+  padding: 0 12px;
+}
+.ant-layout-header .ant-btn:hover {
+  background: rgba(47, 111, 178, 0.06) !important;
+  color: #2f6fb2 !important;
+}
+
+/* ---------- 5b. 文字层级：辅助文字降低对比 ---------- */
+.ant-layout .ant-typography-secondary {
+  color: #8a94a6 !important;
+}
+
+/* ---------- 6. 控件 focus：柔和蓝光边框 ---------- */
+.ant-layout .ant-input:focus,
+.ant-layout .ant-input-number:focus-within,
+.ant-layout .ant-input-number-focused,
+.ant-layout .ant-select-focused .ant-select-selector,
+.ant-layout .ant-input-textarea-affix-wrapper:focus-within {
+  border-color: #2f6fb2 !important;
+  box-shadow: 0 0 0 3px rgba(47, 111, 178, 0.12) !important;
+}
+.ant-layout .ant-input,
+.ant-layout .ant-input-textarea-affix-wrapper,
+.ant-layout .ant-input-number,
+.ant-layout .ant-select-selector {
+  border-radius: 8px !important;
+}
+
+.ant-layout .ant-btn:focus-visible {
+  outline: 2px solid rgba(47, 111, 178, 0.4);
+  outline-offset: 1px;
+}

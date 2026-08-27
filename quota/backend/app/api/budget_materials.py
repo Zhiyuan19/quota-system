@@ -18,6 +18,7 @@ from app.database import get_db
 from app.models import User
 from app.services.auth import get_current_user
 from app.models import BudgetMaterialEntry
+from app.scripts.generate_budget import _normalize_material_category
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +98,7 @@ def _to_out(row: BudgetMaterialEntry) -> BudgetMaterialOut:
         quantity=row.quantity or 0,
         unit_price=row.unit_price or 0,
         supply_type=row.supply_type or "甲供材料",
-        material_category=row.material_category or "其他",
+        material_category=_normalize_material_category(row.material_category or ""),
         remark=row.remark or "",
         sort_order=row.sort_order or 0,
     )
