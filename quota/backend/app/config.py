@@ -2,7 +2,9 @@ import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
-DATA_DIR = BASE_DIR / "data"
+# 容器部署时通过 DATA_DIR 环境变量指定数据目录(如 /app/data),
+# 否则默认使用项目根下的 data 目录(宿主机开发布局)
+DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR / "data"))
 
 # 自动加载 .env 文件
 _env_file = BASE_DIR / ".env"

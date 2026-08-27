@@ -19,6 +19,9 @@ services:
     container_name: quota-backend
     env_file:
       - .env
+    environment:
+      # 容器内数据目录固定为 /app/data(镜像已预置 quota.db)
+      - DATA_DIR=/app/data
     ports:
       - "8000:8000"
     volumes:
