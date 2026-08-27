@@ -135,30 +135,15 @@ async def _verify_session(session_id: int, user_id: int, db: AsyncSession) -> No
 
 
 # ──────────────────────
-# 列表（无录入时从 equipment_confirmed 预填）
+# 预填公共函数（预览 GET 与预算下载共用）
 # ──────────────────────
-@router.get("/by-session/{session_id}", response_model=list[IntegrationWorkloadOut])
-async def list_workload(
-    session_id: int,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """列出某 agent session 的集成工作量细表（按 sort_order 排序）。
+async def prefill_workload_entries(db: AsyncSession, session_id: int) -> list[dict]:
+    """从 session.equipment_confirmed 预填集成工作量细表（不落库）。
 
-    若该 session 尚无任何录入记录，则从 equipment_confirmed 中
-    include_in_budget=True 的设备预填返回（仅内存拼接，不落库）。
+    返回 download 端点可直接使用的 dict 列表：
+    [{device_name, work_item, attr, unit, quantity, unit_days, total_days}]
+    无设备或无匹配时返回空列表。
     """
-    await _verify_session(session_id, user.id, db)
-
-    q = select(IntegrationWorkloadEntry).where(
-        IntegrationWorkloadEntry.agent_session_id == session_id
-    ).order_by(IntegrationWorkloadEntry.sort_order, IntegrationWorkloadEntry.id)
-    rows = (await db.execute(q)).scalars().all()
-
-    if rows:
-        return [_to_out(r) for r in rows]
-
-    # 无录入 → 从会话设备清单预填（不写库）
     from app.agent.models import AgentSession
     sess = (await db.execute(
         select(AgentSession.equipment_confirmed).where(AgentSession.id == session_id)
@@ -200,19 +185,59 @@ async def list_workload(
                     unit_days = round((rec.base_days or 0) * coef, 2)
                 else:
                     attr = ""  # 该属性无系数，留空让用户手选
-        prefill.append(IntegrationWorkloadOut(
+        prefill.append({
+            "device_name": dev.get("name") or "",
+            "work_item": work_item,
+            "attr": attr,
+            "unit": dev.get("unit") or "",
+            "quantity": dev.get("quantity", 0) or 0,
+            "unit_days": unit_days,
+            "total_days": round((dev.get("quantity", 0) or 0) * unit_days, 0),
+        })
+    return prefill
+
+
+# ──────────────────────
+# 列表（无录入时从 equipment_confirmed 预填）
+# ──────────────────────
+@router.get("/by-session/{session_id}", response_model=list[IntegrationWorkloadOut])
+async def list_workload(
+    session_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """列出某 agent session 的集成工作量细表（按 sort_order 排序）。
+
+    若该 session 尚无任何录入记录，则从 equipment_confirmed 中
+    include_in_budget=True 的设备预填返回（仅内存拼接，不落库）。
+    """
+    await _verify_session(session_id, user.id, db)
+
+    q = select(IntegrationWorkloadEntry).where(
+        IntegrationWorkloadEntry.agent_session_id == session_id
+    ).order_by(IntegrationWorkloadEntry.sort_order, IntegrationWorkloadEntry.id)
+    rows = (await db.execute(q)).scalars().all()
+
+    if rows:
+        return [_to_out(r) for r in rows]
+
+    # 无录入 → 从会话设备清单预填（不写库）
+    entries = await prefill_workload_entries(db, session_id)
+    return [
+        IntegrationWorkloadOut(
             id=0,
             agent_session_id=session_id,
             sort_order=i,
-            device_name=dev.get("name") or "",
-            work_item=work_item,
-            attr=attr,
-            unit=dev.get("unit") or "",
-            quantity=dev.get("quantity", 0) or 0,
-            unit_days=unit_days,
-            total_days=round((dev.get("quantity", 0) or 0) * unit_days, 0),
-        ))
-    return prefill
+            device_name=e["device_name"],
+            work_item=e["work_item"],
+            attr=e["attr"],
+            unit=e["unit"],
+            quantity=e["quantity"],
+            unit_days=e["unit_days"],
+            total_days=e["total_days"],
+        )
+        for i, e in enumerate(entries)
+    ]
 
 
 # ──────────────────────
