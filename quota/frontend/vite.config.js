@@ -34,8 +34,12 @@ export default defineConfig({
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
       output: {
-        manualChunks: {
-          univer: ['@univerjs/presets', '@univerjs/core', '@univerjs/sheets', '@univerjs/sheets-formula'],
+        // Note: rolldown-vite (Vite 8) requires manualChunks to be a function;
+        // the object form is not supported and fails the production build.
+        manualChunks(id) {
+          if (id.includes('@univerjs') || id.includes('univer')) {
+            return 'univer';
+          }
         },
       },
     },

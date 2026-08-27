@@ -1,7 +1,12 @@
+# ---------- Backend image for quota ----------
+# Build context: quota/ (repo root of the quota project).
 FROM python:3.11-slim
 
 # 设定容器时区为上海时间，避免 datetime.now() 返回 UTC
-ENV TZ=Asia/Shanghai
+ENV TZ=Asia/Shanghai \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tzdata \
     && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
@@ -13,14 +18,20 @@ WORKDIR /app
 RUN pip install --no-cache-dir uv
 
 COPY backend/requirements.txt .
-RUN uv pip install --system --no-cache -r requirements.txt
-RUN uv pip install --system --no-cache aiofiles
+RUN uv pip install --system --no-cache -r requirements.txt \
+    && uv pip install --system --no-cache aiofiles
 
+# 复制后端应用代码（backend/ -> /app/，因此 app/ 落在 /app/app）
 COPY backend/ .
 
-# 预先导入定额数据
-COPY data/quota.db /app/data/quota.db 2>/dev/null || true
+# 初始化数据目录，并预置基础定额数据
+RUN mkdir -p /app/data && \
+    (test -f data/quota.db && cp data/quota.db /app/data/quota.db || true) && \
+    (test -d data/uploads && mkdir -p /app/data/uploads || true)
 
 EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status==200 else 1)" || exit 1
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

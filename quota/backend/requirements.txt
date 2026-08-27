@@ -7,7 +7,11 @@ pandas
 python-jose==3.5.0
 passlib==1.7.4
 bcrypt
+cryptography
 python-multipart
+# 懒加载使用，预算导出时导入
+aiofiles
+
 openai>=1.0.0
 alembic
 pydantic[email]
