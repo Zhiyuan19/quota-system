@@ -1,0 +1,23 @@
+# git
+.git
+.gitignore
+
+# python
+**/__pycache__
+**/*.pyc
+**/.venv
+backend/app/agent.backup*/
+
+# node
+**/node_modules
+frontend/dist
+frontend/.vite
+
+# data (runtime-mounted / generated)
+data/uploads
+data/*.db-shm
+data/*.db-wal
+
+# env / secrets
+**/.env
+backend/.env

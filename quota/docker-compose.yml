@@ -1,0 +1,46 @@
+# ---------- quota: frontend + backend ----------
+# 用法:
+#   构建并启动:  docker compose up -d --build
+#   仅构建镜像:  docker compose build
+#   访问前端:    http://localhost:8080  (nginx 反向代理 /api -> backend:8000)
+#   后端直连:    http://localhost:8000
+#
+# 环境变量从 quota/.env 读取(OPENAI_API_KEY / OPENAI_BASE_URL / LLM_MODEL ...)
+# 数据库与上传文件持久化在 quota/data(挂载到容器 /app/data)
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: quota-backend
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: quota-frontend
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
