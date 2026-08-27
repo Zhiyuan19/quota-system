@@ -1,18 +1,21 @@
-# ---------- quota: frontend + backend ----------
-# 用法:
-#   构建并启动:  docker compose up -d --build
-#   仅构建镜像:  docker compose build
+# ---------- quota: frontend + backend (镜像版本) ----------
+# 用法(任何已登录内部仓库的机器):
+#   拉取并启动:  docker compose pull && docker compose up -d
+#   仅拉取镜像:  docker compose pull
+#   停止:        docker compose down
 #   访问前端:    http://localhost:8080  (nginx 反向代理 /api -> backend:8000)
 #   后端直连:    http://localhost:8000
 #
+# 镜像来源: 内部仓库 172.16.52.17:8088/gpdi/
 # 环境变量从 quota/.env 读取(OPENAI_API_KEY / OPENAI_BASE_URL / LLM_MODEL ...)
 # 数据库与上传文件持久化在 quota/data(挂载到容器 /app/data)
+#
+# 首次拉取需: docker login 172.16.52.17:8088
+#            (HTTP 仓库需先加入 Docker insecure-registries)
 
 services:
   backend:
-    build:
-      context: .
-      dockerfile: Dockerfile.backend
+    image: 172.16.52.17:8088/gpdi/quota-backend:latest
     container_name: quota-backend
     env_file:
       - .env
@@ -29,9 +32,7 @@ services:
       start_period: 20s
 
   frontend:
-    build:
-      context: .
-      dockerfile: Dockerfile.frontend
+    image: 172.16.52.17:8088/gpdi/quota-frontend:latest
     container_name: quota-frontend
     depends_on:
       - backend
