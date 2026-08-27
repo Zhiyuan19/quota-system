@@ -16,8 +16,6 @@ import {
   Pencil,
   Share2,
   Loader2,
-  ChevronDown,
-  ChevronRight,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -41,6 +39,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
+import { useDeleteOutline } from "@/hooks/use-delete-outline";
 import {
   get_user_projects,
   get_user_memberships,
@@ -57,11 +56,13 @@ import {
   update_project_member_role,
   create_project_todo,
   add_project_files,
-  list_uploaded_files,
   generate_todo_content,
   update_todo_member_status,
+  get_llm_wiki_queue_status,
 } from "@/lib/api/consult";
 import { getUsers } from "@/lib/api/users";
+import { difyApi } from "@/lib/api/dify";
+import { FilePickerModal } from "@/components/knowledgebase/file-picker-modal";
 
 // ==================== Types ====================
 
@@ -75,6 +76,7 @@ interface ProjectDetail {
   created_by?: string;
   description?: string;
   dify_dataset_id?: string;
+  llm_wiki_project_id?: string;
   [key: string]: unknown;
 }
 
@@ -94,7 +96,35 @@ interface FileItem {
   added_at?: string;
   is_transcribed?: number;
   transcribed_filename?: string;
+  display_status?: string;
+  llm_wiki_status?: string;
   [key: string]: unknown;
+}
+
+// Dify 处理状态映射
+const DIFY_STATUS_MAP: Record<string, { dot: string; text: string; label: string }> = {
+  available: { dot: "bg-green-500", text: "text-green-600", label: "已启用" },
+  queuing: { dot: "bg-orange-500", text: "text-orange-600", label: "排队中" },
+  indexing: { dot: "bg-blue-500", text: "text-blue-600", label: "索引中" },
+  error: { dot: "bg-red-500", text: "text-red-600", label: "错误" },
+};
+
+const DIFY_STATUS_DEFAULT = { dot: "bg-gray-400", text: "text-gray-500", label: "待同步" };
+
+const LLM_WIKI_STATUS_MAP: Record<string, { dot: string; text: string; label: string }> = {
+  completed: { dot: "bg-green-500", text: "text-green-600", label: "已完成" },
+  processing: { dot: "bg-blue-500", text: "text-blue-600", label: "处理中" },
+  pending: { dot: "bg-orange-500", text: "text-orange-600", label: "等待中" },
+  failed: { dot: "bg-red-500", text: "text-red-600", label: "失败" },
+};
+const LLM_WIKI_STATUS_DEFAULT = { dot: "bg-gray-400", text: "text-gray-500", label: "待接入" };
+
+function getLlmWikiStatus(status?: string) {
+  return LLM_WIKI_STATUS_MAP[status || ""] || LLM_WIKI_STATUS_DEFAULT;
+}
+
+function getDifyStatus(status?: string) {
+  return DIFY_STATUS_MAP[status || ""] || DIFY_STATUS_DEFAULT;
 }
 
 interface TodoItem {
@@ -117,6 +147,7 @@ interface DocOutlineItem {
   created_by?: string;
   created_at?: string;
   updated_at?: string;
+  has_content?: boolean;
   [key: string]: unknown;
 }
 
@@ -126,14 +157,8 @@ interface TaskSectionItem {
   article_title?: string;
   created_by?: string;
   updated_at?: string;
+  has_content?: boolean;
   [key: string]: unknown;
-}
-
-interface ShareFileTreeNode {
-  key: string;
-  label: string;
-  children?: ShareFileTreeNode[];
-  fileId?: number;
 }
 
 type DetailTab = "overview" | "pre" | "in" | "post";
@@ -222,6 +247,8 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [members, setMembers] = useState<MemberItem[]>([]);
   const [files, setFiles] = useState<FileItem[]>([]);
+  const [difyDocStatusMap, setDifyDocStatusMap] = useState<Record<string, string>>({});
+  const [llmWikiStatusMap, setLlmWikiStatusMap] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
 
   // Operation panel data
@@ -262,11 +289,6 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
 
   // Share file modal
   const [shareModalOpen, setShareModalOpen] = useState(false);
-  const [shareFileTree, setShareFileTree] = useState<ShareFileTreeNode[]>([]);
-  const [shareFileChecked, setShareFileChecked] = useState<Set<string>>(new Set());
-  const [shareFileLoading, setShareFileLoading] = useState(false);
-  const [shareFileSubmitting, setShareFileSubmitting] = useState(false);
-  const [shareFileExpanded, setShareFileExpanded] = useState<Set<string>>(new Set());
 
   // Task overview chart
   const [chartData, setChartData] = useState<{
@@ -313,6 +335,52 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
   useEffect(() => {
     fetchMain();
   }, [fetchMain]);
+
+  // 获取 Dify 知识库文档状态映射
+  const fetchDifyDocuments = useCallback(async (datasetId: string) => {
+    try {
+      const res = await difyApi.listDocuments(datasetId, { page: 1, limit: 200 });
+      const map: Record<string, string> = {};
+      for (const doc of res.data) {
+        map[doc.name] = doc.display_status;
+      }
+      setDifyDocStatusMap(map);
+    } catch {
+      // Dify 查询失败不影响主流程
+    }
+  }, []);
+
+  useEffect(() => {
+    if (project?.dify_dataset_id) {
+      fetchDifyDocuments(project.dify_dataset_id);
+    }
+  }, [project?.dify_dataset_id, fetchDifyDocuments]);
+
+  // 获取 LLM Wiki 队列处理状态
+  const fetchLlmWikiQueue = useCallback(async (projectId: string) => {
+    try {
+      const res = await get_llm_wiki_queue_status(projectId);
+      if (!res) return;
+      const map: Record<string, string> = {};
+      for (const item of res.items) {
+        // sourcePath 格式: "raw/sources/filename.pdf"
+        const parts = item.sourcePath.split("/");
+        const filename = parts[parts.length - 1];
+        if (filename) {
+          map[filename] = item.status;
+        }
+      }
+      setLlmWikiStatusMap(map);
+    } catch {
+      // LLM Wiki 查询失败不影响主流程
+    }
+  }, []);
+
+  useEffect(() => {
+    if (project?.llm_wiki_project_id && projectId) {
+      fetchLlmWikiQueue(projectId);
+    }
+  }, [project?.llm_wiki_project_id, projectId, fetchLlmWikiQueue]);
 
   // ==================== Fetch Operation Panel Data ====================
 
@@ -439,6 +507,8 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
   }, [fetchChartData]);
 
   // ==================== Actions ====================
+
+  const { deletingTaskId, handleDeleteTask } = useDeleteOutline(fetchMyTasks);
 
   const handleStartProject = async () => {
     setStartingProject(true);
@@ -636,77 +706,17 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
   };
 
   // ---- Share File ----
-  const handleOpenShareFileModal = async () => {
-    setShareModalOpen(true);
-    setShareFileLoading(true);
-    setShareFileChecked(new Set());
-    setShareFileExpanded(new Set());
-    try {
-      const [filesRes, projectFilesRes] = await Promise.all([
-        list_uploaded_files({ uploader: username, all: 1 }),
-        get_project_files(projectId),
-      ]);
-      const allFiles = Array.isArray((filesRes as Record<string, unknown>)?.files)
-        ? (filesRes as Record<string, unknown>).files as Record<string, unknown>[]
-        : Array.isArray((filesRes as Record<string, unknown>)?.items)
-          ? (filesRes as Record<string, unknown>).items as Record<string, unknown>[]
-          : [];
-      const projectFiles = Array.isArray((projectFilesRes as Record<string, unknown>)?.files)
-        ? (projectFilesRes as Record<string, unknown>).files as Record<string, unknown>[]
-        : [];
-      const existingFileIds = new Set(projectFiles.map((f) => f.file_id ?? f.id).filter(Boolean).map(Number));
-      const availableFiles = allFiles.filter((f) => {
-        const fid = f.id ?? f.file_id;
-        return fid != null && !existingFileIds.has(Number(fid));
-      });
-      const audioFiles = availableFiles.filter((f) => f.file_type === "audio");
-      const knowledgeFiles = availableFiles.filter((f) => f.file_type !== "audio");
-      setShareFileTree([
-        { key: "audio-group", label: "录音转写文件", children: audioFiles.map((f) => ({ key: `file-${f.id || f.file_id}`, label: (f.original_name || f.filename || "未知文件") as string, fileId: (f.id || f.file_id) as number })) },
-        { key: "knowledge-group", label: "知识库文件", children: knowledgeFiles.map((f) => ({ key: `file-${f.id || f.file_id}`, label: (f.original_name || f.filename || "未知文件") as string, fileId: (f.id || f.file_id) as number })) },
-      ]);
-    } catch { toast.error("获取文件列表失败"); }
-    finally { setShareFileLoading(false); }
-  };
+  const handleOpenShareFileModal = () => setShareModalOpen(true);
 
-  const handleToggleShareExpand = (key: string) => {
-    setShareFileExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return next;
-    });
-  };
-
-  const handleToggleShareCheck = (key: string) => {
-    setShareFileChecked((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return next;
-    });
-  };
-
-  const handleSubmitShareFiles = async () => {
-    if (shareFileChecked.size === 0) { toast.warning("请选择要共享的文件"); return; }
-    setShareFileSubmitting(true);
-    try {
-      const fileIds: number[] = [];
-      for (const key of Array.from(shareFileChecked)) {
-        const match = key.match(/^file-(.+)$/);
-        if (match) {
-          const id = parseInt(match[1], 10);
-          if (!isNaN(id)) fileIds.push(id);
-        }
-      }
-      if (fileIds.length === 0) { toast.warning("未识别到有效文件ID"); setShareFileSubmitting(false); return; }
-      const res = await add_project_files(projectId, fileIds, username);
-      if (res) {
-        toast.success(`已共享 ${fileIds.length} 个文件`);
-        setShareModalOpen(false);
-        fetchMain();
-        fetchChartData();
-      } else { toast.error("共享失败"); }
-    } catch { toast.error("共享失败"); }
-    finally { setShareFileSubmitting(false); }
+  const handleShareFileSubmit = async (fileIds: number[]) => {
+    const res = await add_project_files(projectId, fileIds, username);
+    if (res) {
+      toast.success(`已共享 ${fileIds.length} 个文件`);
+      fetchMain();
+      fetchChartData();
+    } else {
+      throw new Error("共享失败");
+    }
   };
 
   const toggleMenu = (key: string) => {
@@ -916,6 +926,7 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
             ) : (
               projectResults.map((item, idx) => {
                 const outlineId = item.id ?? item.outline_id;
+                const hasContent = !!item.has_content;
                 return (
                   <div key={outlineId ?? idx} className="rounded-lg border p-3 text-sm">
                     <div className="flex items-center justify-between">
@@ -924,6 +935,7 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                           <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-muted text-xs">
                             {idx + 1}
                           </span>
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${hasContent ? "bg-green-500" : "bg-amber-500"}`} />
                           <span className="font-medium truncate" title={item.article_title}>
                             {item.article_title || "未命名文档"}
                           </span>
@@ -931,15 +943,16 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                         <div className="mt-1 pl-7 text-xs text-muted-foreground">
                           创建时间: {formatDate(item.created_at || "")}
                           &nbsp;|&nbsp;创建者: {item.created_by || "-"}
+                          {!hasContent && <span className="ml-2 text-amber-500">待生成内容</span>}
                         </div>
                       </div>
-                      {outlineId && (
+                      {outlineId && hasContent && (
                         <Button
                           variant="link"
                           size="sm"
                           className="h-auto p-0"
                           onClick={() =>
-                            router.push(`/consult/editor-tiptap?outlineId=${outlineId}`)
+                            router.push(`/consult/editor-tiptap?outlineId=${outlineId}&articleTitle=${encodeURIComponent(item.article_title || "")}`)
                           }
                         >
                           查看
@@ -969,17 +982,35 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                     : "未转写";
                   return (
                     <div key={item.id ?? idx} className="rounded-lg border p-3 text-sm">
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-muted text-xs">
-                          {idx + 1}
-                        </span>
-                        <span className="font-medium truncate">
-                          {item.original_name} / {rightText}
-                        </span>
-                      </div>
-                      <div className="mt-1 pl-7 text-xs text-muted-foreground">
-                        上传者: {item.added_by || "-"}
-                        &nbsp;|&nbsp;上传时间: {item.added_at ? formatDate(item.added_at) : "-"}
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-muted text-xs">
+                              {idx + 1}
+                            </span>
+                            <span className="font-medium truncate">
+                              {item.original_name} / {rightText}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-xs text-muted-foreground">
+                            上传者: {item.added_by || "-"}
+                            &nbsp;|&nbsp;上传时间: {item.added_at ? formatDate(item.added_at) : "-"}
+                          </div>
+                        </div>
+                        <div className="flex flex-col items-end gap-0.5 text-xs shrink-0">
+                          <span className="flex items-center gap-1">
+                            <span className={`h-2 w-2 rounded-full ${getDifyStatus(difyDocStatusMap[item.original_name || ""] || item.display_status).dot}`} />
+                            <span className={getDifyStatus(difyDocStatusMap[item.original_name || ""] || item.display_status).text}>
+                              Dify: {getDifyStatus(difyDocStatusMap[item.original_name || ""] || item.display_status).label}
+                            </span>
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <span className={`h-2 w-2 rounded-full ${getLlmWikiStatus(llmWikiStatusMap[item.original_name || ""] || item.llm_wiki_status).dot}`} />
+                            <span className={getLlmWikiStatus(llmWikiStatusMap[item.original_name || ""] || item.llm_wiki_status).text}>
+                              LLM Wiki: {getLlmWikiStatus(llmWikiStatusMap[item.original_name || ""] || item.llm_wiki_status).label}
+                            </span>
+                          </span>
+                        </div>
                       </div>
                     </div>
                   );
@@ -997,22 +1028,39 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
             ) : (
               files
                 .filter((f) => f.file_type !== "audio")
-                .map((item, idx) => (
+                .map((item, idx) => {
+                  const ds = getDifyStatus(difyDocStatusMap[item.original_name || ""] || item.display_status);
+                  const ws = getLlmWikiStatus(llmWikiStatusMap[item.original_name || ""] || item.llm_wiki_status);
+                  return (
                   <div key={item.id ?? idx} className="rounded-lg border p-3 text-sm">
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-muted text-xs">
-                        {idx + 1}
-                      </span>
-                      <span className="font-medium truncate">
-                        {item.original_name || "未命名文件"}
-                      </span>
-                    </div>
-                    <div className="mt-1 pl-7 text-xs text-muted-foreground">
-                      上传者: {item.added_by || "-"}
-                      &nbsp;|&nbsp;上传时间: {item.added_at ? formatDate(item.added_at) : "-"}
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-muted text-xs">
+                            {idx + 1}
+                          </span>
+                          <span className="font-medium truncate">
+                            {item.original_name || "未命名文件"}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-xs text-muted-foreground">
+                          上传者: {item.added_by || "-"}
+                          &nbsp;|&nbsp;上传时间: {item.added_at ? formatDate(item.added_at) : "-"}
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end gap-0.5 text-xs shrink-0">
+                        <span className="flex items-center gap-1">
+                          <span className={`h-2 w-2 rounded-full ${ds.dot}`} />
+                          <span className={ds.text}>Dify: {ds.label}</span>
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <span className={`h-2 w-2 rounded-full ${ws.dot}`} />
+                          <span className={ws.text}>LLM Wiki: {ws.label}</span>
+                        </span>
+                      </div>
                     </div>
                   </div>
-                ))
+                )})
             )}
           </div>
         );
@@ -1026,6 +1074,7 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
             ) : (
               myTasks.map((item, idx) => {
                 const outlineId = item.outline_id ?? item.id;
+                const hasContent = !!item.has_content;
                 return (
                   <div key={outlineId ?? idx} className="rounded-lg border p-3 text-sm">
                     <div className="flex items-center justify-between">
@@ -1034,6 +1083,7 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                           <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-muted text-xs">
                             {idx + 1}
                           </span>
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${hasContent ? "bg-green-500" : "bg-amber-500"}`} />
                           <span className="font-medium truncate" title={item.article_title}>
                             {item.article_title || "未命名文档"}
                           </span>
@@ -1041,20 +1091,46 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                         <div className="mt-1 pl-7 text-xs text-muted-foreground">
                           创建者: {item.created_by || "-"}
                           &nbsp;|&nbsp;更新时间: {item.updated_at ? formatDate(item.updated_at) : "-"}
+                          {!hasContent && <span className="ml-2 text-amber-500">待生成内容</span>}
                         </div>
                       </div>
-                      {outlineId && (
-                        <Button
-                          variant="link"
-                          size="sm"
-                          className="h-auto p-0"
-                          onClick={() =>
-                            router.push(`/consult/editor-tiptap?outlineId=${outlineId}`)
-                          }
-                        >
-                          查看
-                        </Button>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {outlineId && !hasContent && (
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="h-auto p-0 text-amber-500"
+                            onClick={() =>
+                              router.push(`/consult/new?project_id=${projectId}&outline_id=${outlineId}`)
+                            }
+                          >
+                            继续生成文章
+                          </Button>
+                        )}
+                        {outlineId && hasContent && (
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="h-auto p-0"
+                            onClick={() =>
+                              router.push(`/consult/editor-tiptap?outlineId=${outlineId}&articleTitle=${encodeURIComponent(item.article_title || "")}`)
+                            }
+                          >
+                            编辑
+                          </Button>
+                        )}
+                        {outlineId && (
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="h-auto p-0 text-red-500"
+                            disabled={deletingTaskId === outlineId}
+                            onClick={() => handleDeleteTask(Number(outlineId))}
+                          >
+                            {deletingTaskId === outlineId ? "删除中..." : "删除"}
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -1565,81 +1641,13 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
       </Dialog>
 
       {/* Share File Modal */}
-      <Dialog open={shareModalOpen} onOpenChange={setShareModalOpen}>
-        <DialogContent className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle>共享文件</DialogTitle>
-          </DialogHeader>
-          <div>
-            {shareFileLoading ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              </div>
-            ) : (
-              <div className="max-h-[400px] overflow-y-auto">
-                {shareFileTree.map((group) => {
-                  const isExpanded = shareFileExpanded.has(group.key as string);
-                  return (
-                    <div key={group.key as string}>
-                      <div className="flex items-center gap-2 rounded-md px-2 py-2 hover:bg-muted/50">
-                        <button
-                          onClick={() => handleToggleShareExpand(group.key)}
-                          className="flex items-center gap-1.5 flex-1 text-left text-sm font-medium"
-                        >
-                          {isExpanded ? (
-                            <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                          ) : (
-                            <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                          )}
-                          {group.label}
-                        </button>
-                        <span className="text-xs text-muted-foreground">
-                          {group.children?.length || 0} 个文件
-                        </span>
-                      </div>
-                      {isExpanded && group.children && (
-                        <div className="ml-6 space-y-0.5">
-                          {group.children.length === 0 ? (
-                            <p className="py-2 text-xs text-muted-foreground">暂无文件</p>
-                          ) : (
-                            (group.children as ShareFileTreeNode[]).map((child) => (
-                              <label
-                                key={child.key}
-                                className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted/50 cursor-pointer"
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={shareFileChecked.has(child.key)}
-                                  onChange={() => handleToggleShareCheck(child.key)}
-                                  className="h-3.5 w-3.5"
-                                />
-                                <span className="truncate">{child.label}</span>
-                              </label>
-                            ))
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {shareFileChecked.size > 0 && (
-              <p className="mt-3 text-sm text-muted-foreground">
-                已选择 {shareFileChecked.size} 个文件
-              </p>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => { setShareModalOpen(false); setShareFileChecked(new Set()); }}>
-              取消
-            </Button>
-            <Button onClick={handleSubmitShareFiles} disabled={shareFileSubmitting || shareFileChecked.size === 0}>
-              {shareFileSubmitting ? "共享中..." : "确认共享"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <FilePickerModal
+        open={shareModalOpen}
+        onOpenChange={setShareModalOpen}
+        onSubmit={handleShareFileSubmit}
+        title="共享文件"
+        confirmText="确认共享"
+      />
 
       {/* Edit Project Name Modal */}
       <Dialog open={editModalOpen} onOpenChange={setEditModalOpen}>

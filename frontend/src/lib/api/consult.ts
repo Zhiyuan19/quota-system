@@ -120,6 +120,17 @@ export async function get_project_assignee_sections(
   return res.data as ApiData;
 }
 
+export async function get_all_assignee_sections(
+  project_ids: Array<string | number>,
+  username: string
+): Promise<ApiData> {
+  const res = await consultClient.post(
+    `/assignees/${encodeURIComponent(username)}/all-sections`,
+    { project_ids }
+  );
+  return res.data as ApiData;
+}
+
 // ==================== Knowledge Base Search ====================
 
 export async function search_project_knowledge(
@@ -130,6 +141,16 @@ export async function search_project_knowledge(
   const res = await consultClient.post(`/projects/${project_id}/search`, {
     query,
     dataset_id,
+  });
+  return res.data as ApiData;
+}
+
+export async function search_llm_wiki(
+  project_id: string | number,
+  query: string
+): Promise<ApiData> {
+  const res = await consultClient.post(`/projects/${project_id}/llm-wiki/search`, {
+    query,
   });
   return res.data as ApiData;
 }
@@ -663,6 +684,24 @@ export async function get_project_files(
   }
 }
 
+export async function get_llm_wiki_queue_status(
+  project_id: string | number
+): Promise<{ items: Array<{ sourcePath: string; status: string; error?: string }> } | null> {
+  if (!project_id) throw new Error("project_id 不能为空");
+  try {
+    const res = await fetch(
+      `${CONSULT_BASE_URL}/projects/${project_id}/llm-wiki/queue`,
+      { method: "GET", headers: { "Content-Type": "application/json" } }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = await res.json() as Record<string, unknown>;
+    return { items: (body?.items as Array<{ sourcePath: string; status: string }>) || [] };
+  } catch (error) {
+    console.error("Error getting LLM Wiki queue status:", error);
+    return null;
+  }
+}
+
 export async function add_project_files(
   project_id: string | number,
   file_ids: number[],
@@ -842,4 +881,69 @@ export async function getFeishuTableRecords(
     mapping_id,
   });
   return res.data as ApiData;
+}
+
+
+// ==================== LLM Wiki Graph ====================
+
+export interface GraphNode {
+  id: string;
+  label: string;
+  nodeType: string;
+  path: string;
+  linkCount: number;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  weight: number;
+}
+
+export interface GraphData {
+  success: boolean;
+  nodes?: GraphNode[];
+  edges?: GraphEdge[];
+  projectId?: string;
+  error?: string;
+}
+
+export async function get_llm_wiki_graph(
+  dataset_id: string
+): Promise<GraphData | null> {
+  if (!dataset_id) throw new Error("dataset_id 不能为空");
+  try {
+    const res = await fetch(
+      `${CONSULT_BASE_URL}/llm-wiki/graph?dataset_id=${encodeURIComponent(dataset_id)}`,
+      { method: "GET", headers: { "Content-Type": "application/json" } }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as GraphData;
+  } catch (error) {
+    console.error("Error getting LLM Wiki graph:", error);
+    return null;
+  }
+}
+
+export async function upload_files_to_dify(
+  dataset_id: string,
+  file_ids: number[]
+): Promise<ApiData | null> {
+  if (!dataset_id) throw new Error("dataset_id 不能为空");
+  if (!file_ids || file_ids.length === 0) throw new Error("file_ids 不能为空");
+  try {
+    const res = await fetch(
+      `${CONSULT_BASE_URL}/dify/upload-files`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dataset_id, file_ids }),
+      }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as ApiData;
+  } catch (error) {
+    console.error("Error uploading files to Dify:", error);
+    return null;
+  }
 }

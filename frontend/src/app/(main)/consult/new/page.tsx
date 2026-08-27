@@ -267,12 +267,59 @@ export default function NewConsultPage() {
 
   // URL params
   const cardType = searchParams.get("cardType");
-
-  const isWizard = Boolean(cardType);
-
   const { projectId } = getProjectAndDatasetIdsFromParams(searchParams);
-  // Will be used for restoring outline state (Phase 3)
-  void getOutlineIdFromParams(searchParams);
+  const outlineId = getOutlineIdFromParams(searchParams);
+
+  const isWizard = Boolean(cardType) || Boolean(outlineId);
+
+  // Restore outline from DB when outline_id is present in URL
+  const [restoringOutline, setRestoringOutline] = useState(false);
+  useEffect(() => {
+    if (!outlineId) return;
+    setRestoringOutline(true);
+    (async () => {
+      try {
+        const detail = await get_document_outline(outlineId);
+        const body = detail as Record<string, unknown>;
+        const outline = body.outline as Record<string, unknown>;
+        const step1 = outline?.step1 as Record<string, unknown> | undefined;
+        const step2 = outline?.step2 as Record<string, unknown> | undefined;
+        const step3 = outline?.step3 as Record<string, unknown> | undefined;
+        const step4 = outline?.step4 as Record<string, unknown> | undefined;
+        const toc = step4?.toc as Record<string, unknown> | undefined;
+
+        // Restore step 1 (cardType is from URL searchParams, preserved on refresh)
+        if (step1) {
+          setBasicType((step1.type as string) || "");
+          setBasicTitle((step1.title as string) || "");
+        }
+        // Restore step 2
+        if (step2) {
+          const savedKeywords = step2.keywords as Array<{ value: string }> | undefined;
+          if (savedKeywords?.length) {
+            setKeywords(savedKeywords.map((k, i) => ({ id: `restore-${Date.now()}-${i}`, value: k.value, editing: false })));
+          }
+          setSupplementDetail((step2.detail as string) || "");
+        }
+        // Restore step 3
+        if (step3) {
+          setRefSelected((step3.selectedFiles as RefItemData[]) || []);
+        }
+        // Restore step 4
+        if (toc) {
+          setTocData(normalizeToc(toc, username));
+          setArticleTitle((toc.article_title as string) || "");
+        }
+
+        setCurrentStep(3);
+      } catch {
+        toast.error("恢复大纲失败");
+      } finally {
+        setRestoringOutline(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outlineId]);
 
   // --------------- Step state ---------------
   const [currentStep, setCurrentStep] = useState(0);
@@ -948,6 +995,18 @@ export default function NewConsultPage() {
   const handleSubmit = useCallback(async () => {
     if (!tocData) return;
 
+    // 恢复模式（已有 outlineId）：跳过创建新大纲，直接使用已有 ID
+    if (outlineId) {
+      setSavedOutlineId(outlineId);
+      if (projectId) {
+        setSubmitStatus("success");
+        setSubmitResultVisible(true);
+      } else {
+        await handleStartGeneration(outlineId);
+      }
+      return;
+    }
+
     try {
       const saveResult = await saveOutline.mutateAsync({
         payload: {
@@ -959,7 +1018,7 @@ export default function NewConsultPage() {
             detail: supplementDetail,
           },
           step3: { selectedFiles: refSelected },
-          step4: { toc: tocData },
+          step4: { toc: { ...tocData, article_title: tocData?.article_title || articleTitle || basicTitle } },
         },
         options: {
           projectId: projectId ? Number(projectId) : undefined,
@@ -1215,6 +1274,11 @@ export default function NewConsultPage() {
 
         {/* Step content */}
         <div className="flex-1">
+          {restoringOutline ? (
+            <div className="flex items-center justify-center py-20">
+              <p className="text-sm text-muted-foreground">正在恢复大纲...</p>
+            </div>
+          ) : (
           <AnimatePresence mode="wait">
             <motion.div
               key={currentStep}
@@ -1226,6 +1290,7 @@ export default function NewConsultPage() {
               {stepContent}
             </motion.div>
           </AnimatePresence>
+          )}
         </div>
 
         {/* Navigation */}
@@ -1248,13 +1313,15 @@ export default function NewConsultPage() {
           ) : (
             <Button
               onClick={handleSubmit}
-              disabled={!tocData || isGeneratingContent || saveOutline.isPending}
+              disabled={!tocData || isGeneratingContent || (!outlineId && saveOutline.isPending)}
             >
               {isGeneratingContent || saveOutline.isPending
                 ? "提交中..."
-                : projectId
-                  ? "提交大纲"
-                  : "生成文章"}
+                : outlineId
+                  ? "继续生成文章"
+                  : projectId
+                    ? "提交大纲"
+                    : "生成文章"}
               <Send className="ml-2 h-4 w-4" />
             </Button>
           )}
@@ -1338,7 +1405,11 @@ export default function NewConsultPage() {
         }}
         onBackToConsole={() => {
           setSubmitResultVisible(false);
-          router.push("/consult");
+          if (projectId) {
+            router.push(`/consult/project?id=${projectId}`);
+          } else {
+            router.push("/consult");
+          }
         }}
         hasProjectId={!!projectId}
       />
