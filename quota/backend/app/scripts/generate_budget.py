@@ -1849,7 +1849,10 @@ def main():
     if args.db:
         db_path = args.db
     else:
-        default_db = Path(__file__).resolve().parent.parent.parent.parent / "data" / "quota.db"
+        # 优先使用 config.DATA_DIR(容器部署经 DATA_DIR 环境变量指向 /app/data,
+        # 宿主机开发默认 quota/data), 避免 __file__ 四层父目录在容器里解析错位
+        from app.config import DATA_DIR
+        default_db = Path(DATA_DIR) / "quota.db"
         db_path = str(default_db)
 
     if not Path(db_path).exists():

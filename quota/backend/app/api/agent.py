@@ -807,23 +807,30 @@ async def download_budget(
     # ── 集成工作量细表 sheet 填充（从 integration_workload_entries 读 DB 行重建）──
     # 无论数据是否为空都调用 fill：空列表会清空数据区，避免残留；填充失败直接
     # re-raise 让下载返回 500（而非静默返回一个缺数据/破损的预算表）。
+    # 表内无录入时，与预览一致地从 equipment_confirmed 预填（不落库），
+    # 避免"用户未点保存直接下载导致细表空白"的问题。
     if "集成工作量细表" in wb.sheetnames:
         from app.models import IntegrationWorkloadEntry
         from app.scripts.integration_workload import fill_integration_workload_sheet
+        from app.api.integration_workload import prefill_workload_entries
         _wl_rows = (await db.execute(
             sql_select(IntegrationWorkloadEntry)
             .where(IntegrationWorkloadEntry.agent_session_id == session_id)
             .order_by(IntegrationWorkloadEntry.sort_order, IntegrationWorkloadEntry.id)
         )).scalars().all()
-        _wl_payload = [{
-            "device_name": r.device_name or "",
-            "work_item": r.work_item or "",
-            "attr": r.attr or "",
-            "unit": r.unit or "",
-            "quantity": r.quantity or 0,
-            "unit_days": r.unit_days or 0,
-            "total_days": r.total_days or 0,
-        } for r in _wl_rows]
+        if _wl_rows:
+            _wl_payload = [{
+                "device_name": r.device_name or "",
+                "work_item": r.work_item or "",
+                "attr": r.attr or "",
+                "unit": r.unit or "",
+                "quantity": r.quantity or 0,
+                "unit_days": r.unit_days or 0,
+                "total_days": r.total_days or 0,
+            } for r in _wl_rows]
+        else:
+            # 无录入 → 与预览一致从设备清单预填
+            _wl_payload = await prefill_workload_entries(db, session_id)
         try:
             fill_integration_workload_sheet(wb["集成工作量细表"], _wl_payload)
         except Exception:

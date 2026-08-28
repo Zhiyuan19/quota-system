@@ -1,11 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { Form, Input, Button, Tabs, message } from 'antd';
+import { Form, Input, Button, Tabs, message, Alert } from 'antd';
 import { UserOutlined, LockOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 
 const LoginPage = () => {
   const [loading, setLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState('login');
+  const [loginError, setLoginError] = useState('');
+  const [registerError, setRegisterError] = useState('');
+  const loginFormRef = React.useRef(null);
+  const registerFormRef = React.useRef(null);
   const navigate = useNavigate();
 
   // If embedded in telechat iframe, redirect parent to login
@@ -17,6 +22,7 @@ const LoginPage = () => {
 
   const onLogin = async (values) => {
     setLoading(true);
+    setLoginError('');
     try {
       const res = await api.post('/auth/login', values);
       localStorage.setItem('token', res.data.access_token);
@@ -24,7 +30,8 @@ const LoginPage = () => {
       message.success('登录成功');
       navigate('/agent');
     } catch (err) {
-      message.error(err.response?.data?.detail || '登录失败');
+      const detail = err.response?.data?.detail || '登录失败，请检查账号密码';
+      setLoginError(typeof detail === 'string' ? detail : '登录失败，请检查账号密码');
     } finally {
       setLoading(false);
     }
@@ -32,11 +39,17 @@ const LoginPage = () => {
 
   const onRegister = async (values) => {
     setLoading(true);
+    setRegisterError('');
     try {
       await api.post('/auth/register', values);
       message.success('注册成功，请登录');
+      // 注册成功后：清空注册表单、切回登录框、把新账号预填进登录表单
+      registerFormRef.current?.resetFields();
+      loginFormRef.current?.setFieldsValue({ username: values.username, password: '' });
+      setActiveTab('login');
     } catch (err) {
-      message.error(err.response?.data?.detail || '注册失败');
+      const detail = err.response?.data?.detail || '注册失败';
+      setRegisterError(typeof detail === 'string' ? detail : '注册失败');
     } finally {
       setLoading(false);
     }
@@ -274,12 +287,22 @@ const LoginPage = () => {
 
             <Tabs
               centered
+              activeKey={activeTab}
+              onChange={setActiveTab}
               items={[
                 {
                   key: 'login',
                   label: '登录',
                   children: (
-                    <Form onFinish={onLogin} layout="vertical" size="large">
+                    <Form ref={loginFormRef} onFinish={onLogin} layout="vertical" size="large">
+                      {loginError && (
+                        <Alert
+                          type="error"
+                          showIcon
+                          message={loginError}
+                          style={{ marginBottom: 16, borderRadius: 8 }}
+                        />
+                      )}
                       <Form.Item name="username" rules={[{ required: true, message: '请输入用户名' }]}>
                         <Input
                           prefix={<UserOutlined style={{ color: '#94a3b8' }} />}
@@ -315,7 +338,15 @@ const LoginPage = () => {
                   key: 'register',
                   label: '注册',
                   children: (
-                    <Form onFinish={onRegister} layout="vertical" size="large">
+                    <Form ref={registerFormRef} onFinish={onRegister} layout="vertical" size="large">
+                      {registerError && (
+                        <Alert
+                          type="error"
+                          showIcon
+                          message={registerError}
+                          style={{ marginBottom: 16, borderRadius: 8 }}
+                        />
+                      )}
                       <Form.Item name="username" rules={[{ required: true, message: '请输入用户名' }]}>
                         <Input
                           prefix={<UserOutlined style={{ color: '#94a3b8' }} />}
