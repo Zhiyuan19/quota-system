@@ -1,14 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { Form, Input, Button, Tabs, message, Alert } from 'antd';
-import { UserOutlined, LockOutlined } from '@ant-design/icons';
+import { Form, Input, Button, Tabs, message, Alert, Space } from 'antd';
+import { UserOutlined, LockOutlined, MailOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
+
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 const LoginPage = () => {
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('login');
   const [loginError, setLoginError] = useState('');
   const [registerError, setRegisterError] = useState('');
+  const [emailEnabled, setEmailEnabled] = useState(false);
+  const [countdown, setCountdown] = useState(0);
+  const [sending, setSending] = useState(false);
   const loginFormRef = React.useRef(null);
   const registerFormRef = React.useRef(null);
   const navigate = useNavigate();
@@ -19,6 +24,20 @@ const LoginPage = () => {
       window.parent.postMessage({ type: "QUOTA_LOGOUT" }, "*");
     }
   }, []);
+
+  // 邮箱验证功能开关探测(未启用则注册 Tab 隐藏邮箱/验证码控件)
+  useEffect(() => {
+    api.get('/auth/email-verify-enabled')
+      .then(r => setEmailEnabled(!!r.data?.enabled))
+      .catch(() => setEmailEnabled(false));
+  }, []);
+
+  // 发送验证码 60s 倒计时
+  useEffect(() => {
+    if (countdown <= 0) return undefined;
+    const t = setTimeout(() => setCountdown(c => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [countdown]);
 
   const onLogin = async (values) => {
     setLoading(true);
@@ -41,7 +60,12 @@ const LoginPage = () => {
     setLoading(true);
     setRegisterError('');
     try {
-      await api.post('/auth/register', values);
+      const payload = { ...values };
+      if (emailEnabled) {
+        payload.email = (values.email || '').trim().toLowerCase();
+        payload.code = (values.code || '').trim();
+      }
+      await api.post('/auth/register', payload);
       message.success('注册成功，请登录');
       // 注册成功后：清空注册表单、切回登录框、把新账号预填进登录表单
       registerFormRef.current?.resetFields();
@@ -52,6 +76,26 @@ const LoginPage = () => {
       setRegisterError(typeof detail === 'string' ? detail : '注册失败');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const onSendCode = async () => {
+    const email = (registerFormRef.current?.getFieldValue('email') || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) {
+      setRegisterError('请先填写正确的公司邮箱');
+      return;
+    }
+    setSending(true);
+    setRegisterError('');
+    try {
+      await api.post('/auth/send-code', { email });
+      message.success('验证码已发送，请查收邮箱（注意垃圾邮件）');
+      setCountdown(60);
+    } catch (err) {
+      const detail = err.response?.data?.detail || '发送失败，请稍后重试';
+      setRegisterError(typeof detail === 'string' ? detail : '发送失败，请稍后重试');
+    } finally {
+      setSending(false);
     }
   };
 
@@ -303,10 +347,10 @@ const LoginPage = () => {
                           style={{ marginBottom: 16, borderRadius: 8 }}
                         />
                       )}
-                      <Form.Item name="username" rules={[{ required: true, message: '请输入用户名' }]}>
+                      <Form.Item name="username" rules={[{ required: true, message: '请输入用户名或邮箱' }]}>
                         <Input
                           prefix={<UserOutlined style={{ color: '#94a3b8' }} />}
-                          placeholder="用户名"
+                          placeholder="用户名 / 邮箱"
                           style={{ borderRadius: 8, height: 44, background: '#f8fafc' }}
                         />
                       </Form.Item>
@@ -361,6 +405,43 @@ const LoginPage = () => {
                           style={{ borderRadius: 8, height: 44, background: '#f8fafc' }}
                         />
                       </Form.Item>
+                      {emailEnabled && (
+                        <>
+                          <Form.Item
+                            name="email"
+                            rules={[
+                              { required: true, message: '请输入公司邮箱' },
+                              { pattern: /^[^@\s]+@chinaccs\.cn$/i, message: '仅支持 @chinaccs.cn 公司邮箱' },
+                            ]}
+                          >
+                            <Input
+                              prefix={<MailOutlined style={{ color: '#94a3b8' }} />}
+                              placeholder="公司邮箱（@chinaccs.cn）"
+                              style={{ borderRadius: 8, height: 44, background: '#f8fafc' }}
+                            />
+                          </Form.Item>
+                          <Form.Item
+                            name="code"
+                            rules={[{ required: true, message: '请输入邮箱验证码' }]}
+                          >
+                            <Space.Compact style={{ width: '100%' }}>
+                              <Input
+                                placeholder="邮箱验证码"
+                                maxLength={6}
+                                style={{ borderRadius: 8, height: 44, background: '#f8fafc' }}
+                              />
+                              <Button
+                                onClick={onSendCode}
+                                loading={sending}
+                                disabled={countdown > 0}
+                                style={{ height: 44, borderRadius: 8, marginLeft: 8, minWidth: 120 }}
+                              >
+                                {countdown > 0 ? `${countdown}s` : '发送验证码'}
+                              </Button>
+                            </Space.Compact>
+                          </Form.Item>
+                        </>
+                      )}
                       <Form.Item name="display_name">
                         <Input
                           placeholder="显示名称（可选）"
