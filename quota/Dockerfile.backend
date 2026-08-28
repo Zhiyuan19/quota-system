@@ -3,9 +3,12 @@
 FROM python:3.11-slim
 
 # 设定容器时区为上海时间，避免 datetime.now() 返回 UTC
+# DATA_DIR 固化到镜像: 即使 compose 未配置该环境变量, 应用/CLI 也能正确定位 /app/data
+# (容器内 config.py 的 BASE_DIR 会解析为 /, 默认 data 目录会错位到 /data)
 ENV TZ=Asia/Shanghai \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    DATA_DIR=/app/data
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tzdata \
@@ -27,12 +30,16 @@ COPY backend/ .
 # 预置基础定额数据库: COPY 到镜像内 /app/quota.db.bak 作为初始化模板
 # (不能用 RUN test -f 检查 data/quota.db —— 构建上下文的 data/ 不会自动进容器, 必须显式 COPY)
 COPY data/quota.db /app/quota.db.bak
+COPY backend/init_db.sh /app/init_db.sh
+RUN chmod +x /app/init_db.sh
 
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status==200 else 1)" || exit 1
 
-# 启动前初始化数据目录: 若 /app/data/quota.db 不存在(全新服务器/空挂载卷),
-# 从镜像预置模板复制一份, 保证定额数据完整; 之后再交给 uvicorn
-CMD ["sh", "-c", "mkdir -p /app/data/uploads && if [ ! -f /app/data/quota.db ]; then cp /app/quota.db.bak /app/data/quota.db && echo '[init] 已从镜像模板初始化 quota.db'; fi && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# 启动前初始化数据目录:
+#  - 全新部署(无 quota.db)          → 从模板复制
+#  - 旧版残留空库(quota_entries 空)  → 从模板覆盖重建(升级自愈)
+#  - 正常数据                         → 保留不动
+CMD ["sh", "-c", "/app/init_db.sh && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
