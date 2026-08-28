@@ -343,10 +343,10 @@ const AgentChatPage = () => {
     setLoading(true);
     try {
       const res = await api.post('/agent/sessions', formData);
-      message.success('装架图上传成功！后台正在解析分析...');
+      message.success('设计图纸上传成功！后台正在解析分析...');
       setActiveSession(res.data);
       setSessionStatus(res.data.status);
-      // 上传新装架图：清掉旧会话的所有 state（避免与之前假流式残留混在一起）
+      // 上传新设计图纸：清掉旧会话的所有 state（避免与之前假流式残留混在一起）
       setEquipment([]);
       setMessages([]);                              // ← 清空旧消息列表
       lastMsgCount.current = 0;
@@ -376,7 +376,7 @@ const AgentChatPage = () => {
       lastMsgCount.current = 0;
 
       // 启动分析并等待完成（走 SSE 流式）
-      const analysisPrompt = "严格按照步骤执行：\n1. 调用 quota_parse_diagram 解析装架图\n2. 分析采购状态：查看设备 raw_spec 中的采购标识。**重要：如果 relocation_devices 中包含某设备名称（表示该设备是搬迁设备），则其 purchase_status 必须设为 relocation，不得设为 existing（利旧）。其他设备按 raw_spec 中的标识设为 new/existing。**\n3. 调用 quota_infer_rooms 推断机房\n4. 调用 quota_count_boards 统计接口板\n5. 调用 quota_check_odf 识别接 ODF 的光纤\n6. 调用 quota_get_session_state 确认\n不要问用户是否同意，直接执行。每一步用一句话说明进展。";
+      const analysisPrompt = "严格按照步骤执行：\n1. 调用 quota_parse_diagram 解析设计图纸\n2. 分析采购状态：查看设备 raw_spec 中的采购标识。**重要：如果 relocation_devices 中包含某设备名称（表示该设备是搬迁设备），则其 purchase_status 必须设为 relocation，不得设为 existing（利旧）。其他设备按 raw_spec 中的标识设为 new/existing。**\n3. 调用 quota_infer_rooms 推断机房\n4. 调用 quota_count_boards 统计接口板\n5. 调用 quota_check_odf 识别接 ODF 的光纤\n6. 调用 quota_get_session_state 确认\n不要问用户是否同意，直接执行。每一步用一句话说明进展。";
 
       // 真流式 assistant 气泡（streamingRef 已在 setActiveSession 前打开）
       const assistantId = 'a-auto-' + Date.now();
@@ -1132,7 +1132,7 @@ const AgentChatPage = () => {
           <Card style={{ marginBottom: 16, textAlign: 'center' }}>
             <Title level={4}>预算生成助手</Title>
             <Paragraph type="secondary">
-              上传装架图 Excel 文件，在聊天中填写设备信息，自动生成预算表。
+              上传设计图纸 Excel 文件，在聊天中填写设备信息，自动生成预算表。
             </Paragraph>
             <Upload
               accept=".xlsx,.xls"
@@ -1140,7 +1140,7 @@ const AgentChatPage = () => {
               beforeUpload={handleUpload}
             >
               <Button type="primary" icon={<UploadOutlined />} size="large">
-                上传装架图
+                上传设计图纸
               </Button>
             </Upload>
           </Card>
