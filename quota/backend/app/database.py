@@ -29,6 +29,17 @@ async def init_db():
             tables = [row[0] for row in conn.execute(
                 text("SELECT name FROM sqlite_master WHERE type='table'")
             ).fetchall()]
+            if "users" in tables:
+                cols = [row[1] for row in conn.execute(
+                    text("PRAGMA table_info(users)")
+                ).fetchall()]
+                if "email" not in cols:
+                    conn.execute(text(
+                        "ALTER TABLE users ADD COLUMN email VARCHAR(128)"
+                    ))
+                    conn.execute(text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)"
+                    ))
             if "agent_sessions" in tables:
                 cols = [row[1] for row in conn.execute(
                     text("PRAGMA table_info(agent_sessions)")

@@ -8,10 +8,12 @@ class UserRegister(BaseModel):
     username: str
     password: str
     display_name: str = ""
+    email: str = ""   # 邮箱验证启用时必填(auth 端点内校验)
+    code: str = ""    # 邮箱验证码, 同上
 
 
 class UserLogin(BaseModel):
-    username: str
+    username: str  # 兼收 用户名 或 邮箱(登录互通)
     password: str
 
 

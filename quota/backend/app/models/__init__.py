@@ -14,6 +14,7 @@ class User(Base):
     username = Column(String(64), unique=True, index=True, nullable=False)
     hashed_password = Column(String(256), nullable=False)
     display_name = Column(String(128), default="")
+    email = Column(String(128), unique=True, nullable=True, index=True)
     is_admin = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 

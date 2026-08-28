@@ -7,6 +7,7 @@ pandas
 python-jose==3.5.0
 # passlib 已停维护且与 bcrypt>=5.0 不兼容(注册/登录崩溃),改为直接用 bcrypt
 bcrypt>=4.1
+aiosmtplib
 cryptography
 python-multipart
 # 懒加载使用，预算导出时导入

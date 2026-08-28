@@ -33,3 +33,18 @@ LLM_MATCH_ENABLED = True
 
 UPLOAD_DIR = DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+# ── 邮箱验证(注册) ──
+# SMTP_HOST 为空 = 邮件验证功能关闭: 注册不要求邮箱/验证码, 前端隐藏相关控件
+SMTP_HOST = os.environ.get("SMTP_HOST", "")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "25"))
+SMTP_USER = os.environ.get("SMTP_USER", "")
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+SMTP_FROM = os.environ.get("SMTP_FROM", "quota@chinaccs.cn")
+SMTP_START_TLS = os.environ.get("SMTP_START_TLS", "false").lower() in ("true", "1", "yes")
+EMAIL_DOMAIN_WHITELIST = [d.strip().lstrip("@").lower() for d in os.environ.get("EMAIL_DOMAIN_WHITELIST", "chinaccs.cn").split(",") if d.strip()]
+EMAIL_CODE_TTL_SECONDS = int(os.environ.get("CODE_TTL_SECONDS", "600"))
+EMAIL_SEND_INTERVAL_SECONDS = int(os.environ.get("SEND_INTERVAL_SECONDS", "60"))
+EMAIL_SEND_HOURLY_LIMIT = int(os.environ.get("SEND_HOURLY_LIMIT", "5"))
+EMAIL_ENABLED = bool(SMTP_HOST)
+EMAIL_VERIFY_MAX_ATTEMPTS = 5
