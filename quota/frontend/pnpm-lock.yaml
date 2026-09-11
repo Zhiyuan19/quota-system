@@ -12,10 +12,10 @@ importers:
         specifier: ^6.2.2
         version: 6.2.3(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       '@univerjs/core':
-        specifier: ^0.25.1
+        specifier: 0.25.1
         version: 0.25.1(react@19.2.6)(rxjs@7.8.2)
       '@univerjs/preset-sheets-core':
-        specifier: ^0.25.1
+        specifier: 0.25.1
         version: 0.25.1(@types/react-dom@19.2.3(@types/react@19.2.15))(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(rxjs@7.8.2)
       antd:
         specifier: ^6.3.7
