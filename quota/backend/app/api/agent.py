@@ -639,10 +639,9 @@ async def download_budget(
     """下载预算表 — 从 BudgetEntry 表实时生成 xlsx，包含所有编辑后的数据"""
     from urllib.parse import quote as url_quote
     from fastapi.responses import StreamingResponse
-    from openpyxl import Workbook
     from io import BytesIO
-    from sqlalchemy import select as sql_select
-    from app.models import BudgetEntry
+
+    from app.services.budget_workbook import build_budget_workbook, has_budget_entries
 
     # 校验 session 归属
     sess_result = await db.execute(
@@ -655,39 +654,8 @@ async def download_budget(
     if not session:
         raise HTTPException(404, "会话不存在")
 
-    # 读 BudgetEntry
-    rows = (await db.execute(
-        sql_select(BudgetEntry)
-        .where(BudgetEntry.agent_session_id == session_id)
-        .order_by(BudgetEntry.budget_type, BudgetEntry.id)
-    )).scalars().all()
-
-    # 读 BudgetMaterialEntry + BudgetEquipmentEntry
-    from app.models import BudgetMaterialEntry, BudgetEquipmentEntry
-    mat_rows = (await db.execute(
-        sql_select(BudgetMaterialEntry)
-        .where(BudgetMaterialEntry.agent_session_id == session_id)
-        .order_by(BudgetMaterialEntry.sort_order, BudgetMaterialEntry.id)
-    )).scalars().all()
-    eq_rows = (await db.execute(
-        sql_select(BudgetEquipmentEntry)
-        .where(BudgetEquipmentEntry.agent_session_id == session_id)
-        .order_by(BudgetEquipmentEntry.sort_order, BudgetEquipmentEntry.id)
-    )).scalars().all()
-
-    # 读 equipment_budget_config
-    cfg = session.equipment_budget_config or {}
-    if isinstance(cfg, str):
-        try:
-            import json as _json
-            cfg = _json.loads(cfg)
-        except (ValueError, TypeError):
-            cfg = {}
-    if not cfg:
-        cfg = {"logistics_rate": 0.0517, "warehouse_rate": 0.0364, "delivery_rate": 0.0263}
-
     # 如果没有 budget_entries，fallback 到旧文件
-    if not rows:
+    if not await has_budget_entries(db, session_id):
         output_dir = UPLOAD_DIR / f"budget_{session_id}"
         file_budget = output_dir / "预算表.xlsx"
         if file_budget.exists():
@@ -699,175 +667,7 @@ async def download_budget(
             )
         raise HTTPException(404, "预算文件未找到，请先生成")
 
-    # 生成 xlsx
-    # 用预算模板作为基底
-    from app.scripts.generate_budget import (
-        get_template_path, write_table_4_equipment_v2, _clear_template_project_values,
-        write_table_4_material, _normalize_material_category,
-    )
-    from openpyxl import load_workbook
-    template_path = get_template_path()
-    if template_path.exists():
-        wb = load_workbook(str(template_path), data_only=False)
-        # 清空参数表/表五项目值
-        for _sn in ["参数表", "表五"]:
-            if _sn in wb.sheetnames:
-                _clear_template_project_values(wb[_sn], _sn)
-        # 参数表回填本项目名称（D3=项目名称；D5 项目性质等结构值保留模板默认，
-        # 保证整本预算的费率链/表二/表二下浮后正常联动计算）
-        if "参数表" in wb.sheetnames and session.project_name:
-            wb["参数表"]["D3"] = session.project_name
-    else:
-        wb = Workbook()
-    construction_rows = [r for r in rows if r.budget_type == "construction"]
-    instrument_rows = [r for r in rows if r.budget_type == "instrument"]
-
-    # ── 表四主材 ──（复用模板 sheet，不再删表）
-    if mat_rows:
-        materials_data = [
-            {
-                "material_name": r.material_name,
-                "material_spec": r.material_spec or "",
-                "unit": r.unit or "",
-                "quantity": r.quantity or 0,
-                "unit_price": r.unit_price or 0,
-                "supply_type": r.supply_type or "甲供材料",
-                "material_category": _normalize_material_category(r.material_category),
-                "remark": r.remark or "",
-            }
-            for r in mat_rows
-        ]
-        try:
-            write_table_4_material(wb, materials_data, project_name=session.project_name or "")
-        except ValueError as e:
-            raise HTTPException(500, str(e))
-
-    # ── 表四设备（对齐预算模板五级结构）──
-    if eq_rows:
-        equipment_data = [
-            {
-                "equipment_name": r.equipment_name,
-                "equipment_spec": r.equipment_spec or "",
-                "unit": r.unit or "",
-                "quantity": r.quantity or 0,
-                "unit_price": r.unit_price or 0,
-                "material_code": r.material_code or "",
-                "needs_installation": bool(r.needs_installation) if r.needs_installation is not None else True,
-                "equipment_category": r.equipment_category or "二",
-                "remark": r.remark or "",
-            }
-            for r in eq_rows
-        ]
-        write_table_4_equipment_v2(wb, equipment_data, cfg)
-    elif "表四设备" in wb.sheetnames:
-        # 无设备数据：保留模板空结构
-        pass
-
-    # 表三甲 —— 填模板干净 sheet（保留模板表头/占位行/H/I 公式/小计-总计公式链）
-    if construction_rows:
-        from app.scripts.generate_budget import write_table_3a_template
-        write_table_3a_template(
-            wb["表三甲"],
-            [
-                {
-                    "quota_no": e.quota_no, "quota_name": e.quota_name,
-                    "unit": e.unit, "quantity": e.quantity,
-                    "skilled_days": e.skilled_days, "unskilled_days": e.unskilled_days,
-                }
-                for e in construction_rows
-            ],
-        )
-    elif "表三甲" in wb.sheetnames:
-        # 无施工数据：仍调用填充函数清空数据区并清理模板残留，
-        # 保留模板表头/占位行/H/I 公式（与表三丙 F29 逃逸教训对称防御）。
-        from app.scripts.generate_budget import write_table_3a_template
-        write_table_3a_template(wb["表三甲"], [])
-
-    # 表三丙 —— 填模板干净 sheet（保留模板表头/占位行/I/J 公式/总计公式链）
-    if instrument_rows:
-        from app.scripts.generate_budget import write_table_3c_template
-        write_table_3c_template(
-            wb["表三丙"],
-            [
-                {
-                    "quota_no": e.quota_no, "quota_name": e.quota_name,
-                    "unit": e.unit, "quantity": e.quantity,
-                    "machine_name": e.machine_name, "machine_qty_per_unit": e.machine_qty_per_unit,
-                    "machine_unit_price": e.machine_unit_price,
-                }
-                for e in instrument_rows
-            ],
-        )
-    elif "表三丙" in wb.sheetnames:
-        # 无仪表数据：仍调用填充函数清空数据区并清理模板残留(如 F29 =0.18*2)，
-        # 保留模板表头/占位行/I/J 公式，避免残留逃逸到下载文件。
-        from app.scripts.generate_budget import write_table_3c_template
-        write_table_3c_template(wb["表三丙"], [])
-
-    # ── 集成工作量细表 sheet 填充（从 integration_workload_entries 读 DB 行重建）──
-    # 无论数据是否为空都调用 fill：空列表会清空数据区，避免残留；填充失败直接
-    # re-raise 让下载返回 500（而非静默返回一个缺数据/破损的预算表）。
-    # 表内无录入时，与预览一致地从 equipment_confirmed 预填（不落库），
-    # 避免"用户未点保存直接下载导致细表空白"的问题。
-    if "集成工作量细表" in wb.sheetnames:
-        from app.models import IntegrationWorkloadEntry
-        from app.scripts.integration_workload import fill_integration_workload_sheet
-        from app.api.integration_workload import prefill_workload_entries
-        _wl_rows = (await db.execute(
-            sql_select(IntegrationWorkloadEntry)
-            .where(IntegrationWorkloadEntry.agent_session_id == session_id)
-            .order_by(IntegrationWorkloadEntry.sort_order, IntegrationWorkloadEntry.id)
-        )).scalars().all()
-        if _wl_rows:
-            _wl_payload = [{
-                "device_name": r.device_name or "",
-                "work_item": r.work_item or "",
-                "attr": r.attr or "",
-                "unit": r.unit or "",
-                "quantity": r.quantity or 0,
-                "unit_days": r.unit_days or 0,
-                "total_days": r.total_days or 0,
-            } for r in _wl_rows]
-        else:
-            # 无录入 → 与预览一致从设备清单预填
-            _wl_payload = await prefill_workload_entries(db, session_id)
-        try:
-            fill_integration_workload_sheet(wb["集成工作量细表"], _wl_payload)
-        except Exception:
-            import logging
-            logging.getLogger(__name__).exception("集成工作量细表填充失败，下载中止")
-            raise
-
-    # ── 表五 工程用电：从设计图纸功耗表动态计算本期总功耗，重写 D21 ──
-    # 模板 D21 里硬编码的 4 个功耗数字是固定机房的值；这里按用户规则从上传
-    # 图纸的功耗表 sheet 计算：sheet 有"原有设备"→只计新增/搬迁设备功耗，
-    # 全新 sheet →计全部机架总功耗。图纸缺失/无功耗表时保留模板公式。
-    if "表五" in wb.sheetnames:
-        from app.scripts.generate_budget import (
-            compute_power_sheet_totals, format_power_term,
-        )
-        try:
-            _power_totals = compute_power_sheet_totals(session.file_path or "")
-            if _power_totals:
-                # 功耗表列单位为 W，模板原公式 4 个数字为 kW（1805.713356 等），
-                # 故 ÷1000 统一为 kW 再入式，避免电费放大 1000 倍。
-                _terms = "+".join(format_power_term(t / 1000) for _, t in _power_totals)
-                wb["表五"]["D21"] = f"=0.62*({_terms})*0.7*24*30*1.2"
-        except Exception:
-            import logging
-            logging.getLogger(__name__).exception("表五工程用电功耗计算失败，保留模板公式")
-
-    # ── 重排 sheet 顺序与预算模板一致 ──
-    # 表三甲/表三丙 等直接填模板自带 sheet，顺序天然与模板一致；此重排作为防御
-    # 保留（防止模板 sheet 顺序在别处被打乱）。保存前按模板 sheetnames 重排 wb._sheets。
-    try:
-        from openpyxl import load_workbook as _reload
-        _tpl = _reload(str(get_template_path()), read_only=True)
-        _order = _tpl.sheetnames
-        _by_title = {ws.title: ws for ws in wb._sheets}
-        wb._sheets = [_by_title[t] for t in _order if t in _by_title]
-    except Exception:
-        pass  # 重排失败则维持当前顺序，不影响文件生成
+    wb = await build_budget_workbook(db, session)
 
     bio = BytesIO()
     wb.save(bio)
