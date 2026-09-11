@@ -5,12 +5,9 @@
 
 注：本模块内抛 HTTPException 与 services/auth.py 的既有做法一致，路由层无需再包一层转换。
 """
-from __future__ import annotations
-
-import logging
 
 from fastapi import HTTPException
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,8 +16,6 @@ from app.models import (
     BudgetEquipmentEntry,
     BudgetMaterialEntry,
 )
-
-logger = logging.getLogger(__name__)
 
 
 async def has_budget_entries(db: AsyncSession, session_id: int) -> bool:
