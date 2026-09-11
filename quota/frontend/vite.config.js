@@ -22,26 +22,6 @@ export default defineConfig({
       'antd',
       '@ant-design/icons',
       'axios',
-      '@univerjs/presets',
-      '@univerjs/core',
-      '@univerjs/ui',
-      '@univerjs/sheets',
-      '@univerjs/sheets-formula',
-      '@univerjs/sheets-ui',
     ],
-  },
-  build: {
-    chunkSizeWarningLimit: 1500,
-    rollupOptions: {
-      output: {
-        // Note: rolldown-vite (Vite 8) requires manualChunks to be a function;
-        // the object form is not supported and fails the production build.
-        manualChunks(id) {
-          if (id.includes('@univerjs') || id.includes('univer')) {
-            return 'univer';
-          }
-        },
-      },
-    },
   },
 })

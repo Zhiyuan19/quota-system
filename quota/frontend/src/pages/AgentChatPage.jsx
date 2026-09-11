@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Card, Button, Input, InputNumber, Upload, message, Spin, Modal,
@@ -14,7 +14,6 @@ import {
 import * as XLSX from 'xlsx';
 import api, { streamChat } from '../api';
 import { useSession } from '../context/SessionContext';
-const BudgetSheet = React.lazy(() => import('../components/UniverBudgetSheet'));
 
 const { Text, Title, Paragraph } = Typography;
 
