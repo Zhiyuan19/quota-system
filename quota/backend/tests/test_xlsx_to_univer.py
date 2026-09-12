@@ -1,9 +1,32 @@
 """openpyxl Workbook → Univer IWorkbookData 转换器测试。"""
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.styles.colors import Color
+from openpyxl.worksheet.dimensions import ColumnDimension
 
 from app.scripts.generate_budget import get_template_path
 from app.services.xlsx_to_univer import workbook_to_univer_snapshot
+
+# 一份最小但完整的 theme1.xml（clrScheme 的 12 个槽位齐全），色值与真实模板的
+# "Office 2007 - 2010" 一致，用于验证 theme/tint 解析。
+_THEME_XML = (
+    b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    b'<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="T">'
+    b'<a:themeElements><a:clrScheme name="T">'
+    b'<a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1>'
+    b'<a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>'
+    b'<a:dk2><a:srgbClr val="1F497D"/></a:dk2>'
+    b'<a:lt2><a:srgbClr val="EEECE1"/></a:lt2>'
+    b'<a:accent1><a:srgbClr val="4F81BD"/></a:accent1>'
+    b'<a:accent2><a:srgbClr val="C0504D"/></a:accent2>'
+    b'<a:accent3><a:srgbClr val="9BBB59"/></a:accent3>'
+    b'<a:accent4><a:srgbClr val="8064A2"/></a:accent4>'
+    b'<a:accent5><a:srgbClr val="4BACC6"/></a:accent5>'
+    b'<a:accent6><a:srgbClr val="F79646"/></a:accent6>'
+    b'<a:hlink><a:srgbClr val="0000FF"/></a:hlink>'
+    b'<a:folHlink><a:srgbClr val="800080"/></a:folHlink>'
+    b'</a:clrScheme></a:themeElements></a:theme>'
+)
 
 
 def _mini_wb():
@@ -25,6 +48,10 @@ def _mini_wb():
     ws.column_dimensions["B"].width = 30
     ws.row_dimensions[2].height = 28
     return wb
+
+
+def _sheet(snap, index=0):
+    return snap["sheets"][snap["sheetOrder"][index]]
 
 
 def test_snapshot_shape():
@@ -57,21 +84,172 @@ def test_merge_is_zero_based():
     assert md == [{"startRow": 0, "startColumn": 0, "endRow": 0, "endColumn": 1}]
 
 
-def test_column_width_and_row_height():
+def test_column_width_and_row_height_are_converted_to_pixels():
+    """Univer 的 w/h 是像素；openpyxl 给的是字符数与磅，必须换算。
+
+    列宽 30 字符 → 30 × 7 + 5 = 215px；行高 28pt → 28 × 4/3 = 37.33 → 37px。
+    直接透传会得到 30/28，列被压窄到 1 个字符、行高矮 25%。
+    """
     snap = workbook_to_univer_snapshot(_mini_wb())
     sid = snap["sheetOrder"][0]
-    assert snap["sheets"][sid]["columnData"][1]["w"] == 30
-    assert snap["sheets"][sid]["rowData"][1]["h"] == 28
+    assert snap["sheets"][sid]["columnData"][1]["w"] == 215
+    assert snap["sheets"][sid]["rowData"][1]["h"] == 37
 
 
 def test_styles_are_deduplicated_and_referenced():
-    snap = workbook_to_univer_snapshot(_mini_wb())
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "去重"
+    for r in range(1, 4):                     # 3 个格 = 同一套样式
+        c = ws.cell(row=r, column=1, value=r)
+        c.font = Font(bold=True, size=11)
+        c.fill = PatternFill(fill_type="solid", fgColor="FFFF00")
+    ws["B1"] = "x"
+    ws["B1"].font = Font(bold=True, size=12)  # 另一套样式
+
+    snap = workbook_to_univer_snapshot(wb)
     sid = snap["sheetOrder"][0]
-    assert snap["styles"], "应至少产生一个样式"
-    a1 = snap["sheets"][sid]["cellData"][0][0]
-    assert "s" in a1, "带样式的单元格应引用 styles key"
-    style = snap["styles"][a1["s"]]
-    assert style.get("bl") == 1, "加粗应映射为 bl=1"
+    cd = snap["sheets"][sid]["cellData"]
+
+    assert len(snap["styles"]) == 2, "同一样式必须只存一份（3 格同款 + 1 格异款）"
+    assert cd[0][0]["s"] == cd[1][0]["s"] == cd[2][0]["s"]
+    assert cd[0][1]["s"] != cd[0][0]["s"]
+
+
+def test_hidden_sheet_flag():
+    wb = Workbook()
+    ws1 = wb.active
+    ws1.title = "可见"
+    ws2 = wb.create_sheet("隐藏")
+    ws2.sheet_state = "hidden"
+    snap = workbook_to_univer_snapshot(wb)
+    by_name = {snap["sheets"][s]["name"]: snap["sheets"][s] for s in snap["sheetOrder"]}
+    assert by_name["可见"]["hidden"] == 0
+    assert by_name["隐藏"]["hidden"] == 1
+
+
+def test_hidden_row_and_column_flag():
+    """隐藏行里是有值的（且常含未替换的模板令牌），必须用 hd=1 标出。
+
+    BooleanNumber：1 = 隐藏（不要用 CommonHideTypes 的 ON=0/OFF=1 反语义）。
+    """
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "隐藏行列"
+    ws["A1"] = "x"
+    row_dim = ws.row_dimensions[2]
+    row_dim.hidden = True
+    row_dim.height = 28
+    col_dim = ws.column_dimensions["B"]
+    col_dim.hidden = True
+    col_dim.width = 10
+
+    snap = workbook_to_univer_snapshot(wb)
+    sheet = _sheet(snap)
+    assert sheet["rowData"][1]["hd"] == 1
+    assert sheet["rowData"][1]["h"] == 37
+    assert sheet["columnData"][1]["hd"] == 1
+    assert sheet["columnData"][1]["w"] == 75
+
+
+def test_theme_and_indexed_colors_resolve_to_rgb():
+    """theme 索引与 clrScheme 是奇偶交换的；tint 必须在这里解析成 rgb。
+
+    Univer 的 IColorStyle 只有 {rgb, th}，没有 tint 字段；而 Excel 的 theme 索引与
+    Univer 的 ThemeColorType 方向相反，直接塞 th 会黑白颠倒。
+    """
+    wb = Workbook()
+    wb.loaded_theme = _THEME_XML
+    ws = wb.active
+    ws.title = "主题色"
+    ws["A1"] = "灰"
+    ws["A1"].fill = PatternFill(fill_type="solid", fgColor=Color(theme=0, tint=-0.25))
+    ws["A2"] = "黑"
+    ws["A2"].fill = PatternFill(fill_type="solid", fgColor=Color(theme=1))
+    ws["A3"] = "橙"
+    ws["A3"].fill = PatternFill(fill_type="solid", fgColor=Color(indexed=47))
+    ws["A4"] = "浅灰"
+    ws["A4"].fill = PatternFill(fill_type="solid", fgColor=Color(indexed=22))
+
+    snap = workbook_to_univer_snapshot(wb)
+    cd = _sheet(snap)["cellData"]
+
+    def bg(row0):
+        return snap["styles"][cd[row0][0]["s"]]["bg"]["rgb"]
+
+    # theme=0 → clrScheme 的 lt1 = #FFFFFF；tint=-0.25 变暗：
+    # 255 × (1 - 0.25) = 191.25 → 191 = 0xBF → #BFBFBF
+    assert bg(0) == "#BFBFBF"
+    # theme=1 → dk1 = #000000（不做奇偶交换会得到 #FFFFFF，即黑白颠倒）
+    assert bg(1) == "#000000"
+    # ECMA-376 内置 indexed 调色板
+    assert bg(2) == "#FFCC99"   # indexed 47
+    assert bg(3) == "#C0C0C0"   # indexed 22
+
+
+def test_color_resolution_degrades_without_theme():
+    """取不到主题调色板时降级为「无颜色」，不能让 /preview 500。"""
+    wb = Workbook()                                   # 新建工作簿没有 loaded_theme
+    ws = wb.active
+    ws.title = "无色"
+    ws["A1"] = "x"
+    ws["A1"].fill = PatternFill(fill_type="solid", fgColor=Color(theme=3, tint=-0.25))
+
+    snap = workbook_to_univer_snapshot(wb)
+    cell = _sheet(snap)["cellData"][0][0]
+    assert cell["v"] == "x"
+    assert "bg" not in snap["styles"][cell["s"]]
+
+
+def test_styled_empty_cells_are_emitted():
+    """有样式无值的格（预留行边框、色带里的空格）必须产出，否则预览丢边框/丢色。
+
+    但"纯空白"（只挂默认字体 size=11）不能产出——实测模板有 4 万余个这种格。
+    """
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "空格"
+    ws["A1"] = "有值"
+    ws["C1"] = "边界"                     # 让 B1 落入有值范围，作为"纯空白"反例
+    ws["A2"].border = Border(bottom=Side(style="thin"))
+    ws["A3"].fill = PatternFill(fill_type="solid", fgColor="FF0000")
+    ws["A4"].alignment = Alignment(horizontal="center")
+
+    snap = workbook_to_univer_snapshot(wb)
+    cd = _sheet(snap)["cellData"]
+
+    for row0, label in ((1, "带边框"), (2, "带填充"), (3, "带对齐")):
+        assert "s" in cd[row0][0], f"{label}的空格应产出样式"
+        assert "v" not in cd[row0][0], f"{label}的空格不应有值"
+    assert 1 not in cd[0], "无任何可见样式的空白格不应产出"
+
+
+def test_column_data_cropped_to_column_count_and_skips_group_keys():
+    """越界列宽（Excel 幽灵列）永远渲染不到，属死重；分组列键无法转列号，必须跳过。"""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "裁剪"
+    ws["A1"] = "x"                                    # columnCount 由 MIN_COL_COUNT 兜底为 12
+    ws.column_dimensions["A"].width = 10
+    ws.column_dimensions["Z"].width = 20              # 第 26 列，远超 columnCount
+    ws.column_dimensions["A:C"] = ColumnDimension(ws, index="A:C")   # 分组列键
+
+    snap = workbook_to_univer_snapshot(wb)
+    sheet = _sheet(snap)
+    assert sheet["columnCount"] == 12
+    assert sheet["columnData"][0]["w"] == 75
+    assert 25 not in sheet["columnData"], "越界列宽必须裁掉"
+
+
+def test_real_template_row_count_is_faithful():
+    """rowCount 取 max(有值范围, ws.max_row, MIN_ROW_COUNT)：表一模板 125 行、有值仅到 29 行。"""
+    wb = load_workbook(str(get_template_path()), data_only=False)
+    snap = workbook_to_univer_snapshot(wb)
+    wb.close()
+    by_name = {snap["sheets"][s]["name"]: snap["sheets"][s] for s in snap["sheetOrder"]}
+    assert by_name["表一"]["rowCount"] == 125
+    assert by_name["表二"]["rowCount"] == 125
+    assert by_name["表五"]["rowCount"] == 133
 
 
 def test_real_template_converts_without_error():
@@ -83,3 +261,26 @@ def test_real_template_converts_without_error():
     assert names[0] == "下拉表单"
     assert "表三甲" in names
     assert "集成工作量细表" in names
+
+
+def test_real_template_hidden_sheets_are_flagged():
+    wb = load_workbook(str(get_template_path()), data_only=False)
+    snap = workbook_to_univer_snapshot(wb)
+    wb.close()
+    hidden = [snap["sheets"][s]["name"] for s in snap["sheetOrder"] if snap["sheets"][s]["hidden"]]
+    assert sorted(hidden) == sorted(["下拉表单", "信息填写表", "表三乙"])
+
+
+def test_real_template_values_are_json_safe():
+    """Univer CellValue 只允许 string|number|boolean；一旦上游写进 datetime/Decimal，
+    JSON 序列化会失败或静默变成文本，属难查的静默错误。"""
+    wb = load_workbook(str(get_template_path()), data_only=False)
+    snap = workbook_to_univer_snapshot(wb)
+    wb.close()
+    bad = []
+    for sid, sheet in snap["sheets"].items():
+        for row in sheet["cellData"].values():
+            for cell in row.values():
+                if "v" in cell and not isinstance(cell["v"], (str, int, float, bool)):
+                    bad.append((sheet["name"], type(cell["v"]).__name__))
+    assert not bad, f"出现不可 JSON 化的值类型: {bad[:5]}"

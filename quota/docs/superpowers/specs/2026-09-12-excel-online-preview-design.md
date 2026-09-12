@@ -159,9 +159,14 @@ Univer 的 `cellData` / `mergeData` / `columnData` / `rowData` 均使用 **0 基
 | `cell.alignment.horizontal/vertical` | `styles[sid]["ht"]` / `["vt"]` |
 | `cell.number_format` | `styles[sid]["n"] = {"pattern": "#,##0.00"}` |
 | `ws.merged_cells.ranges` | `sheets[id].mergeData = [{startRow,startColumn,endRow,endColumn}]`（0 基） |
-| `ws.column_dimensions[c].width` | `sheets[id].columnData[c0] = {"w": width}` |
-| `ws.row_dimensions[r].height` | `sheets[id].rowData[r0] = {"h": height}` |
+| `ws.column_dimensions[c].width`（**字符数**） | `sheets[id].columnData[c0] = {"w": _excel_col_width_to_px(chars)}`（**像素**：`chars*7+5`） |
+| `ws.row_dimensions[r].height`（**磅**） | `sheets[id].rowData[r0] = {"h": _excel_row_height_to_px(points)}`（**像素**：`points*4/3`） |
 | `ws.sheet_state == "hidden"` | `sheets[id].hidden = 1` |
+| 隐藏行/列（`dim.hidden`） | `rowData[r0]` / `columnData[c0]` 加 `hd = 1`（`BooleanNumber`，**`1 = 隐藏`**；不要用 `CommonHideTypes` 的 ON=0/OFF=1 反语义） |
+| `font.color` / `fill.fgColor` 为 **theme/indexed + tint** | 解析为 `rgb`：`{"cl"/"bg": {"rgb": "#RRGGBB"}}`。Univer 的 `IColorStyle` 没有 `tint` 字段，必须在这里吃掉 tint；且 **Excel 的 theme 属性索引与 Univer 的 `ThemeColorType` 方向相反**（Excel `0→lt1`、`1→dk1`，是奇偶交换），直接透传会黑白颠倒。解析失败返回 `None`，按"无颜色"降级 |
+| `ws.freeze_panes` | `sheets[id].freeze = {"xSplit", "ySplit", "startRow", "startColumn"}`（0 基；无冻结时为空对象） |
+| 有样式无值的单元格 | 也产出 `cellData` entry，但**仅限可见样式**（边框 / 填充 / 非 General 数字格式 / 非默认对齐）；纯空白（只挂默认字体）不产出，以免写入数万个无用格 |
+| `rowCount` / `columnCount` | `max(有值范围, ws.max_row/ws.max_column, MIN_ROW_COUNT/MIN_COL_COUNT)`，保住模板预留行；`columnData`/`rowData` 中越界的列/行裁剪掉 |
 | sheet 顺序 | `sheetOrder = [...]`（按模板 `sheetnames`） |
 
 > ⚠️ 字段名以**实际安装版本的类型定义**为准。Task 2（spike）与 Task 3 负责锁定 schema，不靠猜测。

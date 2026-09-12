@@ -423,79 +423,108 @@ git commit -m "refactor(budget): 抽出 build_budget_workbook 单一建表真源
 
 > **本 Task 的唯一目标：证明 Univer OSS 能在 Vite 8（rolldown）+ React 19 下渲染出中文表格。** 这里用**硬编码的小 snapshot**，不碰后端。只要画布出来，方案地基就成立。
 
-- [ ] **Step 1: 安装 Univer OSS 依赖**
+> ## ⚠️ 计划修正（2026-09-12，Task 2 实测发现）
+>
+> **原计划让 `pnpm add @univerjs/presets`，这是错的。** `@univerjs/presets@0.25.1` 的 `dependencies` 直接依赖 4 个含 Pro 的 preset（`preset-sheets-advanced` / `preset-sheets-collaboration` / `preset-docs-advanced` / `preset-docs-collaboration`），会拉进 **27 个 `@univerjs-pro/*` 包**（`pnpm-lock.yaml` 中 `@univerjs-pro` 计数 **137**），其中 `@univerjs-pro/license` **无 SPDX license 字段**。pnpm 没有机制裁剪非 optional 的传递依赖 —— 所以「装 `@univerjs/presets`」与「lockfile 里 pro 计数为 0」**不可能同时成立**。
+>
+> **修正方案：弃用 `@univerjs/presets`**，改用 `@univerjs/core` 的 `Univer` 类手写 `createUniver` 的等价实现（见下方 Step 4）。`@univerjs/presets` 只是个 1392 字节的便利包装，不承载我们要的能力；其入口只 import `@univerjs/core` + `@univerjs/core/lib/facade` + `@univerjs/themes`，并不 re-export advanced/collaboration 子路径。
+>
+> 已核实 `@univerjs/core` 与 `@univerjs/preset-sheets-core` **各自依赖树内 pro 计数均为 0**，是干净的 OSS。
+
+- [ ] **Step 1: 安装 Univer OSS 依赖（已修正）**
 
 ```bash
-cd /home/clawhelper/telechat-latest/quota/frontend && pnpm add @univerjs/presets @univerjs/preset-sheets-core @univerjs/core
+cd /home/clawhelper/telechat-latest/quota/frontend
+# 若之前误装过 presets，先移除
+pnpm remove @univerjs/presets 2>/dev/null || true
+pnpm add @univerjs/core @univerjs/preset-sheets-core
 ```
-Expected: 安装成功，`package.json` 出现 3 个新依赖
+Expected: `package.json` 只出现 **2 个** `@univerjs/*` 新依赖（无 `presets`）
 
-- [ ] **Step 2: 确认没有引入任何 Pro 包**
+- [ ] **Step 2: 确认没有引入任何 Pro 包（硬门禁，不可放宽）**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/frontend && grep -c "@univerjs-pro" pnpm-lock.yaml || echo 0
 ```
 Expected: `0`
 
-> 若不为 0：立即卸载并改用最小 Plugin 组合（`@univerjs/core` + `engine-formula` + `engine-render` + `sheets` + `sheets-ui` + `ui`），逐个确认不带 `-pro`。
+> 若不为 0：**立即停止并报告 BLOCKED**，贴出命中的包名与依赖链。不允许带着 Pro 依赖继续。
 
-- [ ] **Step 3: 记录实际导出名**
+- [ ] **Step 3: 记录实际版本**
+
+`@univerjs/*` 的 `exports` map **没有暴露 `./package.json`**，所以 `require.resolve('@univerjs/core/package.json')` 会抛 `MODULE_NOT_FOUND`。改用直读文件：
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/frontend && node -e "
-const p = require.resolve('@univerjs/presets/package.json');
-console.log('presets version:', require(p).version);
-" && node -e "
-const p = require.resolve('@univerjs/preset-sheets-core/package.json');
-console.log('preset-sheets-core version:', require(p).version);
+const fs = require('fs');
+for (const p of ['@univerjs/core', '@univerjs/preset-sheets-core']) {
+  console.log(p, JSON.parse(fs.readFileSync('node_modules/' + p + '/package.json', 'utf8')).version);
+}
 "
 ```
 Expected: 打印两个版本号。**把版本号记录到 `frontend/src/lib/univer/setup.js` 顶部注释里。**
 
 - [ ] **Step 4: 创建 `frontend/src/lib/univer/setup.js`**
 
-> 下面的 import 名基于 Univer preset 版 API。若 `pnpm dev` 报导出不存在，**以 `node_modules/@univerjs/presets/README.md` 与 `node_modules/@univerjs/preset-sheets-core/lib/types/index.d.ts` 为准**修正名字，并把修正结果写回本文件顶部注释。不要猜。
+> **本次不再"照抄"**：因弃用了 `@univerjs/presets`，下面的 `createUniverInstance` 是 `createUniver` 的**手写等价实现**（唯一需要"理解后重写"的一处）。
+>
+> **实现要求**：`createUniver` 只做 4 件事 —— `new Univer({...})` → 遍历 `presets[].plugins` 去重 → `univer.registerPlugin(ctor, options)` → `FUniver.newAPI(univer)`。所需符号**全部在 OSS**：`Univer` / `LocaleType`（`@univerjs/core`）、`FUniver`（`@univerjs/core/lib/facade`）、`UniverSheetsCorePreset`（`@univerjs/preset-sheets-core`）。已核实这 5 个 import 路径与导出名**全部正确**（逐一对照过 `node_modules` 里的 `.d.ts`），无需改名。
+>
+> **`sheetBar: { addSheetButton: false }`（隐藏"新建/删除工作表"）已从 spike 中移除** —— 属 UI 细节，未确认前会增加 spike 失败面。**记为 Task 4 遗留项**：Task 4 里再实现"禁止增删工作表"。
 
 ```js
 /**
- * Univer 实例工厂 — 单例模式，供 BudgetWorkbook 复用。
+ * Univer 实例工厂 — 供 BudgetWorkbook 复用。
  *
- * 依赖版本（pnpm add 时锁定，勿随意升级，升级需回归 Task 2 Step 6 的验收）:
- *   @univerjs/presets@<Step 3 实测>
- *   @univerjs/preset-sheets-core@<Step 3 实测>
+ * 依赖版本（pnpm add 时锁定，升级前需回归 Task 2 的验收）:
  *   @univerjs/core@<Step 3 实测>
+ *   @univerjs/preset-sheets-core@<Step 3 实测>
  *
- * 只用 OSS 包（Apache-2.0）。禁止引入 @univerjs-pro/*。
+ * ⚠️ 刻意不使用 @univerjs/presets：它直接依赖 preset-sheets-advanced /
+ *    preset-sheets-collaboration / preset-docs-advanced / preset-docs-collaboration，
+ *    会拉进 27 个 @univerjs-pro/* 包（其中 @univerjs-pro/license 无 SPDX license 字段）。
+ *    本项目只用 OSS 包，故下面是 @univerjs/presets 之 createUniver 的等价手写实现。
  */
-import { LocaleType } from '@univerjs/core';
-import { createUniver } from '@univerjs/presets';
+import { LocaleType, Univer } from '@univerjs/core';
+import { FUniver } from '@univerjs/core/lib/facade';
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
 import UniverPresetSheetsCoreZhCN from '@univerjs/preset-sheets-core/locales/zh-CN';
 import '@univerjs/preset-sheets-core/lib/index.css';
 
 /**
  * 在给定容器上创建 Univer 实例。
+ *
+ * 与 @univerjs/presets 的 createUniver 等价，但只依赖 OSS 包。
  * @param {HTMLElement} container 挂载节点（必须已有确定尺寸）
  * @param {object} snapshotUniverData IWorkbookData
  * @returns {{ univer: object, univerAPI: object }} 调用方负责在卸载时 dispose()
  */
 export function createUniverInstance(container, snapshotUniverData) {
-  const { univer, univerAPI } = createUniver({
+  const preset = UniverSheetsCorePreset({ container });
+
+  const univer = new Univer({
     locale: LocaleType.ZH_CN,
     locales: {
       [LocaleType.ZH_CN]: UniverPresetSheetsCoreZhCN,
     },
-    theme: undefined,
-    presets: [
-      UniverSheetsCorePreset({
-        container,
-        // 隐藏"新建/删除工作表"，防止用户破坏预算表结构
-        // 字段名以安装版本的 preset 选项类型为准
-        sheetBar: { addSheetButton: false },
-      }),
-    ],
   });
 
+  // IPreset.plugins 的元素是**联合类型**（见 @univerjs/preset-sheets-core/lib/types/types.d.ts:11-14）：
+  //   PluginCtor             —— 无配置的插件
+  //   [PluginCtor, options]  —— 带配置的插件
+  // 两种形态**混在同一个数组里**（实测 @0.25.1：运行时 12 项 = 4 裸 + 8 元组），
+  // 所以不能直接解构 entry。
+  // ⚠️ 若写成 `const [ctor, options] = entry;` 会在第一个裸 ctor 上抛
+  //    TypeError: entry is not iterable —— 这是已实测踩过的坑。
+  const seen = new Set();
+  for (const entry of preset.plugins) {
+    const [ctor, options] = Array.isArray(entry) ? entry : [entry, undefined];
+    if (seen.has(ctor)) continue;
+    seen.add(ctor);
+    univer.registerPlugin(ctor, options);
+  }
+
+  const univerAPI = FUniver.newAPI(univer);
   univerAPI.createWorkbook(snapshotUniverData);
 
   return { univer, univerAPI };
@@ -1033,23 +1062,44 @@ def _worksheet_to_sheet(ws: Worksheet, sheet_id: str, styles: dict, style_ids: d
         for rng in ws.merged_cells.ranges
     ]
 
-    column_data = {
-        column_index_from_string(letter) - 1: {"w": round(dim.width, 2)}
-        for letter, dim in ws.column_dimensions.items()
-        if dim.width is not None and letter.isalpha()
-    }
+    # 保真：rowCount/columnCount 取「有值范围」与模板自身维度的较大者，否则预留行会被裁掉
+    row_count = max(max_row + 1, ws.max_row or 0, MIN_ROW_COUNT)
+    column_count = max(max_col + 1, ws.max_column or 0, MIN_COL_COUNT)
 
-    row_data = {
-        idx - 1: {"h": round(dim.height, 2)}
-        for idx, dim in ws.row_dimensions.items()
-        if dim.height is not None
-    }
+    # 单位换算：Univer 的 w/h 是像素，openpyxl 是字符数与磅，必须换算后写入
+    column_data = {}
+    for letter, dim in ws.column_dimensions.items():
+        if not letter.isalpha():
+            continue                       # 分组列键（如 "A:C"）无法转列号，跳过
+        col_idx = column_index_from_string(letter) - 1
+        if not 0 <= col_idx < column_count:
+            continue                       # Excel 幽灵列：渲染不到，裁掉
+        item = {}
+        if dim.width is not None:
+            item["w"] = _excel_col_width_to_px(dim.width)     # chars → px: chars*7+5
+        if dim.hidden:
+            item["hd"] = 1                 # BooleanNumber: 1 = 隐藏
+        if item:
+            column_data[col_idx] = item
+
+    row_data = {}
+    for row_idx, dim in ws.row_dimensions.items():
+        r0 = row_idx - 1
+        if not 0 <= r0 < row_count:
+            continue
+        item = {}
+        if dim.height is not None:
+            item["h"] = _excel_row_height_to_px(dim.height)   # points → px: points*4/3
+        if dim.hidden:
+            item["hd"] = 1
+        if item:
+            row_data[r0] = item
 
     return {
         "id": sheet_id,
         "name": ws.title,
-        "rowCount": max(max_row + 1, MIN_ROW_COUNT),
-        "columnCount": max(max_col + 1, MIN_COL_COUNT),
+        "rowCount": row_count,
+        "columnCount": column_count,
         "defaultColumnWidth": DEFAULT_COL_WIDTH,
         "defaultRowHeight": DEFAULT_ROW_HEIGHT,
         "cellData": cell_data,
@@ -1092,14 +1142,14 @@ def workbook_to_univer_snapshot(wb, workbook_id: str = "quota-budget", name: str
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_xlsx_to_univer.py -q 2>&1 | tail -8
 ```
-Expected: `8 passed`
+Expected: `7 passed`（本节给出的测试文件实为 **7** 个 `test_` 函数；原写 8 个是笔误）
 
 - [ ] **Step 5: 全量测试**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `52 passed`（44 + 8）
+Expected: `51 passed`（44 + 7）
 
 - [ ] **Step 6: Commit**
 
@@ -1441,7 +1491,7 @@ Expected: `{"status":"ok"}` + 两个端口都在 LISTEN
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `52 passed`
+Expected: `51 passed`
 
 - [ ] **Step 3: 前端构建 + 确认首屏未打包 Univer**
 
@@ -1541,3 +1591,99 @@ cd /home/clawhelper/telechat-latest && git add -A quota/docs/superpowers && git 
 ## P0 结论
 
 （Task 6 Step 6 填写）
+
+---
+
+## Task 1 完成记录与审查遗留（2026-09-12）
+
+**状态：完成** —— `9d62927`（主体重构）+ `a38de36`（清理多余 import）
+
+**验收证据**
+- 搬移块 **169 / 169** 行；唯一差异 `sql_select(x)` → `select(x)`（原文件是函数内别名 `from sqlalchemy import select as sql_select`，新模块用模块级 `select`；实测 `sql_select is select` 为 `True`，行为等价）
+- 逐格对比 **`IDENTICAL`**；审查者另做 **zip 成员级逐字节对比**，仅 `docProps/core.xml` 的 `dcterms:modified` 时间戳不同（同一代码连跑两次字节数就会 ±1）
+- `44 passed`
+- spec 合规审查**两轮通过**；代码质量审查 **Approve，0 Critical**
+- 约束核对：未建分支 / 未用 worktree / 未 push；`quota/data/quota.db` 未被提交；模板 md5 未变
+
+**审查遗留项（已登记，均不阻塞 P0）**
+
+| # | 级别 | 内容 | 处理时机 |
+|---|---|---|---|
+| I1 | Important | `tests/test_budget_workbook.py` 名义上守卫 `build_budget_workbook`，实际只断言**模板文件**的 sheet 列表、**从未调用被测函数** → 捕获不到新模块的回归（sheet 重排块的 `except: pass`、表三甲/丙"无数据时仍清空数据区"分支）。根因在 **plan Step 9 给出的测试代码本身**（执行者"照抄不发挥"是当时正确做法） | 随 **Task 4** 一起改成真正调用 `build_budget_workbook`：`tests/conftest.py` 已隔离 `DATA_DIR`，`app/database.py` 有 `init_db()` / `async_session`，项目已在 `asyncio_mode = auto` 下跑；可断言 `wb.sheetnames == EXPECTED_SHEETS` 且 `wb["参数表"]["D3"].value == session.project_name` |
+| I2 | Important | `budget_workbook.py:192` 的 `from app.api.integration_workload import prefill_workload_entries` 使依赖方向倒置为 `services/ → api/`（原在 `api/` 内部时是 api→api）。今天是函数内延迟导入所以能跑，但属**潜伏 import 环** | 后续把 `prefill_workload_entries` 下沉到 service 层，api 路由与 `budget_workbook` 都从那里导入。**纯搬移契约禁止在本 PR 内改动** |
+| M1 | Minor | `build_budget_workbook` docstring 的 `session` 属性清单**列错**：多列了 `materials_raw` / `equipment_confirmed`（`equipment_confirmed` 是 `prefill_workload_entries` 自己按 session_id 从 DB 读的）。实测只访问 4 个：`id` / `equipment_budget_config` / `project_name` / `file_path`。契约不准比没有契约更糟（写 fake 的人会去补用不到的属性） | 可顺手修（1 行） |
+| M2 | Minor | `build_budget_workbook(db, session)` 的 `session` 缺类型注解。建议 `TYPE_CHECKING` 下标注 `app.agent.models.AgentSession`，**不要**为此改签名（属行为外重构） | 可选 |
+| M3 | Minor | `tests/xlsx_diff.py` docstring 只写了"对比维度"，没写**盲区**：不比对 `docProps/core.xml`（时间戳）、zip 成员顺序与元数据、**行高**、单元格样式 / 数字格式 / 边框 / 填充、defined names、`sheet_state`、打印设置、图片。注意 **Task 4 Step 6 的验收清单里恰好有"行高"一项**，而工具不比对行高 | Task 4 迭代时补声明 + 考虑加行高比对 |
+| M4 | Minor | `xlsx_diff.diff()` 用宽松相等（`if va != vb`），Python 里 `True == 1`、`False == 0` 成立 → "布尔单元格被改成数字"这类回归**看不见** | 可选加固：`type(va) is not type(vb) or va != vb`（注意别把 `1` / `1.0` 误报为差异，`NaN` 需单独处理） |
+| M5 | Minor | `xlsx_diff.py` 的 `max_report` 无法从命令行指定；`dump` / `diff` / `main` 缺类型注解 | 可选打磨 |
+| M6 | Minor | `budget_workbook.py` docstring 的"单一建表真源是架构底线"表述过于绝对：仓库里 `scripts/generate_budget.py` 的 `main()` 与 `services/budget.py` 的 `export_budget_excel()` 仍在合成工作簿（project_id 维度）。建议限定为"`/download` 与 `/preview` 的单一真源"；"供 /preview 共用"目前是前瞻表述（`/preview` 见 Task 4） | 可选 |
+| Q8 | 建议 | `download_budget` 会先 `has_budget_entries()` 再 `build_budget_workbook()`，对 `budget_entries` 查两次。**判定为建议而非缺陷**：它是 spec §6.3"`/preview` 需回 404"的直接支撑；`has_budget_entries` 走 `id` + `limit(1)` 命中索引，成本可忽略；成功路径 +1 次、**空数据路径反而 −2 次**；现在改会破坏本次等价性验证 | 不处理 |
+
+**明确不做**：不为 I2 / Q8 在本 PR 内改动搬移块或改签名 —— 本 PR 最有价值的资产就是那份"169 行逐行可验证"的等价性证据，任何"顺手优化"都会销毁它。`build_budget_workbook` 内部（表四 / 表三甲丙 / 集成工作量 / 表五 D21 四段）确有天然抽取点，但**等 `/preview` 落地并被验证之后**，再用本 PR 刚建好的 `xlsx_diff` 当安全网去拆。
+
+**顺带修正 plan 自身缺陷**：Task 1 Step 2 的 `xlsx_diff.py` 代码块已按交付内容为准；Task 0 Step 1 的分支步骤已标记取消（用户拒绝建分支）；控制器在 Task 1 派发脚本里给的 `sed -n '84,252p'` 行号在清理 5 行后失效（实际块边界变为 `79,247`）—— 后续任务引用行号时**必须自行定位，不要沿用硬编码行号**。
+
+---
+
+## Task 2 完成记录与审查遗留（2026-09-12）
+
+**状态：完成** —— `6840bd3`（Univer OSS spike）
+
+**验收证据**
+- `@univerjs-pro` 计数 **0**（门禁通过）；`package.json` 只有 `@univerjs/core` + `@univerjs/preset-sheets-core`，**无 `presets`**
+- 版本：两者均 `0.25.1`
+- `vite build` ✅ 无解析错误；**`✅ Univer 未进首屏`**，隔离为独立 chunk `BudgetWorkbookPage-*.js`
+- dev server transform ✅（`setup.js` 的 4 个 import 均被重写到 `.vite/deps/`）
+- **视觉验收：用 Playwright + Chromium 无头实跑（不是推测）** —— 环境里恰好有这两个工具，推翻了"无法验证"的假设：
+  - canvas 渲染成功；中文 UI 完整（开始/公式/数据 功能区、常规、计数: 2、100%）
+  - 表格内容渲染：`序号 | TSY3-031 | 安装低端局域网交换机 (厂家直装30%) | 台 | 11`
+  - sheet 标签 `表三甲 / 表三丙` 可切换，切到表三丙正确渲染第 2 张表
+  - **生产构建 0 console error / 0 page error**
+  - **卸载验证**：3 个 canvas → 点「返回预算表编辑器」→ **0 个 canvas**；StrictMode 下每次挂载都走一遍 create→dispose→create
+  - 局限：无头软件渲染（SwiftShader WebGL），非真实 GPU 浏览器
+
+**⚠️ 已修正的 plan 缺陷（重要）**
+`IPreset.plugins` 的类型是 `Array<PluginCtor | [PluginCtor, options]>` —— **裸 ctor 与元组混在同一数组**（实测 @0.25.1：运行时 **12 项 = 4 裸 + 8 元组**；源码数组 13 项 = 5 个非数组，其中 1 个是被 preset 自身 `.filter(p => !!p)` 滤掉的三元 + 8 个元组）。plan 原模板写的 `const [ctor, options] = entry` 会在首个裸 ctor（`UniverNetworkPlugin`）上抛 `TypeError: entry is not iterable`。Step 4 已改为：
+
+```js
+const [ctor, options] = Array.isArray(entry) ? entry : [entry, undefined];
+```
+
+**⚠️ spike snapshot 自身缺陷（不影响结论，Task 4 自然消失）**
+Step 5 的 `SPIKE_SNAPSHOT` 内部矛盾：sheet1 同时设了 `mergeData`(A1:B1) 与 B1 的值 `定额编号`。合并单元格只保留左上角值 → sheet1 表头看不到 `定额编号`（sheet2 无合并、正常显示，正好反证原因）。实现者按原样实现并如实标出 —— 处理正确。
+
+**遗留**
+
+| # | 级别 | 内容 |
+|---|---|---|
+| C6 | 重要 | 预览页 chunk **5.49 MB（gzip 1.54 MB）** —— 隔离目标达成，但首屏很重。后续需做体积优化：按需引入 sheets 子包、检查 preset 是否带入了用不到的插件 |
+| C1 | 信息 | `pnpm remove @univerjs/presets` 后 `node_modules/.pnpm` 物理残留 27 个 `@univerjs-pro+*` + 22 个 `@univerjs+preset-*` 目录（`pnpm install` 不剪枝）。已核实**不可达、不在依赖图中**（`pnpm why` 返回空）、`node_modules` 被 gitignore → **不影响提交物与构建**。`rm -rf node_modules` 被 safe-delete 守卫拒绝，**决定不清理** |
+| C3 | 观察 | dev-only React 警告 `Attempted to synchronously unmount a root while React was already rendering`（Univer 在 effect cleanup 内卸载自己的 React root）。生产构建无此问题 |
+| C4 | 观察 | 新增 2 个 `'React' is defined but never used` lint 错误，属项目既有风格（`npx eslint src` 原有 98 problems / 89 errors）。按"不做计划外改动"未处理 |
+| C5 | 观察 | 冷缓存首次加载有 ~30 条 `Identifier "…" already exists` —— Vite 依赖预优化导致模块二次求值，热启动归零，生产构建无此现象 |
+
+**代码质量审查结论：Approve（0 Critical）**，但它独立读了上游源码，查出 4 条 Important。**两条必须在 Task 4 之前修**：
+
+| # | 级别 | 内容 | 处置 |
+|---|---|---|---|
+| I1 | Important | **`setup.js` 的「等价手写实现」表述不成立**。上游 `createUniver` 源码是 `new Univer({ logLevel: d.WARN, ...config, override })` —— **强制 `logLevel: WARN`**；手写版没传 → `LogLevel` 默认 `3`(INFO)，而 `@univerjs/core` 单包内有 **53 处 `.log(`** → **上游抑制的 INFO 日志会真的打到生产 console**。（验收里"0 console error"统计不到 `console.log`，所以没暴露。） | **Task 4 前修**：`new Univer({ logLevel: LogLevel.WARN, locale, locales })`；并把 docstring 从"等价"改为"只复刻本项目用到的行为；已知差异：省略 `logLevel`/`override`/`collaboration`" |
+| I3 | Important | **缺"预设契约自检"**：若上游把 `plugins` 改成对象数组/改名/返回空数组，`seen`/`registerPlugin` 不会可靠抛错 → **白画布 + 无报错**（`BudgetWorkbook.jsx` 只 `console.error`）。这正是 **Task 4 第一次喂真实 snapshot** 时的主要静默失败面 | **Task 4 前修**：加 3 行守卫 —— `plugins` 为空则 throw；`typeof ctor !== 'function'` 则 throw，附"请对照 setup.js 顶部版本号回归 Task 2 验收" |
+| I4 | Important | **全仓无 ErrorBoundary，而 `App.jsx` 是仓库第一个 `lazy()`**。React 19 下 lazy 的 promise reject 会向上冒泡**卸载整个 root** → **整站白屏**（不只是预览页）。触发条件：弱网、重新部署后旧 chunk 404。5.3MB 是仓库最大 chunk，加载窗口最长、失败概率最高 | **必须在 Task 5 把入口按钮暴露给用户之前**补最简 ErrorBoundary（约 30 行）|
+| I2 | Important | `package.json` 用 `^0.25.1`，而 `setup.js` 注释宣称"锁定"——**真正钉死版本的只有 lockfile**。手写代码复制的是上游内部实现细节（`plugins` 混类型形态、去重语义、`FUniver.newAPI`），patch 版本可静默改掉 | Task 4 前改为精确版本 `"0.25.1"`，与 I3 自检形成自动防护 |
+
+**审查者的两条重要纠正（我记错了）**：
+1. **"`sessionId` 未被使用"不成立** —— `BudgetWorkbookPage.jsx:24` 的返回按钮用了它。真正缺口是 `sessionId` **没有传给 `<BudgetWorkbook />`**，那正是 Task 4 要补的 wiring。**不要把 `:10` 当死代码删掉**（会连带弄坏返回按钮）。
+2. **"5 裸 + 7 元组"数字错误** —— 实际源码数组 13 项 = 5 非数组（含 1 个会被 preset 自身 `.filter(p => !!p)` 滤掉的三元）+ 8 元组，**运行时 12 项 = 4 裸 + 8 元组**。结论（必须用守卫）不变，但具体数字错了会误导下一个人逐项核对。→ `setup.js` 注释需更正。
+
+**体积结论（M9，审查者实测产物后给出，纠正了我的方向性误判）**：
+- ❌ **`manualChunks` 细分在这里有害无益**：5.3MB 的 `BudgetWorkbookPage-*.js` 只被这一个 lazy 路由引用，拆开只会把 1 个请求变 N 个并引入加载瀑布，总传输量不变
+- ✅ **`preset-sheets-core` 没有带入多余的 feature preset**（产物中检索 `conditional`/`find-replace`/`thread-comment` 均 0 命中）→「按需裁剪插件」已是最优，无进一步空间
+- ✅ **~70 个 locale chunk 无需处理**：来自 `engine-render` 的断词 pattern，**已是动态 import、各自独立 chunk、不在 5.3MB 内**
+- **大头全是必需品**：`engine-formula`(~2.7MB) + `engine-render`(~1.5MB) + `opentype.js`(~1MB) + `docs-ui`。要再降只能"放弃 Univer UI 只留 canvas"或"服务端出图" = 方案级变更
+- **结论：先不动，把 gzip 1.53MB 记为"已知成本"**；等 P1 出现第二个 Univer 消费方时再考虑 `manualChunks`
+
+**其他 Minor（多为 Task 4 整体重写时自然消失，仅登记）**：`BudgetWorkbook.jsx` 的 `cancelled` 守卫是死代码（`createUniverInstance` 是同步的）｜`createUniverInstance` 构造中途失败缺清理路径（Task 4 喂真实 snapshot 后概率上升）｜默认参数 `snapshot = SPIKE_SNAPSHOT` 会让"漏传"静默渲染假数据｜`export { SPIKE_SNAPSHOT }` 是死导出｜`Spin tip=` 在 antd 6.4.3 已 deprecated（`main.jsx`/`AgentChatPage` 同款，属既有风格；**Task 4 的 plan 代码块又复制了一次，复制前应统一改 `description`**）。
+
+**M8（需用户决定）**：`package-lock.json` 被 git 跟踪，但本次只更新了 `pnpm-lock.yaml`，且该 `package-lock.json` 中 `univerjs` 命中数 **= 0** → 在此目录跑 `npm ci` 会直接失败。**双锁文件是既有问题，但本次把它从"理论漂移"变成"实际不可构建"**。建议删除或 gitignore `package-lock.json`，与"前端只用 pnpm"的约束一致。
+
+> **流程层面的教训（值得记）**：本次两个真实缺陷（`Array.isArray` 守卫、`logLevel`）**都源自 plan 提供的代码块本身**，而执行者"照抄不发挥"在当时是正确的（Task 2 的验收就是逐字复现）。**plan 的代码块必须被当作"待验证的假设"而非"权威答案"** —— 派发后续任务时要明确要求执行者对照 `node_modules` 实际代码复核 plan 片段，而不是直接粘贴。
