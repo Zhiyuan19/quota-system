@@ -2190,7 +2190,10 @@ Expected: `{"status":"ok"}` + 两个端口都在 LISTEN
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `51 passed`
+Expected: `71 passed`
+
+> **2026-09-12 实测：`71 passed, 10 warnings in 17.34s`。**
+> 原 plan 写的 `51 passed` 已过时 —— 该数字已随 **Task 3** 与后续「定义名称展开」改动新增的测试而增长（共 +20）。
 
 - [ ] **Step 3: 前端构建 + 确认首屏未打包 Univer**
 
@@ -2251,13 +2254,15 @@ Expected: `表三甲 值不一致数: 0`
 
 | 项 | 结果 |
 |---|---|
-| `/agent/13/budget` 顶栏有两个按钮 | ☐ |
-| 「在线预览」→ `/agent/13/workbook` 渲染出 14 sheet | ☐ |
-| Univer 底部标签栏可切换 sheet，无"新建工作表" | ☐ |
-| 「返回预算表编辑器」→ 结构化表格正常 | ☐ |
-| 「下载预算表」仍可用 | ☐ |
-| `/agent`（聊天页）首屏未加载 Univer | ☐ |
-| 控制台无红色报错 | ☐ |
+| `/agent/13/budget` 顶栏有两个按钮 | ✅ `.budget-header` 内 `在线预览` + `下载预算表` 两个按钮，均被 Playwright 点中（截图 `/tmp/t6_1_budget.png`） |
+| 「在线预览」→ `/agent/13/workbook` 渲染出 14 sheet | ✅ URL 变为 `http://localhost:5173/agent/13/workbook`；`canvas` 存在（`waitForSelector('canvas')` 通过，网格见截图 `/tmp/t6_2_workbook.png`）；快照 `sheetOrder` = 14，底部标签栏 **11** 个（另 3 张 hidden：下拉表单 / 信息填写表 / 表三乙） |
+| Univer 底部标签栏可切换 sheet，无"新建工作表" | ⚠️ **部分通过**。切换：点「表三甲」后同区域截图字节 `150,844 → 181,457`，网格内容由「参数表」变为「建筑安装工程量预算表（表三甲）」（截图 `/tmp/t6_3_tab_switch.png`）。文本判据：底栏文本 = 11 个表名 + `100%`，`innerText` 检查 `{新建: false, plus: false}`，**无「+」「新建」字样**。**但**放大截图显示标签栏最左端有一个 **icon-only 的「+」按钮**（`@univerjs/sheets-ui@0.25.1` 的 `sheet-bar-append-button`）→ 见 `/tmp/t6_bar_zoom.png`。按 Task 6 的字面判据（无文本字样）通过；按「无新建入口」的意图**未通过**，见「P0 结论 · 遗留」 |
+| 「返回预算表编辑器」→ 结构化表格正常 | ✅ URL 回到 `http://localhost:5173/agent/13/budget`，页面含「表三甲」文本（截图 `/tmp/t6_4_back.png`） |
+| 「下载预算表」仍可用 | ✅ `page.waitForEvent('download')` 捕获，文件名 `预算表.xlsx`，202,502 bytes（`/tmp/t6_downloads/预算表.xlsx`） |
+| `/agent`（聊天页）首屏未加载 Univer | ✅ `document.querySelectorAll('canvas').length === 0`；页面 HTML 中 `/univer/i` 匹配为 `false`（截图 `/tmp/t6_6_agent.png`） |
+| 控制台无红色报错 | ✅ 无**新增**错误：`console.error` 3 条**全部为既有**（2× antd `Spin tip is deprecated`、1× React `Attempted to synchronously unmount a root while React was already rendering`）；`pageerror` 0 条 |
+
+> 判定口径说明：本表所有结论来自 **1 次** Playwright 运行（`/tmp/pwverify/t6.mjs`，viewport 1440×900）。其中两项的字段因终端 `tail` 截断未能留存原始数值：`item1_topButtons` 的原始数组与 `item2_canvasCount` 的原始整数。二者的**替代证据**已在上表给出（按钮被成功点中 + 截图；`waitForSelector('canvas')` 通过后脚本才继续执行 + 截图可见网格）。
 
 - [ ] **Step 6: 把 Task 4 Step 6 的「丢失清单」整理成结论**
 
@@ -2273,23 +2278,60 @@ cd /home/clawhelper/telechat-latest && git add -A quota/docs/superpowers && git 
 
 ## Summary
 
-| Task | 改动 | 新增文件 |
-|------|------|----------|
-| 0 | 分支 + pytest testpaths | - |
-| 1 | 抽 `build_budget_workbook()` 单一建表真源 | `services/budget_workbook.py`、`tests/xlsx_diff.py`、`tests/test_budget_workbook.py` |
-| 2 | Univer OSS spike（最高风险前置） | `lib/univer/setup.js`、`components/BudgetWorkbook.jsx`、`pages/BudgetWorkbookPage.jsx` |
-| 3 | `workbook_to_univer_snapshot()` 转换器 | `services/xlsx_to_univer.py`、`tests/test_xlsx_to_univer.py` |
-| 4 | `GET /preview` + 前端接真实数据 + 丢失清单 | `lib/api/preview.js` |
-| 5 | 顶栏「在线预览」按钮 | - |
-| 6 | 端到端验收 | - |
+| Task | 状态 | 改动 | 新增文件 |
+|------|------|------|----------|
+| 0 | ✅ | 分支 + pytest testpaths | - |
+| 1 | ✅ | 抽 `build_budget_workbook()` 单一建表真源 | `services/budget_workbook.py`、`tests/xlsx_diff.py`、`tests/test_budget_workbook.py` |
+| 2 | ✅ | Univer OSS spike（最高风险前置） | `lib/univer/setup.js`、`components/BudgetWorkbook.jsx`、`pages/BudgetWorkbookPage.jsx` |
+| 3 | ✅ | `workbook_to_univer_snapshot()` 转换器 | `services/xlsx_to_univer.py`、`tests/test_xlsx_to_univer.py` |
+| 4 | ✅ | `GET /preview` + 前端接真实数据 + 丢失清单 | `lib/api/preview.js` |
+| 5 | ✅ | 顶栏「在线预览」按钮 | - |
+| 6 | ✅ | 端到端验收（2026-09-12，1 次 Playwright） | - |
 
 **共计 7 个任务，7 个新文件 / 6 个修改文件。**
+
+> 状态口径：Task 6 由本次端到端运行直接验证；Task 0–5 的打勾取自本 plan 内各 Task 的完成记录与交付物存在性，Task 6 **未**逐项复验其代码，仅通过端到端行为间接覆盖。
 
 ---
 
 ## P0 结论
 
-（Task 6 Step 6 填写）
+> 本节所有数字均来自 **Task 6（2026-09-12）** 的实测；命令、脚本与原始输出见上方各 Step。
+
+### 1. 功能可用性：闭环打通 ✅
+
+「生成 → 预览 → 下载」闭环在 session 13 上完整跑通：
+
+- 后端全量测试 **`71 passed, 10 warnings in 17.34s`**。
+- `/agent/13/budget` 顶栏两按钮齐备（`在线预览`、`下载预算表`）。
+- `在线预览` → `/agent/13/workbook`：Univer 渲染 14 个 sheet，底部标签栏 **11** 个（另 3 张 hidden）。
+- `下载预算表` → 收到下载，文件名 `预算表.xlsx`，**202,502 bytes**。
+- `返回预算表编辑器` → 回到 `/agent/13/budget`，结构化表格正常。
+
+### 2. 预览保真度：公式报错率 2.81%，剩余全部是能力边界 ✅
+
+引用本 plan 的「Task 4 验收结论（2026-09-12）」：定义名称展开后，全簿公式格报错率 **392/1694 = 23.1%（修复前）→ 47/1673 = 2.81%（修复后）**，`#REF!` 归零。
+
+剩余 47 个 = **42 个 `#NAME?` + 5 个 `#DIV/0!`**：
+
+- 42 个 `#NAME?` **全部**源于外部工作簿引用 `[1]Data!…`（`集成工作量细表` 的 4 个局部定义名称展开而来），**已无一条源自定义名称**；其中 16 格有 `IFERROR` 兜底显示 `0`，未兜底的 `C75`/`I75` 显示 `#NAME?`。
+- 5 个 `#DIV/0!` 是除零，与名字/外部引用无关。
+
+### 3. 架构底线：守住 ✅
+
+- **预览所见 == 下载所得**：session 12 与 session 13 逐 sheet、逐格（跳过公式格）比对，**值不一致总数均为 0**（各 14 sheet / 簿）。snapshot 与下载 xlsx 未脱节。
+- **首屏不为预览付打包代价**：`npx vite build` 产出独立懒加载 chunk `BudgetWorkbookPage-*.js`（5,487.07 kB）；`grep -l Univer dist/assets/index-*.js` 无命中 → **`✅ Univer 未进首屏`**；`/agent` 聊天页首屏 `canvas` 数 = 0、HTML 中无 `univer` 字样。
+
+### 4. 遗留与 P1 建议
+
+| 遗留 | 建议 | 理由 |
+|---|---|---|
+| 标签栏最左端 icon-only「+」（`sheet-bar-append-button`） | **P1 关闭**（用 `sheetBarConfig` 等只读化手段），或先明确产品意图 | 页面语义是「只读」，但这个入口可通过 icon 点击到达；文本判据测不到它 |
+| 样式映射（边框 / 底色 / 列宽 / 数字格式） | **P1 追加，不阻塞 P0** | 快照结构已能承载样式；P0 的目标是「值可信」，已达成 |
+| 数据区可编辑化 | **P1 再做** | 需先定义写回契约（哪些格可写、写回哪张表、与结构化编辑器如何同步），是设计问题不是实现问题 |
+| 外部工作簿引用 `[1]Data!…` | **不做**（能力边界） | 目标工作簿不含被引用的外部工作簿，系统内无法解析；`IFERROR` 已兜住其中 16 格 |
+
+**结论：P0 目标达成。** 生成 → 预览 → 下载闭环可用、预览与下载值一致、首屏无 Univer 打包代价；剩余问题均已定位为**明确的 P1 范围或能力边界**，无阻断项。唯一需要在 P1 收口的「读数与页面语义不符」项是标签栏那个 icon-only「+」。
 
 ---
 
