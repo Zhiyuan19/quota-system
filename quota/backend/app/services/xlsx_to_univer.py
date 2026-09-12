@@ -352,14 +352,122 @@ def _has_visible_style(cell) -> bool:
     return False
 
 
+# 名字词边界用的"标识符字符"：中文、字母、数字、下划线、点号（名字本身可含点号），
+# 另加 $ —— $ 只出现在单元格引用里（如 $D$13），把它算作标识符字符可防止
+# 名字恰好是某个引用中段（如 D13 ⊂ $D$13）时被误替换。
+_IDENT_CHARS = "0-9A-Za-z_\u4e00-\u9fff.$"
+# 匹配定义名称时的左右边界：左侧不得是标识符字符或工作表名前缀 !（避免命中更长名字/
+# 引用的中段），右侧不得是标识符字符、!（表名前缀，如 表四设备!）或 (（函数调用，如 SUM(）。
+_DEFINED_NAME_RE_LEFT = rf"(?<![{_IDENT_CHARS}!])"
+_DEFINED_NAME_RE_RIGHT = rf"(?![{_IDENT_CHARS}!(])"
+
+
+def expand_defined_names(formula: str, name_to_ref: dict[str, str]) -> str:
+    """把公式里的 Excel 定义名称展开成 A1 引用。
+
+    为什么需要：Univer(OSS) 不解析定义名称，含名字的公式一律 #NAME?。
+    本项目的 574 个名字全是 RANGE 类型、refers_to 为纯 A1 引用，
+    故展开是确定性变换，无需 Univer 支持任何新特性。
+
+    调用方义务：只用于**快照**路径。下载的 xlsx 必须保留定义名称
+    （Excel 自己能解析），不要把本函数用到 generate_budget / budget_workbook。
+
+    关键实现点：
+    - **按名字长度降序替换** —— 有 105 个名字是其它名字的前缀
+      （如 安全生产费 ⊂ 安全生产费.公式2），顺序错了会破坏长名字
+    - 跳过双引号字符串字面量（Excel 用 "" 转义引号）
+    - 名字后紧跟 ! （工作表名前缀）或 ( （函数调用）时不替换
+    - 名字前是标识符字符 / ! / . 时不替换（避免命中长名字的中段）
+    - 中文按标识符字符处理
+    - 只展开 RANGE 类型的名字（调用方保证 name_to_ref 里只有 RANGE）；
+      FUNCTION/CONSTANT 类型的 refers_to 是公式或常量，展开成文本无意义
+
+    取舍：替换用**一次正则扫描原串**完成（不逐个名字反复改写已替换过的文本），
+    故替换结果中即使出现与名字同形的片段（如引用里的 表五）也不会被二次替换。
+    """
+    if not name_to_ref or not formula.startswith("="):
+        return formula
+
+    # 交替分支按长度降序排列：正则在同一位置优先匹配靠前的分支，
+    # 于是长名字总先于其前缀命中（如 安全生产费.公式2 先于 安全生产费）。
+    alternatives = "|".join(
+        re.escape(n) for n in sorted(name_to_ref, key=len, reverse=True) if n
+    )
+    if not alternatives:
+        return formula
+    pattern = re.compile(_DEFINED_NAME_RE_LEFT + "(" + alternatives + ")" + _DEFINED_NAME_RE_RIGHT)
+
+    # 按 " 切分：Excel 用 "" 表示字面量里的一个引号，故切分后再用 " 连接可精确还原原串
+    # （不会把引号翻倍）；奇数下标段落在字符串字面量内，跳过不替换。
+    parts = formula.split('"')
+    for i in range(0, len(parts), 2):
+        if parts[i]:
+            parts[i] = pattern.sub(lambda m: name_to_ref[m.group(1)], parts[i])
+    return '"'.join(parts)
+
+
+def _range_names_from(defined) -> dict[str, str]:
+    """openpyxl 的定义名称集合（workbook 级或 worksheet 级）→ {名字: refers_to}。
+
+    只收 RANGE 类型（refers_to 是 A1 引用或区间）；FUNCTION/CONSTANT 等类型跳过
+    （其 refers_to 是公式/常量，展开成文本无意义），type 为 ERROR 的（refers_to 是
+    破损的 #REF!）同样跳过。refers_to 的前导 "=" 去掉后再用。
+
+    健壮性：集合为 None、取不到 attr_text、attr_text 为空 → 跳过该名字，
+    保证 /preview 不因定义名称取用失败而 500。
+    """
+    result: dict[str, str] = {}
+    if not defined:
+        return result
+    try:
+        items = list(defined.items())
+    except Exception:
+        return result
+    for key, definition in items:
+        try:
+            if getattr(definition, "type", "RANGE") != "RANGE":
+                continue
+            name = getattr(definition, "name", None) or key
+            ref = getattr(definition, "attr_text", "") or ""
+            if isinstance(ref, str) and ref.startswith("="):
+                ref = ref[1:]
+            if name and ref:
+                result[name] = ref
+        except Exception:
+            continue
+    return result
+
+
+def _defined_name_map(wb: Workbook) -> dict[str, str]:
+    """工作簿级（全局，localSheetId 为 None）定义名称 → refers_to。
+
+    注意：本模板另有 15 个工作表级（localSheetId 非 None）名字，openpyxl 把它们挂在
+    各自的 Worksheet.defined_names 上，**不在** wb.defined_names 里，故还需
+    _sheet_defined_name_map 逐表补齐（见 workbook_to_univer_snapshot）。
+    """
+    return _range_names_from(getattr(wb, "defined_names", None))
+
+
+def _sheet_defined_name_map(ws: Worksheet) -> dict[str, str]:
+    """工作表级（localSheetId 指向本表）定义名称 → refers_to。"""
+    return _range_names_from(getattr(ws, "defined_names", None))
+
+
 def _worksheet_to_sheet(
-    ws: Worksheet, sheet_id: str, styles: dict, style_ids: dict, resolver: _ColorResolver
+    ws: Worksheet,
+    sheet_id: str,
+    styles: dict,
+    style_ids: dict,
+    resolver: _ColorResolver,
+    name_to_ref: dict[str, str],
 ) -> dict:
     """单个 openpyxl Worksheet → Univer IWorksheetData（Partial）。
 
     调用方义务：styles / style_ids 是工作簿级共享字典，本函数就地写入，
-    以保证样式跨 sheet 去重、id 全局唯一；resolver 由 workbook_to_univer_snapshot
-    按工作簿构造一次后传入。
+    以保证样式跨 sheet 去重、id 全局唯一；resolver 按工作簿构造一次后传入。
+    name_to_ref 是**本表生效**的定义名称映射（全局名 ∪ 本表工作表级名，同名时局部覆盖
+    全局，与 Excel 作用域一致），由 workbook_to_univer_snapshot 逐表构造，用
+    expand_defined_names 把公式里的定义名称展开成 A1 引用，弥补 Univer 不解析定义名称。
     """
     cell_data: dict = {}
     max_row = 0
@@ -378,7 +486,8 @@ def _worksheet_to_sheet(
                 max_row = max(max_row, row_idx)
                 max_col = max(max_col, col_idx)
                 if isinstance(value, str) and value.startswith("="):
-                    entry["f"] = value         # 公式单元格不写值字段
+                    # 公式单元格不写值字段；定义名称在此展开成 A1 引用
+                    entry["f"] = expand_defined_names(value, name_to_ref)
                 else:
                     entry["v"] = value
 
@@ -488,10 +597,16 @@ def workbook_to_univer_snapshot(
     sheets: dict = {}
     sheet_order: list = []
     resolver = _ColorResolver(wb)
+    # 定义名称解析按 Excel 作用域做：全局名对所有表生效，工作表级名（localSheetId）
+    # 只在自己那张表生效且覆盖同名全局名。两类都只收 RANGE 类型（见 _range_names_from）。
+    global_names = _defined_name_map(wb)
 
     for idx, ws in enumerate(wb.worksheets):
         sheet_id = f"sheet{idx + 1}"
-        sheets[sheet_id] = _worksheet_to_sheet(ws, sheet_id, styles, style_ids, resolver)
+        name_to_ref = {**global_names, **_sheet_defined_name_map(ws)}
+        sheets[sheet_id] = _worksheet_to_sheet(
+            ws, sheet_id, styles, style_ids, resolver, name_to_ref
+        )
         sheet_order.append(sheet_id)
 
     return {
