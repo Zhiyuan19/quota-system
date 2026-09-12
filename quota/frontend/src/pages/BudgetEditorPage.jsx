@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button, Space, message, Typography } from 'antd';
-import { ArrowLeftOutlined, DownloadOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, DownloadOutlined, FileExcelOutlined } from '@ant-design/icons';
 import { useParams, useNavigate } from 'react-router-dom';
 import EditableBudgetTable from '../components/EditableBudgetTable';
 import EditableMaterialTable from '../components/EditableMaterialTable';
@@ -46,9 +46,18 @@ const BudgetEditorPage = () => {
           </Button>
           <Text strong style={{ fontSize: 16 }}>预算表编辑器</Text>
         </Space>
-        <Button type="primary" icon={<DownloadOutlined />} onClick={handleDownload} size="large">
-          下载预算表
-        </Button>
+        <Space>
+          <Button
+            icon={<FileExcelOutlined />}
+            size="large"
+            onClick={() => navigate(`/agent/${sessionId}/workbook`)}
+          >
+            在线预览
+          </Button>
+          <Button type="primary" icon={<DownloadOutlined />} onClick={handleDownload} size="large">
+            下载预算表
+          </Button>
+        </Space>
       </div>
 
       {/* 4 段可编辑预算表 */}
