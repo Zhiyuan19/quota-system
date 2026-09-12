@@ -25,12 +25,21 @@ import '@univerjs/preset-sheets-core/lib/index.css';
  *   - 省略 override / collaboration 相关配置
  *   - 插件去重的键与优先级按本项目需要简化
  *   - 已显式传 logLevel=WARN（与上游一致，避免 INFO 日志打到生产 console）
+ *   - 传 footer.addSheetButtonConfig.show=false：本页是只读预览，不提供
+ *     「新建工作表」入口（上游 createUniver 默认展示该按钮）
  * @param {HTMLElement} container 挂载节点（必须已有确定尺寸）
  * @param {object} snapshotUniverData IWorkbookData
  * @returns {{ univer: object, univerAPI: object }} 调用方负责在卸载时 dispose()
  */
 export function createUniverInstance(container, snapshotUniverData) {
-  const preset = UniverSheetsCorePreset({ container });
+  // IUniverSheetsCorePresetConfig 直接 Pick 了 IUniverSheetsUIConfig 的 footer 字段，
+  // 该字段会原样传给 UniverSheetsUIPlugin（preset-sheets-core/lib/es/index.js）。
+  // 字段与语义见 @univerjs/sheets-ui/lib/types/config/config.d.ts 的
+  // IUniverSheetsUIConfig.footer.addSheetButtonConfig.show（@default true）。
+  const preset = UniverSheetsCorePreset({
+    container,
+    footer: { addSheetButtonConfig: { show: false } },
+  });
 
   const univer = new Univer({
     locale: LocaleType.ZH_CN,
