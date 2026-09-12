@@ -114,15 +114,17 @@ _THEME_SCHEME_ORDER = (
     "hlink", "folHlink",
 )
 
-# Excel 的 theme 属性索引 → clrScheme 文档顺序的下标：
-#   0→lt1(1) 1→dk1(0) 2→lt2(3) 3→dk2(2)（前两对奇偶交换）
-#   4..9→accent1..6  10→hlink  11→folHlink（一一对应）
-# 交换的存在意味着 Excel 的索引**不能**当作 Univer 的 ThemeColorType 直接用，
-# 否则 dk/lt 会对调（黑白颠倒）。
-_THEME_INDEX_TO_SCHEME_POS = {
-    0: 1, 1: 0, 2: 3, 3: 2,
-    4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10, 11: 11,
-}
+# clrScheme 名 → 文档顺序下标。
+_THEME_POS_BY_NAME = {tag: i for i, tag in enumerate(_THEME_SCHEME_ORDER)}
+
+# Excel theme 属性索引的顺序 —— 注意与 ECMA clrScheme 的文档顺序不同：前两对互换
+# （文档顺序是 dk1,lt1,dk2,lt2,...，而 Excel 的 theme="0" 指 lt1、theme="1" 指 dk1）。
+# 若不做这个交换，模板默认的黑字(theme="1")会被解析成白色 → 白底白字不可见。
+_EXCEL_THEME_ORDER = (
+    "lt1", "dk1", "lt2", "dk2",
+    "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+    "hlink", "folHlink",
+)
 
 
 def _excel_col_width_to_px(chars: float) -> int:
@@ -185,10 +187,9 @@ class _ColorResolver:
             scheme_xml = re.search(r"<a:clrScheme\b.*?</a:clrScheme>", text, re.S)
             if scheme_xml is None:
                 return None
-            pos_of = {tag: i for i, tag in enumerate(_THEME_SCHEME_ORDER)}
             colors: list[str | None] = [None] * len(_THEME_SCHEME_ORDER)
             for child in re.finditer(r"<a:(\w+)>(.*?)</a:\1>", scheme_xml.group(0), re.S):
-                pos = pos_of.get(child.group(1))
+                pos = _THEME_POS_BY_NAME.get(child.group(1))
                 if pos is None:
                     continue
                 inner = child.group(2)
@@ -204,9 +205,9 @@ class _ColorResolver:
     def _theme_color(self, index, tint) -> str | None:
         if self._scheme is None or not isinstance(index, int):
             return None
-        pos = _THEME_INDEX_TO_SCHEME_POS.get(index)
-        if pos is None:
+        if not 0 <= index < len(_EXCEL_THEME_ORDER):
             return None
+        pos = _THEME_POS_BY_NAME[_EXCEL_THEME_ORDER[index]]
         return _apply_tint(self._scheme[pos], tint or 0.0)
 
     def _indexed_color(self, index, tint) -> str | None:
@@ -227,7 +228,8 @@ class _ColorResolver:
             digits = value[-6:]  # 去掉 ARGB 的 alpha 前导
             if not _HEX6_RE.match(digits):
                 return None
-            return "#" + digits.upper()
+            digits = digits.upper()
+            return _apply_tint(digits, tint) if tint else "#" + digits
         if color_type == "theme":
             return self._theme_color(getattr(color, "theme", None), tint)
         if color_type == "indexed":
@@ -326,6 +328,8 @@ def _has_visible_style(cell) -> bool:
     必须产出 entry；但不能把所有空白的带样式格都写进去——实测模板有 4 万余个空白格只挂了
     一个默认字体 size=11.0，全写会白涨约 0.5MB。故这里只看上述四项，**刻意不看字体**：
     字号/加粗/字色在没有内容时本就不可见。
+
+    维度需与 _style_payload 保持一致（字体除外，理由见上）。
     """
     border = cell.border
     if border is not None:
@@ -403,8 +407,11 @@ def _worksheet_to_sheet(
             "endColumn": end_col,
         })
 
-    # 保真：rowCount / columnCount 取「有值范围」与模板自身维度的较大者，
-    # 否则预留行会被裁掉（表一/表二模板 125 行，有值仅到 29 行）。
+    # 取 max(有值范围, ws.max_row/max_column, MIN_*)：
+    # 模板声明的 used range 比有值范围大得多（表一/表二 max_row=125 而内容仅到 29 行，
+    # 表五 133/30）。保留 ws.max_row 是为了与 Excel 的 used range 一致——Excel 同样会
+    # 显示这些空行（仅有网格线，无边框/填充）。
+    # 代价：预览下方会出现较大空区。已在 Task 4 的验收清单里列为需目视确认项。
     row_count = max(max_row + 1, ws.max_row or 0, MIN_ROW_COUNT)
     column_count = max(max_col + 1, ws.max_column or 0, MIN_COL_COUNT)
 
@@ -453,7 +460,7 @@ def _worksheet_to_sheet(
     return {
         "id": sheet_id,
         "name": ws.title,
-        "hidden": 1 if ws.sheet_state == "hidden" else 0,
+        "hidden": 1 if ws.sheet_state in ("hidden", "veryHidden") else 0,
         "rowCount": row_count,
         "columnCount": column_count,
         "defaultColumnWidth": DEFAULT_COL_WIDTH,

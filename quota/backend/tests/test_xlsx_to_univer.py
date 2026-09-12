@@ -94,6 +94,9 @@ def test_column_width_and_row_height_are_converted_to_pixels():
     sid = snap["sheetOrder"][0]
     assert snap["sheets"][sid]["columnData"][1]["w"] == 215
     assert snap["sheets"][sid]["rowData"][1]["h"] == 37
+    assert snap["styles"][snap["sheets"][sid]["cellData"][0][0]["s"]].get("bl") == 1
+    # A1 只设了 bold，未设 size（openpyxl Font(bold=True).size is None），故不产出 fs
+    assert "fs" not in snap["styles"][snap["sheets"][sid]["cellData"][0][0]["s"]]
 
 
 def test_styles_are_deduplicated_and_referenced():
@@ -114,6 +117,7 @@ def test_styles_are_deduplicated_and_referenced():
     assert len(snap["styles"]) == 2, "同一样式必须只存一份（3 格同款 + 1 格异款）"
     assert cd[0][0]["s"] == cd[1][0]["s"] == cd[2][0]["s"]
     assert cd[0][1]["s"] != cd[0][0]["s"]
+    assert snap["styles"][cd[0][0]["s"]].get("bl") == 1
 
 
 def test_hidden_sheet_flag():
@@ -261,6 +265,20 @@ def test_real_template_converts_without_error():
     assert names[0] == "下拉表单"
     assert "表三甲" in names
     assert "集成工作量细表" in names
+
+
+def test_real_template_default_font_color_is_black():
+    """模板默认字体是 <color theme="1"/> = 黑字，把「黑字 88 : 白字 1」这一手测结论固化。
+
+    若 theme 索引不做前两对交换，theme="1" 会被解析成 #FFFFFF（白字，白底白字不可见）。
+    """
+    wb = load_workbook(str(get_template_path()), data_only=False)
+    snap = workbook_to_univer_snapshot(wb)
+    wb.close()
+    by_name = {snap["sheets"][s]["name"]: snap["sheets"][s] for s in snap["sheetOrder"]}
+    cell = by_name["参数表"]["cellData"][1][2]
+    assert cell["v"] == "建设项目名称"
+    assert snap["styles"][cell["s"]]["cl"]["rgb"] == "#000000"
 
 
 def test_real_template_hidden_sheets_are_flagged():
