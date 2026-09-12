@@ -1,4 +1,3 @@
-import React from 'react';
 import { Button, Space, Typography } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -30,7 +29,7 @@ const BudgetWorkbookPage = () => {
         </Space>
       </div>
       <div style={{ flex: 1, minHeight: 0, padding: 16 }}>
-        <BudgetWorkbook />
+        <BudgetWorkbook sessionId={Number(sessionId)} />
       </div>
     </div>
   );

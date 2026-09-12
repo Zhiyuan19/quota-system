@@ -680,6 +680,55 @@ async def download_budget(
     )
 
 
+@router.get("/sessions/{session_id}/preview")
+async def preview_budget(
+    session_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """返回预算表的 Univer snapshot，供前端在线预览（P0 只读）。
+
+    与 /download 共用 build_budget_workbook()（并同样保留文件回退），
+    以保证「预览所见 == 下载所得」。
+    """
+    from app.services.budget_workbook import build_budget_workbook, has_budget_entries
+    from app.services.xlsx_to_univer import workbook_to_univer_snapshot
+
+    # 校验 session 归属
+    sess_result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = sess_result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+
+    if not await has_budget_entries(db, session_id):
+        # 与 download_budget 保持一致：无 DB 数据时回退到磁盘上的文件
+        file_budget = UPLOAD_DIR / f"budget_{session_id}" / "预算表.xlsx"
+        if not file_budget.exists():
+            raise HTTPException(404, "该会话尚未生成预算数据")
+        from openpyxl import load_workbook
+        wb = load_workbook(str(file_budget), data_only=False)
+    else:
+        wb = await build_budget_workbook(db, session)
+
+    snapshot = workbook_to_univer_snapshot(
+        wb,
+        workbook_id=f"quota-budget-{session_id}",
+        name=f"{session.project_name or '预算表'}.xlsx",
+    )
+
+    return {
+        "snapshot": snapshot,
+        "editable": {},   # P0 只读；P1 填充 可编辑列矩阵
+        "coord_map": {},  # P0 只读；P1 填充 坐标→DB字段 映射
+        "generated_at": _to_iso(datetime.datetime.now(datetime.timezone.utc)),
+    }
+
+
 def _session_to_out(s: AgentSession) -> AgentSessionOut:
     confirmed = s.equipment_confirmed or []
     raw = s.equipment_raw or []
