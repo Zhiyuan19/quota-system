@@ -794,12 +794,34 @@ git commit -m "feat(frontend): Univer OSS spike 跑通 (路由 /agent/:id/workbo
 
 ```python
 """openpyxl Workbook → Univer IWorkbookData 转换器测试。"""
-from openpyxl import load_workbook
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.styles.colors import Color
+from openpyxl.worksheet.dimensions import ColumnDimension
 
 from app.scripts.generate_budget import get_template_path
 from app.services.xlsx_to_univer import workbook_to_univer_snapshot
+
+# 一份最小但完整的 theme1.xml（clrScheme 的 12 个槽位齐全），色值与真实模板的
+# "Office 2007 - 2010" 一致，用于验证 theme/tint 解析。
+_THEME_XML = (
+    b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    b'<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="T">'
+    b'<a:themeElements><a:clrScheme name="T">'
+    b'<a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1>'
+    b'<a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>'
+    b'<a:dk2><a:srgbClr val="1F497D"/></a:dk2>'
+    b'<a:lt2><a:srgbClr val="EEECE1"/></a:lt2>'
+    b'<a:accent1><a:srgbClr val="4F81BD"/></a:accent1>'
+    b'<a:accent2><a:srgbClr val="C0504D"/></a:accent2>'
+    b'<a:accent3><a:srgbClr val="9BBB59"/></a:accent3>'
+    b'<a:accent4><a:srgbClr val="8064A2"/></a:accent4>'
+    b'<a:accent5><a:srgbClr val="4BACC6"/></a:accent5>'
+    b'<a:accent6><a:srgbClr val="F79646"/></a:accent6>'
+    b'<a:hlink><a:srgbClr val="0000FF"/></a:hlink>'
+    b'<a:folHlink><a:srgbClr val="800080"/></a:folHlink>'
+    b'</a:clrScheme></a:themeElements></a:theme>'
+)
 
 
 def _mini_wb():
@@ -810,8 +832,8 @@ def _mini_wb():
     ws["A1"].font = Font(bold=True)
     ws["B1"] = "项目名称"
     ws["A2"] = 1
-    ws["B2"] = "TSY3-031"          # 字符串
-    ws["C2"] = "=B2"               # 公式
+    ws["B2"] = "TSY3-031"
+    ws["C2"] = "=B2"
     ws["D2"] = 11.0
     ws["D2"].number_format = "0.00"
     ws["A1"].fill = PatternFill(fill_type="solid", fgColor="FFFF00")
@@ -821,6 +843,10 @@ def _mini_wb():
     ws.column_dimensions["B"].width = 30
     ws.row_dimensions[2].height = 28
     return wb
+
+
+def _sheet(snap, index=0):
+    return snap["sheets"][snap["sheetOrder"][index]]
 
 
 def test_snapshot_shape():
@@ -853,21 +879,172 @@ def test_merge_is_zero_based():
     assert md == [{"startRow": 0, "startColumn": 0, "endRow": 0, "endColumn": 1}]
 
 
-def test_column_width_and_row_height():
+def test_column_width_and_row_height_are_converted_to_pixels():
+    """Univer 的 w/h 是像素；openpyxl 给的是字符数与磅，必须换算。
+
+    列宽 30 字符 → 30 × 7 + 5 = 215px；行高 28pt → 28 × 4/3 = 37.33 → 37px。
+    直接透传会得到 30/28，列被压窄到 1 个字符、行高矮 25%。
+    """
     snap = workbook_to_univer_snapshot(_mini_wb())
     sid = snap["sheetOrder"][0]
-    assert snap["sheets"][sid]["columnData"][1]["w"] == 30
-    assert snap["sheets"][sid]["rowData"][1]["h"] == 28
+    assert snap["sheets"][sid]["columnData"][1]["w"] == 215
+    assert snap["sheets"][sid]["rowData"][1]["h"] == 37
 
 
 def test_styles_are_deduplicated_and_referenced():
-    snap = workbook_to_univer_snapshot(_mini_wb())
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "去重"
+    for r in range(1, 4):                     # 3 个格 = 同一套样式
+        c = ws.cell(row=r, column=1, value=r)
+        c.font = Font(bold=True, size=11)
+        c.fill = PatternFill(fill_type="solid", fgColor="FFFF00")
+    ws["B1"] = "x"
+    ws["B1"].font = Font(bold=True, size=12)  # 另一套样式
+
+    snap = workbook_to_univer_snapshot(wb)
     sid = snap["sheetOrder"][0]
-    assert snap["styles"], "应至少产生一个样式"
-    a1 = snap["sheets"][sid]["cellData"][0][0]
-    assert "s" in a1, "带样式的单元格应引用 styles key"
-    style = snap["styles"][a1["s"]]
-    assert style.get("bl") == 1, "加粗应映射为 bl=1"
+    cd = snap["sheets"][sid]["cellData"]
+
+    assert len(snap["styles"]) == 2, "同一样式必须只存一份（3 格同款 + 1 格异款）"
+    assert cd[0][0]["s"] == cd[1][0]["s"] == cd[2][0]["s"]
+    assert cd[0][1]["s"] != cd[0][0]["s"]
+
+
+def test_hidden_sheet_flag():
+    wb = Workbook()
+    ws1 = wb.active
+    ws1.title = "可见"
+    ws2 = wb.create_sheet("隐藏")
+    ws2.sheet_state = "hidden"
+    snap = workbook_to_univer_snapshot(wb)
+    by_name = {snap["sheets"][s]["name"]: snap["sheets"][s] for s in snap["sheetOrder"]}
+    assert by_name["可见"]["hidden"] == 0
+    assert by_name["隐藏"]["hidden"] == 1
+
+
+def test_hidden_row_and_column_flag():
+    """隐藏行里是有值的（且常含未替换的模板令牌），必须用 hd=1 标出。
+
+    BooleanNumber：1 = 隐藏（不要用 CommonHideTypes 的 ON=0/OFF=1 反语义）。
+    """
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "隐藏行列"
+    ws["A1"] = "x"
+    row_dim = ws.row_dimensions[2]
+    row_dim.hidden = True
+    row_dim.height = 28
+    col_dim = ws.column_dimensions["B"]
+    col_dim.hidden = True
+    col_dim.width = 10
+
+    snap = workbook_to_univer_snapshot(wb)
+    sheet = _sheet(snap)
+    assert sheet["rowData"][1]["hd"] == 1
+    assert sheet["rowData"][1]["h"] == 37
+    assert sheet["columnData"][1]["hd"] == 1
+    assert sheet["columnData"][1]["w"] == 75
+
+
+def test_theme_and_indexed_colors_resolve_to_rgb():
+    """theme 索引与 clrScheme 是奇偶交换的；tint 必须在这里解析成 rgb。
+
+    Univer 的 IColorStyle 只有 {rgb, th}，没有 tint 字段；而 Excel 的 theme 索引与
+    Univer 的 ThemeColorType 方向相反，直接塞 th 会黑白颠倒。
+    """
+    wb = Workbook()
+    wb.loaded_theme = _THEME_XML
+    ws = wb.active
+    ws.title = "主题色"
+    ws["A1"] = "灰"
+    ws["A1"].fill = PatternFill(fill_type="solid", fgColor=Color(theme=0, tint=-0.25))
+    ws["A2"] = "黑"
+    ws["A2"].fill = PatternFill(fill_type="solid", fgColor=Color(theme=1))
+    ws["A3"] = "橙"
+    ws["A3"].fill = PatternFill(fill_type="solid", fgColor=Color(indexed=47))
+    ws["A4"] = "浅灰"
+    ws["A4"].fill = PatternFill(fill_type="solid", fgColor=Color(indexed=22))
+
+    snap = workbook_to_univer_snapshot(wb)
+    cd = _sheet(snap)["cellData"]
+
+    def bg(row0):
+        return snap["styles"][cd[row0][0]["s"]]["bg"]["rgb"]
+
+    # theme=0 → clrScheme 的 lt1 = #FFFFFF；tint=-0.25 变暗：
+    # 255 × (1 - 0.25) = 191.25 → 191 = 0xBF → #BFBFBF
+    assert bg(0) == "#BFBFBF"
+    # theme=1 → dk1 = #000000（不做奇偶交换会得到 #FFFFFF，即黑白颠倒）
+    assert bg(1) == "#000000"
+    # ECMA-376 内置 indexed 调色板
+    assert bg(2) == "#FFCC99"   # indexed 47
+    assert bg(3) == "#C0C0C0"   # indexed 22
+
+
+def test_color_resolution_degrades_without_theme():
+    """取不到主题调色板时降级为「无颜色」，不能让 /preview 500。"""
+    wb = Workbook()                                   # 新建工作簿没有 loaded_theme
+    ws = wb.active
+    ws.title = "无色"
+    ws["A1"] = "x"
+    ws["A1"].fill = PatternFill(fill_type="solid", fgColor=Color(theme=3, tint=-0.25))
+
+    snap = workbook_to_univer_snapshot(wb)
+    cell = _sheet(snap)["cellData"][0][0]
+    assert cell["v"] == "x"
+    assert "bg" not in snap["styles"][cell["s"]]
+
+
+def test_styled_empty_cells_are_emitted():
+    """有样式无值的格（预留行边框、色带里的空格）必须产出，否则预览丢边框/丢色。
+
+    但"纯空白"（只挂默认字体 size=11）不能产出——实测模板有 4 万余个这种格。
+    """
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "空格"
+    ws["A1"] = "有值"
+    ws["C1"] = "边界"                     # 让 B1 落入有值范围，作为"纯空白"反例
+    ws["A2"].border = Border(bottom=Side(style="thin"))
+    ws["A3"].fill = PatternFill(fill_type="solid", fgColor="FF0000")
+    ws["A4"].alignment = Alignment(horizontal="center")
+
+    snap = workbook_to_univer_snapshot(wb)
+    cd = _sheet(snap)["cellData"]
+
+    for row0, label in ((1, "带边框"), (2, "带填充"), (3, "带对齐")):
+        assert "s" in cd[row0][0], f"{label}的空格应产出样式"
+        assert "v" not in cd[row0][0], f"{label}的空格不应有值"
+    assert 1 not in cd[0], "无任何可见样式的空白格不应产出"
+
+
+def test_column_data_cropped_to_column_count_and_skips_group_keys():
+    """越界列宽（Excel 幽灵列）永远渲染不到，属死重；分组列键无法转列号，必须跳过。"""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "裁剪"
+    ws["A1"] = "x"                                    # columnCount 由 MIN_COL_COUNT 兜底为 12
+    ws.column_dimensions["A"].width = 10
+    ws.column_dimensions["Z"].width = 20              # 第 26 列，远超 columnCount
+    ws.column_dimensions["A:C"] = ColumnDimension(ws, index="A:C")   # 分组列键
+
+    snap = workbook_to_univer_snapshot(wb)
+    sheet = _sheet(snap)
+    assert sheet["columnCount"] == 12
+    assert sheet["columnData"][0]["w"] == 75
+    assert 25 not in sheet["columnData"], "越界列宽必须裁掉"
+
+
+def test_real_template_row_count_is_faithful():
+    """rowCount 取 max(有值范围, ws.max_row, MIN_ROW_COUNT)：表一模板 125 行、有值仅到 29 行。"""
+    wb = load_workbook(str(get_template_path()), data_only=False)
+    snap = workbook_to_univer_snapshot(wb)
+    wb.close()
+    by_name = {snap["sheets"][s]["name"]: snap["sheets"][s] for s in snap["sheetOrder"]}
+    assert by_name["表一"]["rowCount"] == 125
+    assert by_name["表二"]["rowCount"] == 125
+    assert by_name["表五"]["rowCount"] == 133
 
 
 def test_real_template_converts_without_error():
@@ -879,6 +1056,29 @@ def test_real_template_converts_without_error():
     assert names[0] == "下拉表单"
     assert "表三甲" in names
     assert "集成工作量细表" in names
+
+
+def test_real_template_hidden_sheets_are_flagged():
+    wb = load_workbook(str(get_template_path()), data_only=False)
+    snap = workbook_to_univer_snapshot(wb)
+    wb.close()
+    hidden = [snap["sheets"][s]["name"] for s in snap["sheetOrder"] if snap["sheets"][s]["hidden"]]
+    assert sorted(hidden) == sorted(["下拉表单", "信息填写表", "表三乙"])
+
+
+def test_real_template_values_are_json_safe():
+    """Univer CellValue 只允许 string|number|boolean；一旦上游写进 datetime/Decimal，
+    JSON 序列化会失败或静默变成文本，属难查的静默错误。"""
+    wb = load_workbook(str(get_template_path()), data_only=False)
+    snap = workbook_to_univer_snapshot(wb)
+    wb.close()
+    bad = []
+    for sid, sheet in snap["sheets"].items():
+        for row in sheet["cellData"].values():
+            for cell in row.values():
+                if "v" in cell and not isinstance(cell["v"], (str, int, float, bool)):
+                    bad.append((sheet["name"], type(cell["v"]).__name__))
+    assert not bad, f"出现不可 JSON 化的值类型: {bad[:5]}"
 ```
 
 - [ ] **Step 2: 运行测试确认失败**
@@ -896,14 +1096,42 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'app.services.xlsx_to_u
 """openpyxl Workbook → Univer IWorkbookData
 
 Univer 只用 OSS 版（Apache-2.0）；其 xlsx 导入导出属 Pro，本项目不需要——
-读写两侧都由本模块与 openpyxl 承担。
+读写两侧都由本模块与 openpyxl 承担。后端合成工作簿后转成 IWorkbookData JSON
+交给前端 Univer 渲染，避免在浏览器里再解析一次 xlsx。
 
 索引基准转换：openpyxl 1 基 → Univer 0 基（cellData / mergeData / columnData / rowData）
+
+字段名严格对照 @univerjs/core 0.25.1 的类型定义书写，不凭记忆：
+  - IWorkbookData / IWorksheetData / ICellData / IRange / IRowData / IColumnData:
+    node_modules/@univerjs/core/lib/types/sheets/typedef.d.ts
+  - IStyleData / IStyleBase / IColorStyle / IBorderData / IBorderStyleData:
+    node_modules/@univerjs/core/lib/types/types/interfaces/i-style-data.d.ts
+  - 对齐/换行/边框等枚举:
+    node_modules/@univerjs/core/lib/types/types/enum/{text-style,border-style-types}.d.ts
+要点：cellData 是「行→列→单元格」两级键对象（非二维数组）；值/公式用 v/f 互斥；
+合并用 startRow/startColumn/endRow/endColumn；尺寸用 w/h；样式缩写 bl/it/fs/cl/bg/bd/ht/vt/tb/n。
+
+单位换算：Univer 的 columnData[].w / rowData[].h 是**像素**，而 openpyxl 的
+column_dimensions[].width 是「字符数」、row_dimensions[].height 是「磅」（point）。
+直接透传会把 5 字符宽的列压成 5px（"序号" 被裁），行高平均矮 25%。故一律经
+_excel_col_width_to_px / _excel_row_height_to_px 换算。
+
+颜色：Univer 的 IColorStyle 只有 {rgb, th}，**没有 tint 字段**；且 Excel 的 theme 属性索引
+与 Univer 的 ThemeColorType 枚举方向相反，直接把 Excel 的索引塞进 th 会黑白颠倒。因此
+theme / indexed 颜色一律在这里解析成 rgb（见 _ColorResolver），解析失败返回 None 回落
+Univer 默认，不影响 /preview 可用性。
+
+已知偏离（有意不实现的字段）：
+  - `tabColor` 不输出：模板当前 14 张表均无标签色，Univer 侧留空即默认行为。
+  - `zoomRatio` 不输出：该字段在 @univerjs/core 0.25.1 已标注 `@deprecated`，输出无意义。
+日后模板若真需要还原这两项，再按同版类型定义补。
 """
 from __future__ import annotations
 
+import json
 import re
 
+from openpyxl import Workbook
 from openpyxl.utils import column_index_from_string
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -915,7 +1143,191 @@ DEFAULT_ROW_HEIGHT = 24
 MIN_ROW_COUNT = 30
 MIN_COL_COUNT = 12
 
+# 顶层 IWorkbookData 的必填项（@univerjs/core 0.25.1 起为 required）。
+# 取值与 Univer 自身 getEmptySnapshot() 一致：appVersion = 包版本，locale = zhCN。
+UNIVER_APP_VERSION = "0.25.1"
+UNIVER_LOCALE = "zhCN"
+
 _COORD_RE = re.compile(r"^([A-Z]+)(\d+)$")
+_HEX6_RE = re.compile(r"^[0-9A-Fa-f]{6}$")
+
+# 对齐枚举：openpyxl 为字符串，Univer 为数字
+# （HorizontalAlign: LEFT=1 CENTER=2 RIGHT=3 JUSTIFIED=4 BOTH=5 DISTRIBUTED=6）
+_H_ALIGN = {
+    "left": 1,
+    "center": 2,
+    "right": 3,
+    "justify": 4,
+    "centerContinuous": 5,
+    "distributed": 6,
+}
+# （VerticalAlign: TOP=1 MIDDLE=2 BOTTOM=3）
+_V_ALIGN = {"top": 1, "center": 2, "bottom": 3}
+# （WrapStrategy.WRAP）
+_WRAP = 3
+
+# 边框线型：openpyxl 字符串 → BorderStyleTypes 数字枚举
+# （NONE=0 THIN=1 HAIR=2 DOTTED=3 DASHED=4 DASH_DOT=5 DASH_DOT_DOT=6 DOUBLE=7
+#   MEDIUM=8 MEDIUM_DASHED=9 MEDIUM_DASH_DOT=10 MEDIUM_DASH_DOT_DOT=11
+#   SLANT_DASH_DOT=12 THICK=13）
+_BORDER_STYLE = {
+    "thin": 1,
+    "hair": 2,
+    "dotted": 3,
+    "dashed": 4,
+    "dashDot": 5,
+    "dashDotDot": 6,
+    "double": 7,
+    "medium": 8,
+    "mediumDashed": 9,
+    "mediumDashDot": 10,
+    "mediumDashDotDot": 11,
+    "slantDashDot": 12,
+    "thick": 13,
+}
+
+# IBorderData 的四条边：openpyxl 属性名 → Univer 缩写键
+_BORDER_SIDES = (("left", "l"), ("right", "r"), ("top", "t"), ("bottom", "b"))
+
+# ECMA-376 内置 indexed 调色板（索引 0-63）。索引 64/65 是「系统前景/背景色」，
+# 不是固定色值，本模块诚实返回 None（降级 Univer 默认），不猜。
+_INDEXED_PALETTE: tuple[str, ...] = (
+    "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF",
+    "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF",
+    "800000", "008000", "000080", "808000", "800080", "008080", "C0C0C0", "808080",
+    "9999FF", "993366", "FFFFCC", "CCFFFF", "660066", "FF8080", "0066CC", "CCCCFF",
+    "000080", "FF00FF", "FFFF00", "00FFFF", "800080", "800000", "008080", "0000FF",
+    "00CCFF", "CCFFFF", "CCFFCC", "FFFF99", "99CCFF", "FF99CC", "CC99FF", "FFCC99",
+    "3366FF", "33CCCC", "99CC00", "FFCC00", "FF9900", "FF6600", "666699", "969696",
+    "003366", "339966", "003300", "333300", "993300", "993366", "333399", "333333",
+)
+
+# theme1.xml 里 <a:clrScheme> 子元素的**文档顺序**。
+_THEME_SCHEME_ORDER = (
+    "dk1", "lt1", "dk2", "lt2",
+    "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+    "hlink", "folHlink",
+)
+
+# Excel 的 theme 属性索引 → clrScheme 文档顺序的下标：
+#   0→lt1(1) 1→dk1(0) 2→lt2(3) 3→dk2(2)（前两对奇偶交换）
+#   4..9→accent1..6  10→hlink  11→folHlink（一一对应）
+# 交换的存在意味着 Excel 的索引**不能**当作 Univer 的 ThemeColorType 直接用，
+# 否则 dk/lt 会对调（黑白颠倒）。
+_THEME_INDEX_TO_SCHEME_POS = {
+    0: 1, 1: 0, 2: 3, 3: 2,
+    4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10, 11: 11,
+}
+
+
+def _excel_col_width_to_px(chars: float) -> int:
+    """Excel 列宽单位是"字符数"，Univer 的 w 是像素。
+
+    MDW(最大数字宽度) ≈ 7px（Calibri/宋体 11pt），另加 5px 单元格内边距。
+    """
+    return int(round(chars * 7 + 5))
+
+
+def _excel_row_height_to_px(points: float) -> int:
+    """Excel 行高单位是磅(point)，Univer 的 h 是像素。96dpi / 72pt = 4/3。"""
+    return int(round(points * 4 / 3))
+
+
+def _apply_tint(hex_rgb: str, tint: float) -> str:
+    """对 #RRGGBB 应用 Excel 语义的 tint（分量按 0-255 计算）。
+
+    tint < 0 变暗：c * (1 + tint)
+    tint > 0 变亮：c + (255 - c) * tint
+    tint == 0 原色
+    """
+    r = int(hex_rgb[0:2], 16)
+    g = int(hex_rgb[2:4], 16)
+    b = int(hex_rgb[4:6], 16)
+    if tint:
+        if tint < 0:
+            r, g, b = (c * (1 + tint) for c in (r, g, b))
+        else:
+            r, g, b = (c + (255 - c) * tint for c in (r, g, b))
+        r, g, b = (max(0, min(255, int(round(c)))) for c in (r, g, b))
+    return "#%02X%02X%02X" % (r, g, b)
+
+
+class _ColorResolver:
+    """把 openpyxl 的 Color 解析成 Univer IColorStyle.rgb（'#RRGGBB'）。
+
+    Univer 的 IColorStyle 只有 {rgb, th} 且没有 tint 字段，所以 theme/indexed 颜色必须在
+    后端解析成 rgb 再交给前端。需要工作簿的 theme1.xml（wb.loaded_theme），故按工作簿
+    构造一次、在整次转换里复用。
+
+    任何解析失败（theme 缺失/残缺、indexed 越界或属系统色、色值非法）一律返回 None，
+    由调用方按"无颜色"处理，保证 /preview 不会因为颜色解析而 500。
+    """
+
+    def __init__(self, wb: Workbook):
+        self._scheme = self._parse_theme(getattr(wb, "loaded_theme", None))
+
+    @staticmethod
+    def _parse_theme(theme_xml) -> list[str] | None:
+        """从 theme1.xml 取出 clrScheme 的 12 个色值（按文档顺序）。
+
+        每个子元素取 <a:srgbClr val="..."/> 的 val，或 <a:sysClr lastClr="..."/> 的 lastClr。
+        调色板不完整（任一槽位缺失）即整体判定解析失败，返回 None。
+        """
+        if not theme_xml:
+            return None
+        try:
+            text = theme_xml.decode("utf-8", "replace") if isinstance(theme_xml, bytes) else theme_xml
+            scheme_xml = re.search(r"<a:clrScheme\b.*?</a:clrScheme>", text, re.S)
+            if scheme_xml is None:
+                return None
+            pos_of = {tag: i for i, tag in enumerate(_THEME_SCHEME_ORDER)}
+            colors: list[str | None] = [None] * len(_THEME_SCHEME_ORDER)
+            for child in re.finditer(r"<a:(\w+)>(.*?)</a:\1>", scheme_xml.group(0), re.S):
+                pos = pos_of.get(child.group(1))
+                if pos is None:
+                    continue
+                inner = child.group(2)
+                hit = re.search(r'srgbClr[^>]*\bval="([0-9A-Fa-f]{6})"', inner)
+                if hit is None:
+                    hit = re.search(r'sysClr[^>]*\blastClr="([0-9A-Fa-f]{6})"', inner)
+                if hit is not None:
+                    colors[pos] = hit.group(1)
+            return colors if all(c is not None for c in colors) else None
+        except Exception:
+            return None
+
+    def _theme_color(self, index, tint) -> str | None:
+        if self._scheme is None or not isinstance(index, int):
+            return None
+        pos = _THEME_INDEX_TO_SCHEME_POS.get(index)
+        if pos is None:
+            return None
+        return _apply_tint(self._scheme[pos], tint or 0.0)
+
+    def _indexed_color(self, index, tint) -> str | None:
+        if not isinstance(index, int) or not 0 <= index < len(_INDEXED_PALETTE):
+            return None
+        return _apply_tint(_INDEXED_PALETTE[index], tint or 0.0)
+
+    def resolve(self, color) -> str | None:
+        """openpyxl Color → '#RRGGBB'；无颜色或无法解析时返回 None。"""
+        if color is None:
+            return None
+        color_type = getattr(color, "type", None)
+        tint = getattr(color, "tint", 0.0)
+        if color_type == "rgb":
+            value = getattr(color, "rgb", None)
+            if not isinstance(value, str):
+                return None
+            digits = value[-6:]  # 去掉 ARGB 的 alpha 前导
+            if not _HEX6_RE.match(digits):
+                return None
+            return "#" + digits.upper()
+        if color_type == "theme":
+            return self._theme_color(getattr(color, "theme", None), tint)
+        if color_type == "indexed":
+            return self._indexed_color(getattr(color, "indexed", None), tint)
+        return None
 
 
 def _split_coord(coord: str) -> tuple[int, int]:
@@ -927,210 +1339,254 @@ def _split_coord(coord: str) -> tuple[int, int]:
     return int(row_digits) - 1, column_index_from_string(col_letters) - 1
 
 
-def _style_key(cell) -> str | None:
-    """把 openpyxl 单元格样式压成一个可复用的 key。无样式返回 None。"""
-    parts: list[str] = []
+def _style_payload(cell, resolver: _ColorResolver) -> dict:
+    """openpyxl 单元格样式 → Univer IStyleData。
+
+    只转换 Univer OSS 能表达的维度：加粗、斜体、字号、字色、填充色、四边边框、
+    水平/垂直对齐、自动换行、数字格式。
+
+    注意：本函数对未显式设置样式的单元格通常也返回非空 dict —— openpyxl 对它们同样
+    返回默认字体（约 11pt），于是 ``fs`` 总会出现。取舍：这里**有意不做**「默认样式不写
+    s」的优化，判定"工作簿默认字体"需读 styles.xml 的 cellStyleXfs，误判会让整表掉字体，
+    收益（约 14% payload）远小于风险。
+    """
+    style: dict = {}
 
     font = cell.font
     if font is not None:
         if font.bold:
-            parts.append("bl")
+            style["bl"] = 1
         if font.italic:
-            parts.append("it")
-        if font.size is not None:
-            parts.append(f"fs{font.size}")
-        color = getattr(font.color, "rgb", None)
-        if isinstance(color, str) and color and color not in ("00000000",):
-            parts.append(f"cl{color}")
+            style["it"] = 1
+        if font.size:
+            style["fs"] = font.size
+        font_rgb = resolver.resolve(font.color)
+        if font_rgb:
+            style["cl"] = {"rgb": font_rgb}
 
     fill = cell.fill
-    if fill is not None and getattr(fill, "fill_type", None) == "solid":
-        fg = getattr(fill.fgColor, "rgb", None)
-        if isinstance(fg, str) and fg and fg != "00000000":
-            parts.append(f"bg{fg}")
-
-    border = cell.border
-    if border is not None:
-        for side_name in ("left", "right", "top", "bottom"):
-            side = getattr(border, side_name, None)
-            if side is not None and side.style:
-                parts.append(f"bd{side_name}")
-
-    alignment = cell.alignment
-    if alignment is not None:
-        if alignment.horizontal:
-            parts.append(f"ht{alignment.horizontal}")
-        if alignment.vertical:
-            parts.append(f"vt{alignment.vertical}")
-        if alignment.wrap_text:
-            parts.append("tb")
-
-    nf = cell.number_format
-    if nf and nf != "General":
-        parts.append(f"n{nf}")
-
-    return "|".join(parts) if parts else None
-
-
-def _style_payload(cell) -> dict:
-    """把 openpyxl 样式转成 Univer IStyleData。"""
-    out: dict = {}
-
-    font = cell.font
-    if font is not None:
-        if font.bold:
-            out["bl"] = 1
-        if font.italic:
-            out["it"] = 1
-        if font.size is not None:
-            out["fs"] = font.size
-        color = getattr(font.color, "rgb", None)
-        if isinstance(color, str) and color and color != "00000000":
-            out["cl"] = {"rgb": f"#{color[-6:]}"}
-
-    fill = cell.fill
-    if fill is not None and getattr(fill, "fill_type", None) == "solid":
-        fg = getattr(fill.fgColor, "rgb", None)
-        if isinstance(fg, str) and fg and fg != "00000000":
-            out["bg"] = {"rgb": f"#{fg[-6:]}"}
+    if fill is not None and fill.fill_type == "solid":
+        bg_rgb = resolver.resolve(fill.fgColor)
+        if bg_rgb:
+            style["bg"] = {"rgb": bg_rgb}
 
     border = cell.border
     if border is not None:
         bd: dict = {}
-        for side_name, key in (("top", "t"), ("bottom", "b"), ("left", "l"), ("right", "r")):
-            side = getattr(border, side_name, None)
-            if side is not None and side.style:
-                bd[key] = {"s": 1}
+        for attr, key in _BORDER_SIDES:
+            side = getattr(border, attr, None)
+            if side is None or not side.style:
+                continue
+            style_code = _BORDER_STYLE.get(side.style)
+            if style_code is None:
+                continue
+            bd[key] = {"s": style_code, "cl": {"rgb": resolver.resolve(side.color) or "#000000"}}
         if bd:
-            out["bd"] = bd
+            style["bd"] = bd
 
-    alignment = cell.alignment
-    if alignment is not None:
-        if alignment.horizontal:
-            out["ht"] = {"center": 2, "right": 3, "left": 1}.get(alignment.horizontal, 1)
-        if alignment.vertical:
-            out["vt"] = {"center": 2, "top": 1, "bottom": 3}.get(alignment.vertical, 2)
-        if alignment.wrap_text:
-            out["tb"] = 1
+    align = cell.alignment
+    if align is not None:
+        ht = _H_ALIGN.get(align.horizontal) if align.horizontal else None
+        if ht is not None:
+            style["ht"] = ht
+        vt = _V_ALIGN.get(align.vertical) if align.vertical else None
+        if vt is not None:
+            style["vt"] = vt
+        if align.wrap_text:
+            style["tb"] = _WRAP
 
-    nf = cell.number_format
-    if nf and nf != "General":
-        out["n"] = {"pattern": nf}
+    if cell.number_format and cell.number_format != "General":
+        style["n"] = {"pattern": cell.number_format}
 
-    return out
+    return style
 
 
-def _worksheet_to_sheet(ws: Worksheet, sheet_id: str, styles: dict, style_ids: dict) -> dict:
-    """单个 worksheet → Univer sheet 数据。"""
+def _style_key_and_payload(cell, resolver: _ColorResolver) -> tuple[str | None, dict]:
+    """一次算出单元格样式的 (内容指纹 key, payload)。
+
+    以 _style_payload 的规范化 JSON 作 key，使同一样式在工作簿内只存一份，供顶层
+    styles 复引用（Univer 的 styles 是工作簿级，非单 sheet 级）。无有效样式时 key 为 None。
+    payload 一并返回，避免对新样式重复计算两遍。
+    """
+    payload = _style_payload(cell, resolver)
+    if not payload:
+        return None, {}
+    return json.dumps(payload, sort_keys=True), payload
+
+
+def _has_visible_style(cell) -> bool:
+    """单元格是否携带「可见样式」：边框 / 填充 / 非 General 数字格式 / 显式对齐。
+
+    用来筛选"有样式无值"的单元格：这类格在 Excel 里是可见的（预留行边框、色带里的空格），
+    必须产出 entry；但不能把所有空白的带样式格都写进去——实测模板有 4 万余个空白格只挂了
+    一个默认字体 size=11.0，全写会白涨约 0.5MB。故这里只看上述四项，**刻意不看字体**：
+    字号/加粗/字色在没有内容时本就不可见。
+    """
+    border = cell.border
+    if border is not None:
+        for attr, _ in _BORDER_SIDES:
+            side = getattr(border, attr, None)
+            if side is not None and side.style:
+                return True
+
+    fill = cell.fill
+    if fill is not None and fill.fill_type == "solid":
+        return True
+
+    if cell.number_format and cell.number_format != "General":
+        return True
+
+    align = cell.alignment
+    if align is not None and (align.horizontal or align.vertical or align.wrap_text):
+        return True
+
+    return False
+
+
+def _worksheet_to_sheet(
+    ws: Worksheet, sheet_id: str, styles: dict, style_ids: dict, resolver: _ColorResolver
+) -> dict:
+    """单个 openpyxl Worksheet → Univer IWorksheetData（Partial）。
+
+    调用方义务：styles / style_ids 是工作簿级共享字典，本函数就地写入，
+    以保证样式跨 sheet 去重、id 全局唯一；resolver 由 workbook_to_univer_snapshot
+    按工作簿构造一次后传入。
+    """
     cell_data: dict = {}
     max_row = 0
     max_col = 0
 
     for row in ws.iter_rows():
         for cell in row:
-            if cell.value is None:
-                continue
-            r0, c0 = cell.row - 1, cell.column - 1
-            max_row = max(max_row, r0)
-            max_col = max(max_col, c0)
-
-            payload: dict = {}
             value = cell.value
-            if isinstance(value, str) and value.startswith("="):
-                payload["f"] = value          # 交给 Univer 公式引擎
-            else:
-                payload["v"] = value
+            if value is None and not _has_visible_style(cell):
+                continue                       # 空值且无可见样式：不产出
+            row_idx = cell.row - 1
+            col_idx = cell.column - 1
 
-            key = _style_key(cell)
-            if key:
-                sid = style_ids.get(key)
-                if sid is None:
-                    sid = f"s{len(style_ids) + 1}"
-                    style_ids[key] = sid
-                    styles[sid] = _style_payload(cell)
-                payload["s"] = sid
+            entry: dict = {}
+            if value is not None:
+                max_row = max(max_row, row_idx)
+                max_col = max(max_col, col_idx)
+                if isinstance(value, str) and value.startswith("="):
+                    entry["f"] = value         # 公式单元格不写值字段
+                else:
+                    entry["v"] = value
 
-            cell_data.setdefault(r0, {})[c0] = payload
+            style_key, style_payload = _style_key_and_payload(cell, resolver)
+            if style_key is not None:
+                style_id = style_ids.get(style_key)
+                if style_id is None:
+                    style_id = f"s{len(style_ids) + 1}"
+                    style_ids[style_key] = style_id
+                    styles[style_id] = style_payload
+                entry["s"] = style_id
 
-    merge_data = [
-        {
-            "startRow": rng.min_row - 1,
-            "startColumn": rng.min_col - 1,
-            "endRow": rng.max_row - 1,
-            "endColumn": rng.max_col - 1,
-        }
-        for rng in ws.merged_cells.ranges
-    ]
+            if not entry:
+                continue                       # 既不产出值也无有效样式
+            cell_data.setdefault(row_idx, {})[col_idx] = entry
 
-    # 保真：rowCount/columnCount 取「有值范围」与模板自身维度的较大者，否则预留行会被裁掉
+    merge_data = []
+    for merged in ws.merged_cells.ranges:
+        start, end = str(merged).split(":")
+        start_row, start_col = _split_coord(start)
+        end_row, end_col = _split_coord(end)
+        merge_data.append({
+            "startRow": start_row,
+            "startColumn": start_col,
+            "endRow": end_row,
+            "endColumn": end_col,
+        })
+
+    # 保真：rowCount / columnCount 取「有值范围」与模板自身维度的较大者，
+    # 否则预留行会被裁掉（表一/表二模板 125 行，有值仅到 29 行）。
     row_count = max(max_row + 1, ws.max_row or 0, MIN_ROW_COUNT)
     column_count = max(max_col + 1, ws.max_column or 0, MIN_COL_COUNT)
 
-    # 单位换算：Univer 的 w/h 是像素，openpyxl 是字符数与磅，必须换算后写入
-    column_data = {}
+    column_data: dict = {}
     for letter, dim in ws.column_dimensions.items():
         if not letter.isalpha():
-            continue                       # 分组列键（如 "A:C"）无法转列号，跳过
+            continue                           # 分组列键（如 "A:C"）无法转列号，跳过
         col_idx = column_index_from_string(letter) - 1
         if not 0 <= col_idx < column_count:
-            continue                       # Excel 幽灵列：渲染不到，裁掉
-        item = {}
+            continue                           # Excel 幽灵列：渲染不到，纯死重
+        item: dict = {}
         if dim.width is not None:
-            item["w"] = _excel_col_width_to_px(dim.width)     # chars → px: chars*7+5
+            item["w"] = _excel_col_width_to_px(dim.width)
         if dim.hidden:
-            item["hd"] = 1                 # BooleanNumber: 1 = 隐藏
+            item["hd"] = 1                     # BooleanNumber: 1 = 隐藏
         if item:
             column_data[col_idx] = item
 
-    row_data = {}
+    row_data: dict = {}
     for row_idx, dim in ws.row_dimensions.items():
         r0 = row_idx - 1
         if not 0 <= r0 < row_count:
             continue
         item = {}
         if dim.height is not None:
-            item["h"] = _excel_row_height_to_px(dim.height)   # points → px: points*4/3
+            item["h"] = _excel_row_height_to_px(dim.height)
         if dim.hidden:
             item["hd"] = 1
         if item:
             row_data[r0] = item
 
+    freeze: dict = {}
+    if ws.freeze_panes:
+        try:
+            f_row, f_col = _split_coord(ws.freeze_panes)
+        except ValueError:
+            f_row, f_col = 0, 0
+        if f_row or f_col:
+            freeze = {
+                "xSplit": f_col,
+                "ySplit": f_row,
+                "startRow": f_row,
+                "startColumn": f_col,
+            }
+
     return {
         "id": sheet_id,
         "name": ws.title,
+        "hidden": 1 if ws.sheet_state == "hidden" else 0,
         "rowCount": row_count,
         "columnCount": column_count,
         "defaultColumnWidth": DEFAULT_COL_WIDTH,
         "defaultRowHeight": DEFAULT_ROW_HEIGHT,
-        "cellData": cell_data,
+        "freeze": freeze,
         "mergeData": merge_data,
-        "columnData": column_data,
+        "cellData": cell_data,
         "rowData": row_data,
-        "hidden": 1 if ws.sheet_state == "hidden" else 0,
-        "tabColor": "",
-        "zoomRatio": 1,
-        "freeze": {},
+        "columnData": column_data,
     }
 
 
-def workbook_to_univer_snapshot(wb, workbook_id: str = "quota-budget", name: str = "预算表.xlsx") -> dict:
-    """把 openpyxl Workbook 转成 Univer IWorkbookData。
+def workbook_to_univer_snapshot(
+    wb: Workbook,
+    workbook_id: str = "quota-budget",
+    name: str = "预算表.xlsx",
+) -> dict:
+    """openpyxl Workbook → Univer IWorkbookData（JSON 可序列化 dict）。
 
-    索引一律 0 基；公式写入 `f` 字段；样式去重后放进顶层 `styles`。
+    调用方义务：wb 须以 data_only=False 加载（否则公式只剩缓存值，公式字段会丢）；
+    返回值可直接交给前端 univerAPI.createWorkbook()。
     """
-    sheet_order: list[str] = []
-    sheets: dict = {}
     styles: dict = {}
     style_ids: dict = {}
+    sheets: dict = {}
+    sheet_order: list = []
+    resolver = _ColorResolver(wb)
 
     for idx, ws in enumerate(wb.worksheets):
         sheet_id = f"sheet{idx + 1}"
+        sheets[sheet_id] = _worksheet_to_sheet(ws, sheet_id, styles, style_ids, resolver)
         sheet_order.append(sheet_id)
-        sheets[sheet_id] = _worksheet_to_sheet(ws, sheet_id, styles, style_ids)
 
     return {
         "id": workbook_id,
         "name": name,
+        "appVersion": UNIVER_APP_VERSION,
+        "locale": UNIVER_LOCALE,
         "sheetOrder": sheet_order,
         "sheets": sheets,
         "styles": styles,
@@ -1142,14 +1598,14 @@ def workbook_to_univer_snapshot(wb, workbook_id: str = "quota-budget", name: str
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_xlsx_to_univer.py -q 2>&1 | tail -8
 ```
-Expected: `7 passed`（本节给出的测试文件实为 **7** 个 `test_` 函数；原写 8 个是笔误）
+Expected: `16 passed`
 
 - [ ] **Step 5: 全量测试**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `51 passed`（44 + 7）
+Expected: `60 passed`（44 + 16）
 
 - [ ] **Step 6: Commit**
 

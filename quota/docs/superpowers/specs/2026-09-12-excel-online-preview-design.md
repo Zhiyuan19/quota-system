@@ -154,7 +154,7 @@ Univer 的 `cellData` / `mergeData` / `columnData` / `rowData` 均使用 **0 基
 | `ws.iter_rows()` 值 | `sheets[id].cellData[row0][col0] = {"v": ...}` |
 | 值以 `=` 开头 | `{"f": "=..."}`（交给 Univer 公式引擎计算） |
 | `cell.font.bold` / `color` / `size` | `styles[sid] = {"bl": 1, "cl": {...}, "fs": ...}` |
-| `cell.fill.fgColor.rgb` | `styles[sid]["bg"] = {"rgb": ...}` |
+| `cell.fill.fgColor`（rgb / theme / indexed） | `styles[sid]["bg"] = {"rgb": "#RRGGBB"}`；theme/indexed 颜色连同 tint 在后端解析成 rgb（`IColorStyle` 无 tint 字段，且 Excel 的 theme 索引与 Univer `ThemeColorType` 方向相反，不能直接塞 `th`） |
 | `cell.border.*.style == "thin"` | `styles[sid]["bd"] = {"t":{"s":1},"b":{"s":1},"l":{"s":1},"r":{"s":1}}` |
 | `cell.alignment.horizontal/vertical` | `styles[sid]["ht"]` / `["vt"]` |
 | `cell.number_format` | `styles[sid]["n"] = {"pattern": "#,##0.00"}` |
