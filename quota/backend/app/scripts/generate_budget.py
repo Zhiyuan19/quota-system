@@ -1431,7 +1431,15 @@ def generate_table_3c(mappings: list[dict], db: QuotaDB, wb: Workbook, project_n
     print("  表三丙已添加到工作簿")
 
 
-def write_table_4_material(wb, materials: list[dict], project_name: str = ""):
+# 表四主材可编辑列 → DB 字段（与下方 _write_row 的写入序号一一对应）；G/H/I 是公式列，故不在表内。
+TABLE_4_MATERIAL_COLS = {
+    "B": "material_name", "C": "material_spec", "D": "unit", "E": "quantity",
+    "F": "unit_price", "J": "supply_type", "K": "remark", "L": "material_category",
+}
+
+
+def write_table_4_material(wb, materials: list[dict], project_name: str = "",
+                           coord_out: dict | None = None):
     """复用模板表四主材 sheet，只在数据区(第10-107行)填本期主材。
 
     保留模板: 标题公式/双行表头/罗马数字行/占位行/分类标记/甲供乙供汇总区
@@ -1443,6 +1451,11 @@ def write_table_4_material(wb, materials: list[dict], project_name: str = ""):
 
     project_name 参数保留向后兼容；模板 A1 标题用命名单元格 概算预算 自取，
     故本函数不写 A1。
+
+    materials 每项可选键 "_record_id"：该行对应的 DB 主键；只用于 coord_out 登记，
+    不写单元格。coord_out（可选传出字典）传入时每写一行登记一条
+    {行号: {"record_id": <该行 _record_id 或 None>, "cols": TABLE_4_MATERIAL_COLS}}，
+    行号是插行后的最终行号（1 基，与 openpyxl/Excel 一致）。
     """
     if "表四主材" not in wb.sheetnames:
         # 降级：模板被误删，最小化建新表以不崩（非正常路径）
@@ -1497,6 +1510,9 @@ def write_table_4_material(wb, materials: list[dict], project_name: str = ""):
         ws.cell(row=r, column=10, value=m.get("supply_type") or SEG_JIA)  # J 供货类型(SUMIFS 判别列)
         ws.cell(row=r, column=11, value=m.get("remark", ""))       # K 备注
         ws.cell(row=r, column=12, value=m.get("material_category") or "其他")  # L 主材类型
+        if coord_out is not None:
+            # 写一行、记一行：r 已是插行后的最终行号，登记坐标 → DB 记录+字段
+            coord_out[r] = {"record_id": m.get("_record_id"), "cols": TABLE_4_MATERIAL_COLS}
 
     def _fill_inserted(r: int):
         """插行产生的行：补 G/H/I 公式（最终行号）+ 0.00 格式 + thin 全边框。"""
@@ -2394,12 +2410,27 @@ def format_power_term(v: float) -> str:
         return str(int(r))
     return f"{r:.4f}".rstrip("0").rstrip(".")
 
-def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
+# 表四设备可编辑列 → DB 字段（与下方两处写入序号一一对应）；G/H/I 是公式列，故不在表内。
+# equipment_category 没有对应单元格（只是分区路由字段），因此不在这里。
+TABLE_4_EQUIPMENT_COLS = {
+    "B": "equipment_name", "C": "equipment_spec", "D": "unit", "E": "quantity",
+    "F": "unit_price", "J": "remark", "K": "material_code", "L": "needs_installation",
+}
+
+
+def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict,
+                               coord_out: dict | None = None):
     """按预算模板结构重写表四设备 sheet（复用模板行 + 超出插行）
 
     equipment 每项: {equipment_name, equipment_spec, unit, quantity, unit_price,
                      material_code, needs_installation, equipment_category, remark}
+    （可选键 "_record_id"：该行对应的 DB 主键；只用于 coord_out 登记，不写单元格）
     config: {logistics_rate, warehouse_rate, delivery_rate, e2e_delivery_rate, wh2_rate, delivery2_rate}
+
+    coord_out: 可选传出字典。传入时每写一条设备登记一条
+        {行号: {"record_id": <该条 _record_id 或 None>, "cols": TABLE_4_EQUIPMENT_COLS}}，
+        行号是插行后的最终行号（1 基，与 openpyxl/Excel 一致）。行按大类/子组分布，
+        不连续；只有数据行登记，大类标题行/子组头/小计行/附加费行都不登记。
     """
     if "表四设备" in wb.sheetnames:
         ws = wb["表四设备"]
@@ -2495,6 +2526,10 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
                     ws.cell(row=row, column=8, value=f"=G{row}*0.13")
                     ws.cell(row=row, column=9, value=f"=G{row}+H{row}")
                     dyn_cells.update({f"G{row}", f"H{row}", f"I{row}"})
+                    if coord_out is not None:
+                        # 写一行、记一行：row 已是插行后的最终行号（category 一）
+                        coord_out[row] = {"record_id": eq.get("_record_id"),
+                                          "cols": TABLE_4_EQUIPMENT_COLS}
             # ── 子组小计 / 汇总 小计1 公式重写 ──
             # AG-6 移位修正只改公式里的行号，无法让小计 SUM 覆盖插入的溢出行；
             # 这里按各子组实际数据行重写子组小计，并按实际小计行号重写汇总 小计1。
@@ -2565,6 +2600,10 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
             ws.cell(row=row, column=8, value=f"=G{row}*0.13")
             ws.cell(row=row, column=9, value=f"=G{row}+H{row}")
             dyn_cells.update({f"G{row}", f"H{row}", f"I{row}"})
+            if coord_out is not None:
+                # 写一行、记一行：row 已是插行后的最终行号（category 二/三/四/五）
+                coord_out[row] = {"record_id": eq.get("_record_id"),
+                                  "cols": TABLE_4_EQUIPMENT_COLS}
 
     # ── category 一/三 设备行格式统一 ──
     # 模板 category 一/三 数据行格式内部不一致（category 一 1.3 子组 11号，category 三 131 行 9号，
@@ -2717,12 +2756,24 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict):
 #           r23 签字、r24 哨兵、r29 F29 模板残留 =0.18*2 需清理
 
 
-def write_table_3a_template(ws, rows: list[dict]) -> None:
+# 表三甲可编辑列 → DB 字段（与下方写入序号一一对应）；H/I 是公式列，故不在表内。
+TABLE_3A_COLS = {
+    "B": "quota_no", "C": "quota_name", "D": "unit",
+    "E": "quantity", "F": "skilled_days", "G": "unskilled_days",
+}
+
+
+def write_table_3a_template(ws, rows: list[dict], coord_out: dict | None = None) -> None:
     """往模板表三甲 sheet 数据区填数据，保留模板表头/占位行/H/I 公式/小计-总计公式。
 
     rows 每项: {quota_no, quota_name, unit, quantity, skilled_days, unskilled_days}
+    （可选键 "_record_id"：该行对应的 DB 主键；只用于 coord_out 登记，不写单元格）
     数据区 r9-r26（18 行），只写 A-G；H(=F*E) I(=G*E) 保留模板公式。
     行数超出 18 时在小计行(27)上方插行，并对模板公式/定义名称做行号移位。
+
+    coord_out: 可选传出字典。传入时每写一行登记一条
+        {行号: {"record_id": <该行 _record_id 或 None>, "cols": TABLE_3A_COLS}}。
+        行号是插行后的最终行号（1 基，与 openpyxl/Excel 一致）。
     """
     # 数据区边界（与模板小计 =SUBTOTAL(109,H8:H26) 对齐）
     DATA_FIRST, DATA_LAST = 9, 26
@@ -2761,6 +2812,9 @@ def write_table_3a_template(ws, rows: list[dict]) -> None:
         ws.cell(row=row, column=5).number_format = "0.00"
         ws.cell(row=row, column=6).number_format = "0.00"
         ws.cell(row=row, column=7).number_format = "0.00"
+        if coord_out is not None:
+            # 写一行、记一行：行号此时已是插行后的最终行号，登记坐标 → DB 记录+字段
+            coord_out[row] = {"record_id": r.get("_record_id"), "cols": TABLE_3A_COLS}
         if row > DATA_LAST:
             # 插行产生的行没有模板预置 H(=F*E)/I(=G*E) 公式，需按最终行号补齐；
             # 预留行(≤DATA_LAST)的 H/I 模板公式已指向自身行，保持不变。
@@ -2808,14 +2862,26 @@ def write_table_3a_template(ws, rows: list[dict]) -> None:
         ws.cell(row=subtotal, column=9, value=f"=SUM(I8:I{last_data})")
 
 
-def write_table_3c_template(ws, rows: list[dict]) -> None:
+# 表三丙可编辑列 → DB 字段（与下方写入序号一一对应）；I/J 是公式列，故不在表内。
+TABLE_3C_COLS = {
+    "B": "quota_no", "C": "quota_name", "D": "unit", "E": "quantity",
+    "F": "machine_name", "G": "machine_qty_per_unit", "H": "machine_unit_price",
+}
+
+
+def write_table_3c_template(ws, rows: list[dict], coord_out: dict | None = None) -> None:
     """往模板表三丙 sheet 数据区填数据。
 
     rows 每项: {quota_no, quota_name, unit, quantity, machine_name,
                 machine_qty_per_unit, machine_unit_price}
+    （可选键 "_record_id"：该行对应的 DB 主键；只用于 coord_out 登记，不写单元格）
     数据区 r10-r17（8 行），只写 A-H；I(=E*G) J(=I*H) 保留模板公式。
     行数超出 8 时在总计行(21)上方插行 + 公式移位。同时按区域清理模板 F29 残留
     (=0.18*2)，插行会把它下移，故从 r29 起迭代到 ws.max_row 清除。
+
+    coord_out: 可选传出字典。传入时每写一行登记一条
+        {行号: {"record_id": <该行 _record_id 或 None>, "cols": TABLE_3C_COLS}}。
+        行号是插行后的最终行号（1 基，与 openpyxl/Excel 一致）。
     """
     DATA_FIRST, DATA_LAST = 10, 17
     DATA_CAP = DATA_LAST - DATA_FIRST + 1  # 8
@@ -2855,6 +2921,9 @@ def write_table_3c_template(ws, rows: list[dict]) -> None:
         ws.cell(row=row, column=5).number_format = "0.00"
         ws.cell(row=row, column=7).number_format = "0.00"
         ws.cell(row=row, column=8).number_format = "0.00"
+        if coord_out is not None:
+            # 写一行、记一行：行号此时已是插行后的最终行号，登记坐标 → DB 记录+字段
+            coord_out[row] = {"record_id": r.get("_record_id"), "cols": TABLE_3C_COLS}
         if row > DATA_LAST:
             # 插行产生的行没有模板预置 I(=E*G)/J(=I*H) 公式，需按最终行号补齐；
             # 预留行(≤DATA_LAST)的 I/J 模板公式已指向自身行，保持不变。

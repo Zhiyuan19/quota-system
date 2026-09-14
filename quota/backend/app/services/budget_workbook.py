@@ -29,13 +29,19 @@ async def has_budget_entries(db: AsyncSession, session_id: int) -> bool:
     return row is not None
 
 
-async def build_budget_workbook(db: AsyncSession, session) -> Workbook:
+async def build_budget_workbook(db: AsyncSession, session, *, coord_out: dict | None = None) -> Workbook:
     """从 DB 单真源合成完整预算工作簿。
 
     Args:
         db: 异步 DB session
         session: AgentSession 实例（需有 id / project_name / file_path / materials_raw /
                  equipment_confirmed / equipment_budget_config）
+        coord_out: 可选传出字典（关键字参数，不影响既有调用）。传入时写入两个键：
+                   "coord_map"： {sheet: {行号: {"record_id", "cols"}}}
+                   "editable"：  {sheet: {行号: [列字母]}}
+                   两者都由各 writer「写一行、记一行」的台账汇总而来（行号是插行后的
+                   最终行号，1 基，与 openpyxl/Excel 一致；"record_id" 对预填行是 None）。
+                   只有有数据行的 sheet 会出现在里面。
 
     Returns:
         已填充完毕、sheet 顺序与模板一致的 openpyxl Workbook。
@@ -76,6 +82,14 @@ async def build_budget_workbook(db: AsyncSession, session) -> Workbook:
     if not cfg:
         cfg = {"logistics_rate": 0.0517, "warehouse_rate": 0.0364, "delivery_rate": 0.0263}
 
+    # ── 坐标台账：writer 边写边记，这里按 sheet 收集 ──
+    # 键为 sheet 名，值为 {行号: {"record_id": ..., "cols": {...}}}；只有有数据行的
+    # sheet 才进 coord_map（无数据表不进，避免调用方拿到空台账误判）。
+    coord_map: dict[str, dict] = {}
+
+    def _coords_for(sheet_name: str) -> dict:
+        return coord_map.setdefault(sheet_name, {})
+
     # 生成 xlsx
     # 用预算模板作为基底
     from app.scripts.generate_budget import (
@@ -111,11 +125,13 @@ async def build_budget_workbook(db: AsyncSession, session) -> Workbook:
                 "supply_type": r.supply_type or "甲供材料",
                 "material_category": _normalize_material_category(r.material_category),
                 "remark": r.remark or "",
+                "_record_id": r.id,   # 只供 coord_map 登记，writer 不写单元格
             }
             for r in mat_rows
         ]
         try:
-            write_table_4_material(wb, materials_data, project_name=session.project_name or "")
+            write_table_4_material(wb, materials_data, project_name=session.project_name or "",
+                                   coord_out=_coords_for("表四主材"))
         except ValueError as e:
             raise HTTPException(500, str(e))
 
@@ -132,10 +148,11 @@ async def build_budget_workbook(db: AsyncSession, session) -> Workbook:
                 "needs_installation": bool(r.needs_installation) if r.needs_installation is not None else True,
                 "equipment_category": r.equipment_category or "二",
                 "remark": r.remark or "",
+                "_record_id": r.id,   # 只供 coord_map 登记，writer 不写单元格
             }
             for r in eq_rows
         ]
-        write_table_4_equipment_v2(wb, equipment_data, cfg)
+        write_table_4_equipment_v2(wb, equipment_data, cfg, coord_out=_coords_for("表四设备"))
     elif "表四设备" in wb.sheetnames:
         # 无设备数据：保留模板空结构
         pass
@@ -150,9 +167,11 @@ async def build_budget_workbook(db: AsyncSession, session) -> Workbook:
                     "quota_no": e.quota_no, "quota_name": e.quota_name,
                     "unit": e.unit, "quantity": e.quantity,
                     "skilled_days": e.skilled_days, "unskilled_days": e.unskilled_days,
+                    "_record_id": e.id,   # 只供 coord_map 登记，writer 不写单元格
                 }
                 for e in construction_rows
             ],
+            coord_out=_coords_for("表三甲"),
         )
     elif "表三甲" in wb.sheetnames:
         # 无施工数据：仍调用填充函数清空数据区并清理模板残留，
@@ -171,9 +190,11 @@ async def build_budget_workbook(db: AsyncSession, session) -> Workbook:
                     "unit": e.unit, "quantity": e.quantity,
                     "machine_name": e.machine_name, "machine_qty_per_unit": e.machine_qty_per_unit,
                     "machine_unit_price": e.machine_unit_price,
+                    "_record_id": e.id,   # 只供 coord_map 登记，writer 不写单元格
                 }
                 for e in instrument_rows
             ],
+            coord_out=_coords_for("表三丙"),
         )
     elif "表三丙" in wb.sheetnames:
         # 无仪表数据：仍调用填充函数清空数据区并清理模板残留(如 F29 =0.18*2)，
@@ -204,12 +225,14 @@ async def build_budget_workbook(db: AsyncSession, session) -> Workbook:
                 "quantity": r.quantity or 0,
                 "unit_days": r.unit_days or 0,
                 "total_days": r.total_days or 0,
+                "_record_id": r.id,   # 只供 coord_map 登记，writer 不写单元格
             } for r in _wl_rows]
         else:
             # 无录入 → 与预览一致从设备清单预填
             _wl_payload = await prefill_workload_entries(db, session_id)
         try:
-            fill_integration_workload_sheet(wb["集成工作量细表"], _wl_payload)
+            fill_integration_workload_sheet(wb["集成工作量细表"], _wl_payload,
+                                            coord_out=_coords_for("集成工作量细表"))
         except Exception:
             import logging
             logging.getLogger(__name__).exception("集成工作量细表填充失败，下载中止")
@@ -245,4 +268,18 @@ async def build_budget_workbook(db: AsyncSession, session) -> Workbook:
         wb._sheets = [_by_title[t] for t in _order if t in _by_title]
     except Exception:
         pass  # 重排失败则维持当前顺序，不影响文件生成
+
+    # ── 汇总坐标台账 ──
+    # coord_map[sheet][行号] = {"record_id": DB 主键（预填行为 None）,
+    #                           "cols": {列字母: DB 字段名}}
+    # 行号为插行后的最终行号（1 基，与 openpyxl/Excel 一致）；cols 里只有可编辑列，
+    # 公式列一律不在其中。cols 字典与 writer 里的列映射常量是同一份对象，调用方只读。
+    coord_map = {sn: rows_map for sn, rows_map in coord_map.items() if rows_map}
+    editable = {
+        sheet: {str(row): sorted(entry["cols"]) for row, entry in sorted(rows_map.items())}
+        for sheet, rows_map in coord_map.items()
+    }
+    if coord_out is not None:
+        coord_out["coord_map"] = coord_map
+        coord_out["editable"] = editable
     return wb

@@ -284,9 +284,9 @@ class BudgetMaterialEntry(Base):
     - quantity        → E 数量
     - unit_price      → F 单价(元)除税价（用户填）
     - 公式列 G/H/I 在 xlsx 中由 openpyxl 写入字符串 "=E*F" 等，不进 DB
-    - supply_type     → K 供货类型（甲供材料/乙供材料/自购）
+    - supply_type     → J 供货类型（甲供材料/乙供材料/自购；SUMIFS 判别列）
     - material_category → L 主材类型（光缆/电路/塑料/木材/水泥/其他）
-    - remark          → J 备注
+    - remark          → K 备注
     """
     __tablename__ = "budget_material_entries"
 

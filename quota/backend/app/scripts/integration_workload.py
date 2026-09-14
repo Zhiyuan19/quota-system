@@ -107,11 +107,24 @@ def _shift_row_refs(text: str, insert_at: int, extra: int) -> str:
     return _CELL_REF_RE.sub(_repl, text)
 
 
-def fill_integration_workload_sheet(ws, workload_rows):
+# 集成工作量细表可编辑列 → DB 字段；B(序号)/I(总工日) 是公式列，故不在表内。
+WORKLOAD_COLS = {
+    "C": "device_name", "D": "work_item", "E": "attr",
+    "F": "unit", "G": "quantity", "H": "unit_days",
+}
+
+
+def fill_integration_workload_sheet(ws, workload_rows, coord_out: dict | None = None):
     """填集成工作量细表施工阶段(行11起). 超预留则插行扩展, 更新小计 SUM.
 
     ws: 集成工作量细表 worksheet
     workload_rows: list of dict {device_name, work_item, attr, unit, quantity, unit_days, total_days}
+        （可选键 "_record_id"：该行对应的 DB 主键；只用于 coord_out 登记，不写单元格。
+          预填行（DB 无记录）没有该键 → 登记为 None）
+    coord_out: 可选传出字典。传入时每写一行登记一条
+        {行号: {"record_id": <该行 _record_id 或 None>, "cols": WORKLOAD_COLS}}。
+        行号是插行后的最终行号（1 基，与 openpyxl/Excel 一致）——插行在数据区之下
+        (行 64 前)，故数据行行号不受影响。
     """
     rows = list(workload_rows or [])
     n = len(rows)
@@ -145,6 +158,9 @@ def fill_integration_workload_sheet(ws, workload_rows):
         _write_data_row(ws, row, r)
         dyn_cells.add(f"I{row}")
         dyn_cells.add(f"B{row}")
+        if coord_out is not None:
+            # 写一行、记一行：row 已是最终行号，登记坐标 → DB 记录+字段
+            coord_out[row] = {"record_id": r.get("_record_id"), "cols": WORKLOAD_COLS}
 
     # 更新小计 SUM 终点覆盖到最后一个数据行 (其行号即最终行号, 跳过移位)
     st = _find_subtotal_row(ws, last_data + 1)
