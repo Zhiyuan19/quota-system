@@ -196,6 +196,13 @@ const BudgetWorkbook = ({ sessionId }) => {
    * 故重建后用它切回原来的表。
    */
   const activeSheetIdRef = useRef(null);
+  /**
+   * 已就位的哨兵条目所在 URL（null = 没有哨兵就位）。必须跨 effect 重跑存活：
+   * dirty 归零时清理函数只能移除监听、还原 pushState，删不掉已经压进历史的哨兵条目，
+   * 所以下次 dirty 不能凭「这是新的一轮」就再压一条（否则同 URL 条目堆叠）。
+   * 存 URL 而不是布尔值：换路由 / 换 session 后 URL 一变就自动失效，不漏压该压的哨兵。
+   */
+  const sentinelArmedRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [snapshot, setSnapshot] = useState(null);
@@ -249,6 +256,14 @@ const BudgetWorkbook = ({ sessionId }) => {
   // 形成「取消 → 弹窗 → 取消 → 弹窗」的死循环。历史遍历（back / go）走的是 History 的
   // traverse，不经过 pushState，故确认离开时可以放心用 history.go(-1) 跨过哨兵条目。
   //
+  // ⚠️ 哨兵不能无条件压（sentinelArmedRef）：保存 / 放弃修改会把 dirty 清零，清理函数只移除
+  // 监听、还原 pushState，**删不掉已经压进历史的那条同 URL 条目**（History API 无删除条目的
+  // 能力）。用户再编辑时 hasDirty 会再次 false→true，若又压一条，历史里就有两条连续的同 URL
+  // 条目：此时按后退 + 确认，history.go(-1) 只会从最上面那条走到下面那条同 URL 条目（仍是本页），
+  // 用户确认了却没离开、也没有任何提示。故当前条目已经是哨兵时不再压 —— 拦截所需的
+  // 「后退先落回本页」已经满足。只有 cancel 分支要重新压：那条路径是后退截断前向条目后再压，
+  // 本身不堆叠。
+  //
   // 副作用（History API 无删除条目的能力）：dirty 归零后这条同 URL 哨兵条目仍留在会话历史里，
   // 用户下次按后退会先落回本页（URL 不变、看不出反应），要多按一次后退才真正离开。
   // 这里选择保留而不在清理时导航 —— 清理时要判断「当前条目是否就是哨兵」，一旦前一条历史
@@ -257,8 +272,12 @@ const BudgetWorkbook = ({ sessionId }) => {
     if (!hasDirty) return undefined;
     const MESSAGE = '有未保存的修改，确定离开吗？';
     const originalPush = window.history.pushState;
-    const pushSentinel = () =>
+    /** 本 effect 守卫的 URL；确认离开后靠它判断「是否真的走到了别的页」 */
+    const guardedHref = window.location.href;
+    const pushSentinel = () => {
       originalPush.call(window.history, window.history.state, '', window.location.href);
+      sentinelArmedRef.current = window.location.href;
+    };
 
     const onBeforeUnload = (e) => {
       e.preventDefault();
@@ -271,18 +290,29 @@ const BudgetWorkbook = ({ sessionId }) => {
       return undefined;
     };
 
-    pushSentinel();
+    if (sentinelArmedRef.current !== guardedHref) pushSentinel();
 
-    // 单次放行标记：确认离开时 history.go(-1) 会再触发一次 popstate，不加标记会二次 confirm；
-    // 用「一次即复位」而不是常驻 true，是为了万一 go(-1) 落回的仍是本页 URL 时不留下永久放行的口子。
-    let leaving = false;
+    // leaving = 0 表示没在离开流程，> 0 表示已确认离开、正在跨过哨兵条目（值是已后退的步数）。
+    // 确认后 history.go(-1) 会再触发一次 popstate：落回的仍是本页 URL ⇒ 跨过的是又一条同 URL
+    // 哨兵（历史里残留的），继续后退，直到 URL 变化才算真离开。
+    // 终止性：每次继续后退都让 leaving 自增并消费一条历史条目，历史条目有限，且这里还有
+    // MAX_STEPS 上限兜底 —— 绝不写无界循环。
+    const MAX_STEPS = 5;
+    let leaving = 0;
     const onPopState = () => {
       if (leaving) {
-        leaving = false;
+        if (window.location.href === guardedHref && leaving < MAX_STEPS) {
+          leaving += 1;
+          window.history.go(-1);
+          return;
+        }
+        leaving = 0;
+        // 只有真的换了 URL 才认为哨兵已跨过；仍在守卫 URL 上则保持就位，不再堆新的哨兵
+        if (window.location.href !== guardedHref) sentinelArmedRef.current = null;
         return;
       }
       if (window.confirm(MESSAGE)) {
-        leaving = true;
+        leaving = 1;
         window.history.go(-1);
       } else {
         pushSentinel();
