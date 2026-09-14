@@ -196,13 +196,6 @@ const BudgetWorkbook = ({ sessionId }) => {
    * 故重建后用它切回原来的表。
    */
   const activeSheetIdRef = useRef(null);
-  /**
-   * 已就位的哨兵条目所在 URL（null = 没有哨兵就位）。必须跨 effect 重跑存活：
-   * dirty 归零时清理函数只能移除监听、还原 pushState，删不掉已经压进历史的哨兵条目，
-   * 所以下次 dirty 不能凭「这是新的一轮」就再压一条（否则同 URL 条目堆叠）。
-   * 存 URL 而不是布尔值：换路由 / 换 session 后 URL 一变就自动失效，不漏压该压的哨兵。
-   */
-  const sentinelArmedRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [snapshot, setSnapshot] = useState(null);
@@ -256,13 +249,41 @@ const BudgetWorkbook = ({ sessionId }) => {
   // 形成「取消 → 弹窗 → 取消 → 弹窗」的死循环。历史遍历（back / go）走的是 History 的
   // traverse，不经过 pushState，故确认离开时可以放心用 history.go(-1) 跨过哨兵条目。
   //
-  // ⚠️ 哨兵不能无条件压（sentinelArmedRef）：保存 / 放弃修改会把 dirty 清零，清理函数只移除
+  // ⚠️ 哨兵不能无条件压，但去重的判据必须是「**当前条目**是不是哨兵」，**不是「当前 URL 上
+  // 有没有过哨兵」**（缺陷 C1，见下）。哨兵在 history.state 里打 __wbSentinel 标记，
+  // onSentinel() 读的就是当前位置那条条目的 state；打标记时用展开保留 usr / key / idx / masked。
+  // 为什么不能用对象 identity 判：pushState 的 state 走结构化克隆，identity 不可靠，只能比 flag。
+  // 为什么多一个键对 React Router 不可见：RR 7.15 只从 history.state 读 masked / usr / key、
+  // location 本身实时取 window.location（node_modules/react-router/dist/development/
+  // chunk-5KNZJZUH.mjs:129-143）。实测：压哨兵前后 state.usr / state.key / state.idx 不变、
+  // Univer 实例未重建（无重渲染、无卸载）。
+  //
+  // 🔴 C1（哨兵去重错位 → 脏数据静默丢失）：曾经写成「已就位的哨兵 URL === 当前 URL 就不再压」，
+  // 把「某处有哨兵」当成了「当前条目就是哨兵」。实测复现（临时 session，只走「放弃修改」、
+  // 无写库）：
+  //   ① 进入 workbook：len=4，无哨兵
+  //   ② 编辑 → dirty：压哨兵，len=5，当前条目就是哨兵
+  //   ③ 「放弃修改」：dirty=0，len=5（History API 删不掉哨兵），监听被摘
+  //   ④ 干净时按一次后退：无弹窗、URL 不变 —— 但**当前位置退到了哨兵下面那条同 URL 的真实条目**
+  //   ⑤ 再次编辑：dirty 非空、effect 确实重跑，可「哨兵 URL === 当前 URL」仍成立 ⇒ 不压新哨兵
+  //   ⑥ 后退 + 取消：React Router 在同一次 popstate 派发内就完成卸载（我们的监听器在派发中被
+  //      removeEventListener，按 DOM 规范不再被调用）⇒ **连确认弹窗都不弹**，URL 直接变成
+  //      /agent/13/budget，编辑中的脏数据静默丢失
+  // ⇒「哨兵必须始终紧邻当前条目」是正确性不变量，不是优化项：每轮 dirty 都要重新确认
+  // **当前条目**是不是哨兵，而不是「这个 URL 上是否压过哨兵」。
+  //
+  // ⚠️ 历史里已经有同 URL 哨兵时也不能再压一条：保存 / 放弃修改会把 dirty 清零，清理函数只移除
   // 监听、还原 pushState，**删不掉已经压进历史的那条同 URL 条目**（History API 无删除条目的
-  // 能力）。用户再编辑时 hasDirty 会再次 false→true，若又压一条，历史里就有两条连续的同 URL
-  // 条目：此时按后退 + 确认，history.go(-1) 只会从最上面那条走到下面那条同 URL 条目（仍是本页），
-  // 用户确认了却没离开、也没有任何提示。故当前条目已经是哨兵时不再压 —— 拦截所需的
-  // 「后退先落回本页」已经满足。只有 cancel 分支要重新压：那条路径是后退截断前向条目后再压，
-  // 本身不堆叠。
+  // 能力）。用户再编辑时若又压一条，历史里就有两条连续的同 URL 条目：此时按后退 + 确认，
+  // history.go(-1) 只会从最上面那条走到下面那条同 URL 条目（仍是本页），用户确认了却没离开、
+  // 也没有任何提示。onSentinel() 恰好也覆盖这一条：当前条目就是上次那条哨兵时不再压 ——
+  // 拦截所需的「后退先落回本页」已经满足。只有 cancel 分支要重新压：那条路径是后退截断前向
+  // 条目后再压，本身不堆叠。
+  //
+  // ⚠️ **已知未覆盖**：window.history.replaceState 与 RR 的 navigate(x, { replace: true })
+  // 不弹确认（本 effect 只覆写 pushState、只监听 popstate）。当前唯一实例是 App.jsx:22 的
+  // <Navigate to="/login" replace />（token 失效，本来也要卸载），今天没有丢数据路径 ——
+  // 但这是**已知未覆盖**，不要误以为三条路径全覆盖。
   //
   // 副作用（History API 无删除条目的能力）：dirty 归零后这条同 URL 哨兵条目仍留在会话历史里，
   // 用户下次按后退会先落回本页（URL 不变、看不出反应），要多按一次后退才真正离开。
@@ -274,9 +295,15 @@ const BudgetWorkbook = ({ sessionId }) => {
     const originalPush = window.history.pushState;
     /** 本 effect 守卫的 URL；确认离开后靠它判断「是否真的走到了别的页」 */
     const guardedHref = window.location.href;
+    /** 哨兵条目的 state 标记 */
+    const SENTINEL = '__wbSentinel';
+    /** 当前条目是不是哨兵（读当前位置那条条目的 state，不是「这个 URL 上压过哨兵」） */
+    const onSentinel = () => window.history.state?.[SENTINEL] === true;
     const pushSentinel = () => {
-      originalPush.call(window.history, window.history.state, '', window.location.href);
-      sentinelArmedRef.current = window.location.href;
+      // 展开当前 state，保留 usr / key / idx / masked：RR 只读这几个键，丢了它会认为 location 变了
+      // （chunk-5KNZJZUH.mjs:130-137）；多出来的 SENTINEL 对 RR 不可见。
+      originalPush.call(window.history,
+        { ...(window.history.state || {}), [SENTINEL]: true }, '', window.location.href);
     };
 
     const onBeforeUnload = (e) => {
@@ -290,7 +317,7 @@ const BudgetWorkbook = ({ sessionId }) => {
       return undefined;
     };
 
-    if (sentinelArmedRef.current !== guardedHref) pushSentinel();
+    if (!onSentinel()) pushSentinel();
 
     // leaving = 0 表示没在离开流程，> 0 表示已确认离开、正在跨过哨兵条目（值是已后退的步数）。
     // 确认后 history.go(-1) 会再触发一次 popstate：落回的仍是本页 URL ⇒ 跨过的是又一条同 URL
@@ -307,8 +334,8 @@ const BudgetWorkbook = ({ sessionId }) => {
           return;
         }
         leaving = 0;
-        // 只有真的换了 URL 才认为哨兵已跨过；仍在守卫 URL 上则保持就位，不再堆新的哨兵
-        if (window.location.href !== guardedHref) sentinelArmedRef.current = null;
+        // 已跨过哨兵（URL 变了）或到达 MAX_STEPS，离开流程结束。
+        // 不再需要维护「哨兵就位」状态：下一轮是否压哨兵由 onSentinel() 读当前条目决定。
         return;
       }
       if (window.confirm(MESSAGE)) {
@@ -342,8 +369,16 @@ const BudgetWorkbook = ({ sessionId }) => {
        * 用户编辑会就地改写这个对象。若直接把 React state 里的 snapshot 交出去，
        * state 会被污染，「放弃修改」按 renderKey 重建时又拿到编辑值（网格不还原）。
        * 传拷贝后 state 恒为服务端原值，保存 / 放弃 / 换 session 三条路径都走这里。
+       *
+       * structuredClone 不可用时（老内核 webview / iframe，Chrome < 98）退回 JSON 往返：
+       * Vite 的 target 只降级语法、不注入运行时 API 的 polyfill，仓库里也没有 browserslist /
+       * @vitejs/plugin-legacy，故不能假设 structuredClone 一定存在。前提是快照就是
+       * GET /preview 的纯 JSON（无 Date / Map / 循环引用），JSON 往返逐字段等价。
        */
-      const { univer, univerAPI } = createUniverInstance(el, structuredClone(snapshot));
+      const clone = typeof structuredClone === 'function'
+        ? structuredClone
+        : (o) => JSON.parse(JSON.stringify(o));
+      const { univer, univerAPI } = createUniverInstance(el, clone(snapshot));
       if (cancelled) {
         disposeUniver(univer);
         return undefined;
