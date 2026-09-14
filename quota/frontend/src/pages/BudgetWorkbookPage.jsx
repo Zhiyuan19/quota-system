@@ -25,7 +25,7 @@ const BudgetWorkbookPage = () => {
             返回预算表编辑器
           </Button>
           <Text strong style={{ fontSize: 16 }}>预算表在线预览</Text>
-          <Text type="secondary">只读</Text>
+          <Text type="secondary">数据区可编辑 · 灰底只读</Text>
         </Space>
       </div>
       <div style={{ flex: 1, minHeight: 0, padding: 16 }}>

@@ -20,6 +20,13 @@
  *   f-worksheet.d.ts getRange :229-258
  *   f-range.d.ts getValue :309 / getSheetName :74 / getSheetId :87 / getRow :115 /
  *     getLastRow :128 / getColumn :141 / getLastColumn :154 / setBackgroundColor :770
+ *
+ * 重建实例后切回原活动表用到的方法 / 事件：
+ *   f-workbook.d.ts getActiveSheet :129 / getSheetBySheetId :194
+ *     （没有 getSheetById，按 id 取表只有 getSheetBySheetId 这一个入口）
+ *   f-worksheet.d.ts getSheetId :100 / activate :1300
+ *   f-event.d.ts Event.ActiveSheetChanged :90 / IActiveSheetChangedEventParams :439
+ *     （:441 activeSheet: FWorksheet）
  */
 import { useEffect, useRef, useState } from 'react';
 import { Spin, Alert, Button, Space, Typography, message } from 'antd';
@@ -183,6 +190,12 @@ const BudgetWorkbook = ({ sessionId }) => {
   const containerRef = useRef(null);
   const univerRef = useRef(null);
   const savingRef = useRef(false);
+  /**
+   * 用户当前所在的表 id（由 ActiveSheetChanged 持续跟踪）。
+   * 保存成功与放弃修改都会按快照重建工作簿，而新建实例的活动表是快照里的默认表，
+   * 故重建后用它切回原来的表。
+   */
+  const activeSheetIdRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [snapshot, setSnapshot] = useState(null);
@@ -251,6 +264,19 @@ const BudgetWorkbook = ({ sessionId }) => {
         return undefined;
       }
       univerRef.current = univer;
+
+      // 切回重建前用户所在的表（快照里没有该表 id 时保持默认，不报错）。
+      // 首次挂载时 ref 为空，此时把快照的默认活动表记下来。
+      const keepSheet = activeSheetIdRef.current
+        ? univerAPI.getActiveWorkbook?.()?.getSheetBySheetId?.(activeSheetIdRef.current)
+        : null;
+      if (keepSheet?.activate) {
+        keepSheet.activate();
+      } else {
+        activeSheetIdRef.current =
+          univerAPI.getActiveWorkbook?.()?.getActiveSheet?.()?.getSheetId?.() || null;
+      }
+
       applyReadOnlyHints(univerAPI, snapshot, editable, coordMap);
 
       const sheetIdToName = new Map(
@@ -312,6 +338,10 @@ const BudgetWorkbook = ({ sessionId }) => {
       disposables = [
         univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, handler(false)),
         univerAPI.addEvent(univerAPI.Event.CommandExecuted, handler(true)),
+        univerAPI.addEvent(univerAPI.Event.ActiveSheetChanged, (params) => {
+          const id = params?.activeSheet?.getSheetId?.();
+          if (typeof id === 'string') activeSheetIdRef.current = id;
+        }),
       ];
     } catch (e) {
       console.error('[BudgetWorkbook] Univer 初始化失败:', e);
