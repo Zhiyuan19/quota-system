@@ -342,11 +342,44 @@ coord_map = {
 >
 > 🔴 **哨兵条目堆叠：已实测复现并修复（本轮）**。`pushSentinel()` 原本在**每次** `hasDirty` false→true 时无条件执行；而「保存 / 放弃修改」只把 `dirty` 清零，历史里那条同 URL 哨兵**删不掉**（History API 无删除能力），于是「脏 → 放弃/保存 → 再编辑」会**又压一条**，历史里出现两条连续的同 URL 条目。实测（临时 session 14、SPA 内导航进入，`/tmp/t5/repro.py`）：放弃路径 `history.length` 4→5（第一个 dirty 周期 +1）→5→6（第二个周期**又 +1**），保存路径同样 5→6→7（+1）；此后 `history.back()` + `accept()` 只弹 **1 次** dialog、URL **仍是 `/agent/14/workbook`**、「放弃修改」按钮仍在（组件未卸载）⇒ **用户确认了离开却没离开、且没有任何提示**，要再按一次后退、再确认一次才真正离开。原先的测试只覆盖单次 dirty 周期（1 条哨兵，`go(-1)` 恰好落到 `/budget`），故未发现。
 >
-> **修复（`BudgetWorkbook.jsx` 离开确认 effect）**：① **防堆叠** —— 用跨 effect 重跑存活的 `sentinelArmedRef`（存「哨兵所在 URL」，换路由 / 换 session 后 URL 一变即自动失效）记录「当前条目已经是哨兵」，已就位就不再压（拦截所需的「后退先落回本页」已满足）；只有 cancel 分支仍重新压哨兵 —— 那条路径是后退截断前向条目后再压，本身不堆叠。② **确认必须真正离开** —— `popstate` 里把 `window.location.href` 与「本次 effect 守卫的 URL」比较：`go(-1)` 后若仍落在守卫 URL 上（跨过的是残留哨兵），继续后退直到 URL 变化，避免停在另一条同 URL 条目上。**终止性**：每次继续后退都让 `leaving` 自增并消费一条历史条目，历史条目有限，另有 `MAX_STEPS = 5` 上限兜底，不存在无界循环。
+> **修复（`BudgetWorkbook.jsx` 离开确认 effect）**：① **防堆叠** —— 用跨 effect 重跑存活的 `sentinelArmedRef`（存「哨兵所在 URL」，换路由 / 换 session 后 URL 一变即自动失效）记录「哨兵就位的 URL」，已就位就不再压（拦截所需的「后退先落回本页」已满足）；⚠️ **如实说明（2026-09-14 改正）**：这里原本写成「记录『当前条目已经是哨兵』」，**与实现不符** —— 实现判的是「哨兵 URL === 当前 URL」，即「某处有哨兵」，而不是「当前条目就是哨兵」。这个错误判据就是下面 T4-4 的缺陷 C1，已修（`sentinelArmedRef` 已删除）；只有 cancel 分支仍重新压哨兵 —— 那条路径是后退截断前向条目后再压，本身不堆叠。② **确认必须真正离开** —— `popstate` 里把 `window.location.href` 与「本次 effect 守卫的 URL」比较：`go(-1)` 后若仍落在守卫 URL 上（跨过的是残留哨兵），继续后退直到 URL 变化，避免停在另一条同 URL 条目上。**终止性**：每次继续后退都让 `leaving` 自增并消费一条历史条目，历史条目有限，另有 `MAX_STEPS = 5` 上限兜底，不存在无界循环。
 >
 > 复验（`/tmp/t5/verify.py`，同样只在临时 session 14 上）：堆叠场景两个 dirty 周期合计只 **+1** 条历史条目，`back()` + `accept()` 后 dialog 数 **1**、URL 变为 `/agent/14/budget`、「放弃修改」按钮消失（组件已卸载）⇒ 一次确认即真离开；放弃路径与保存路径结果相同。回归全部不破：单次 cancel 留在本页 / 脏数据保留（计数仍 1）/ dialog 数 1（无死循环）；cancel 后再按一次后退仍被拦；无脏数据后退不弹窗、直接离开；`pushState`（「返回预算表编辑器」）弹 confirm、accept 后到 `/budget`；`beforeunload`（脏数据下 `page.reload()`，必须 `accept()`）照常弹窗（浏览器原生对话框，`message` 按规范为空串，不显示自定义文案）；「放弃修改」`dirty=0` 且网格还原为服务端原值（`d9565e0` 不回归）。
 
-**未验证 / 待修**：⑧ 的「弹窗拦截」（含 `5c766b5` 补上的后退键）只在桌面 Chromium 上实测，未测触屏 / 移动端返回手势；哨兵残留条目导致的「多按一次后退」（见上）为已知副作用：修复堆叠后哨兵至多一条、确认离开不再被它拖住，但 `dirty` 归零后这条条目仍留在历史里、未被消除。
+**未验证 / 待修**：⑧ 的「弹窗拦截」（含 `5c766b5` 补上的后退键）只在桌面 Chromium 上实测，未测触屏 / 移动端返回手势；哨兵残留条目导致的「多按一次后退」（见上）为已知副作用：修复堆叠后哨兵至多一条、确认离开不再被它拖住，但 `dirty` 归零后这条条目仍留在历史里、未被消除。**本轮（T4-4）新增未验证项**：① H1 的 JSON 回退分支**未在浏览器里实跑**（验收用的 Chromium 支持 `structuredClone`，该分支不成立）；② H2 的 `replaceState` 路径**未测**（今天无丢数据路径，只记不改）；③ C1 的修复只在桌面 Chromium 上验过，触屏 / 移动端返回手势仍未测。
+
+### T4-4 缺陷 C1（哨兵去重错位 → 脏数据静默丢失）修复记录（2026-09-14）
+
+审查者实测复现，本轮修复（`a135c97` `fix(preview): 哨兵去重改为判断当前条目, 修脏数据静默丢失 (C1)`）。全程只在**临时 session 14**（从 13 逐行克隆）上操作，结束删除；**session 13 全字段（含主键）比对 `IDENTICAL`**，全库残留扫描只查真正的会话外键列（`agent_messages.session_id` + 四张子表的 `agent_session_id`）**为 0**。脚本 `/tmp/t4c/{clone,cleanup}.py`、验收 `/tmp/t7/{run,residual_scan}.py`，结果 JSON `/tmp/t7/result_{before,after}.json`（均未提交）。**2 次 Playwright 运行**：1 次复现（修复前）+ 1 次复验（修复后，含 8 项回归矩阵）。
+
+**缺陷**：去重条件把「**某处**有哨兵」当成了「**当前条目就是**哨兵」—— 原实现判的是 URL（`sentinelArmedRef.current !== guardedHref`），不是当前位置。
+
+**实测失败序列**（`before` / `after` 两次运行的同一脚本，「放弃修改」与「保存修改」两个变体结果一致；`len` = `history.length`）：
+
+| 步骤 | before（缺陷） | after（修复后） |
+|---|---|---|
+| ① SPA 导航进入 workbook | `len=4`、当前条目无标记、`dirty=0` | 同左 |
+| ② 编辑 → dirty | `len=5`（压哨兵 ✓）、`sentinelArmedRef=<workbook URL>` | `len=5`、`history.state.__wbSentinel=true` |
+| ③ 「放弃修改」/「保存修改」 | `len=5`（哨兵残留）、ref **仍指向本页 URL**（从不清理）、`dirty=0` | `len=5`、当前条目仍是哨兵、`dirty=0` |
+| ④ 干净时按一次后退 | 无 dialog、URL 不变、`len=5` ⇒ **当前位置退到哨兵下面那条同 URL 的真实条目** | 同左（标记留在前向条目上，位置退到未标记条目） |
+| ⑤ 再次编辑 | `dirty=1`，但**不压新哨兵**（`len` 仍 5：判据的 URL 仍相等） | **当前条目被重新打上哨兵标记**（`onSentinel` false→true） |
+| ⑥ 后退 + 取消 | **`dialogs=[]`（连窗都不弹）**、`url=/agent/14/budget`、脏数据按钮消失（组件已卸载）⇒ **脏数据静默丢失** | `dialogs=[{type:confirm, message:有未保存的修改，确定离开吗？}]`、`url` 仍含 `/workbook`、`dirty=1`、按钮仍在 |
+
+失败形态比 T4-3 修的堆叠更坏：不是「确认后没离开」，而是**连确认窗都不弹** —— 后退落到不同路由时 React Router 在同一次 `popstate` 派发内就完成卸载，我们的监听器在派发中被 `removeEventListener`，按 DOM 规范不再被调用。⇒「哨兵必须始终紧邻当前条目」是**正确性不变量**，不是优化项。
+
+**修复**：哨兵在 `history.state` 里打 `__wbSentinel` 标记，去重改为判断**当前条目**是否哨兵（`onSentinel()` 读 `window.history.state?.[SENTINEL] === true`）；判据用**值比较**（flag）而非对象 identity（`pushState` 的 state 走结构化克隆，identity 不可靠）；打标记时用展开保留 `usr` / `key` / `idx` / `masked`。`sentinelArmedRef` 因此**已删除**（判据不再依赖它），`leaving` 循环里那句 `sentinelArmedRef.current = null` 一并删除（它只为该 ref 服务；现在「下一轮是否压哨兵」由 `onSentinel()` 读当前条目决定）。`cancel` 分支仍无条件 `pushSentinel()`（后退截断前向条目后再压，本身不堆叠 —— 未改）。
+
+**依据（本轮自读 RR 源码确认，不是采信行号）**：`node_modules/react-router/dist/development/chunk-5KNZJZUH.mjs:128-143`，`createBrowserHistory` → `createBrowserLocation` 只读 `globalHistory.state?.masked`、`globalHistory.state.usr`、`globalHistory.state.key`，pathname / search / hash 直接取 `window.location`（`:131`）⇒ 多一个顶层键对 RR 不可见。
+
+**③ 哨兵对 RR 不可见的实测**（压哨兵前 → 后，两个变体一致）：`state.usr` 不变、`state.key` 不变、`state.idx` 不变（`state` 的键只是多了一个 `__wbSentinel`）；容器 DOM 未换、`FUniver` API 对象未换、Univer 实例未重建（容器上的重建计数未变）⇒ 无重渲染、无卸载。
+
+**⑤ 的 `len +1` 判据与实测不符（如实记录）**：控制方给的判据是「⑤ 压了新哨兵 ⇒ `len` +1」。实测修复后 ⑤ 的 `len` **没有** +1（仍 5），但当前条目**确实**被重新打上哨兵标记（`onSentinel` false→true）。原因：④ 的后退把位置停在未标记条目上，残留哨兵退到了**前向**位置，而 `pushState` 会先截断前向条目再入栈 ⇒ 压一条、删一条，`history.length` 不变。⇒ 本序列里 `len` 不是有效判据（`before` 的 `len` 同样不变，却是真的没压）；有效判据是「当前条目是否哨兵」+ ⑥ 端到端结果。首次编辑（②，无前向条目）的 `len` 4→5 则如预期 +1。
+
+**回归矩阵（8 项全 PASS，`after` 运行，逐项见 `/tmp/t7/result_after.json`）**：M1 单次 dirty→后退→cancel：留在本页、`dirty=1`、dialog 数 1（再等 2.5s 仍 1，无死循环）；M2 cancel 后再按后退仍被拦；M3 两个 dirty 周期（放弃 / 保存两个变体）累计历史条目只 **+1**、`back()+accept()` 一次确认即真离开（URL 变 `/agent/14/budget`、脏数据按钮消失）；M4 无脏数据后退不弹窗、直接离开；M5 `pushState` 路径（点「返回预算表编辑器」）弹 confirm 且 message 恰为 `有未保存的修改，确定离开吗？`、accept 后到 `/budget`；M6 `beforeunload` 路径（dirty 下 `reload()` + `accept()`）弹原生窗（`message` 按规范为空串）；M7 「放弃修改」`dirty=0` 且网格还原原值（`64.00 → 68.00 → 放弃 → 64.00`）。
+
+**H1 `structuredClone` 回退（P2）**：改为 `typeof structuredClone === 'function' ? structuredClone : (o) => JSON.parse(JSON.stringify(o))`。Vite 的 `target` 只降级语法、不注入运行时 API polyfill，仓库既无 `browserslist` 也无 `@vitejs/plugin-legacy` ⇒ 不能假设 `structuredClone` 存在（Chrome < 98 内核的 iframe/webview 里整页功能不可用）；前提是快照就是 `GET /preview` 的纯 JSON（无 Date / Map / 循环引用），JSON 往返逐字段等价。
+
+**H2 `replaceState` 未覆盖（P2，只记不改）**：`window.history.replaceState` 与 RR 的 `navigate(x, { replace: true })` **不弹确认** —— 本 effect 只覆写 `pushState`、只监听 `popstate`。当前唯一实例是 `App.jsx:22` 的 `<Navigate to="/login" replace />`（token 失效，本来也要卸载），今天没有丢数据路径；已在代码注释里标为**已知未覆盖**，本轮不去实现 `replaceState` 拦截。
 
 **上一轮的三次运行**（均未改动产品代码）：①探路因 `getName` 不存在而崩（`FWorksheet` 只有 `getSheetName`）；②正式因脚本在 ⑥ 的断言而崩；③采到 ⑥ 证据后在 `reload` 超时中断 —— 当时用了 `dismiss()`，会取消导航把 reload 卡死，应改用 `accept()`。**本轮 2 次运行**完成 ⑥ 复验 + ⑧ 两条路径 + ⑨，三项均 PASS（第 1 次运行的判据里「实例是否重建」一度用 `wb.getId()` 判定，但该值是快照 id、重建后不变，属判据写错；改用「在 FUniver API 对象上打戳」判定后重跑）。
 
