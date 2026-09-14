@@ -2590,7 +2590,7 @@ cd /home/clawhelper/telechat-latest && git add -A quota/docs/superpowers && git 
 - 后端全量测试 **`82 passed, 10 warnings in 24.57s`**。
 - `/agent/13/budget` 顶栏两按钮齐备（`在线预览`、`下载预算表`），浅色下由 Playwright 实际点中。
 - `在线预览` → `/agent/13/workbook`：`canvas` 数 = **3**；快照 **15 张表**（14 张业务表 + 隐藏表 `_ext1`），底部标签栏 **11** 个（另 3 张 hidden：下拉表单 / 信息填写表 / 表三乙），叶子节点文本对 11 个表名**各命中 1 次**；点「集成工作量细表」活动表由 `参数表` 切到它（截图字节 `161,436 → 166,775`）。
-- `下载预算表` → `expect_download()` 捕获，文件名 `预算表.xlsx`。（**字节数本次未记录**；旧记录的 202,502 bytes 是按 2026-09-12 的产物得出的，已过时。）
+- `下载预算表` → `expect_download()` 捕获，文件名 `预算表.xlsx`，**202,503 bytes**（`/tmp/t6_downloads/light/预算表.xlsx`）。同次 Step 4 落盘的 `/tmp/wb_final_13.xlsx` = 202,502 bytes、`wb_final_12.xlsx` = 201,902 bytes —— 逐次运行的 zip 时间戳带来 ±1 字节抖动，故与旧记录的 202,502 bytes **实质一致**（不是「已过时」）。
 - `返回预算表编辑器` → 回到 `/agent/13/budget`，页面含「表三甲」。
 
 ### 2. 预览保真度：`#NAME?` 归零，报错率 0.48%；剩余 8 个是模板自带的 `#DIV/0!` ✅
