@@ -275,10 +275,10 @@ coord_map = {
 | 3 | 保存 | PASS | 提示「已保存 1 处修改」；页面该格显示 49.00；**服务端复读** `GET /preview`：`表三甲!E9` 48 → **49**。`07_saved.png`、`prev14_after.json` |
 | 4 | reload 后仍是新值 | PASS（服务端证据） | 验收后重新 `GET /preview` 得 49.0（真落库）。**脚本缺陷**：reload 后活动表回到快照默认的 `参数表`，脚本没再点标签，故 `10_reload.png` 拍到的是参数表而非 E9 |
 | 5 | 矩阵外 / 公式列被拒 | PASS | 改 `H9`（公式列）→「表三甲」第 9 行 H 列是只读区域，不可编辑（`05_reject_H9.png`）；改 `A9`（序号列）→ 同类提示、格值仍为 2（`06_reject_A9.png`）；两次尝试后脏数据仍为 1；**全表逐格比对 vs 验收前快照：只有 `表三甲!E9` 一处差异** |
-| 6 | 放弃修改 | **未验证** | 见「尚未验证项」 |
+| 6 | 放弃修改 | **FAIL（缺陷，见「T4-3 补验结果」）** | 脏数据清零 ✓、服务端未变 ✓；**但网格未还原** —— 放弃后 `表三甲!E9` 仍显示 49.00（原值 48.00） |
 | 7 | 保存后活动表保持在原表 | PASS（保存路径） | `07_saved.png`：整体重建后标签栏仍高亮 `表三甲`、表内容是「建筑安装工程量预算表（表三甲）」；脚本另以「点标签 + 活动标签 class 判定」交叉确认 `before=表三甲 / after=表三甲`（`run_result.json`，同一判定在 reload 后正确报出 `参数表`，说明不是恒真） |
-| 8 | 有脏数据时离开页面的确认 | **未验证** | 见「尚未验证项」 |
-| 9 | 保存期间防重复提交 | **未验证** | 见「尚未验证项」 |
+| 8 | 有脏数据时离开页面的确认 | **部分验证** | 有脏数据时 `page.reload()` 被 `beforeunload` 拦截（注册 dialog 监听并 `dismiss()` 后 reload 30s 超时＝导航被取消）；未捕获 dialog.message，`pushState` 自定义弹窗路径未测 |
+| 9 | 保存期间防重复提交 | **未验证** | 脚本在 ⑧ 的 `reload` 处 `TimeoutError` 中断，未执行到 ⑨ |
 | 10 | console 无**新增** error | PASS | 仅有既有的 antd `Spin tip` 弃用警告、Univer 图标的 `Invalid DOM property`、React 卸载竞态 |
 
 **A 项用到的 API**（读 `.d.ts` 核对，非猜测）：
@@ -307,9 +307,20 @@ coord_map = {
 | 4 | 保存/放弃后**活动工作表被重置回 `参数表`**（按快照整体重建的副作用） | UX 小瑕疵 | **已修**（`8d70747`）：`ActiveSheetChanged` 跟踪活动表 id，重建后切回；保存路径已在浏览器验证（T4 #7），放弃路径共用同一次恢复但未在浏览器验证 |
 | 5 | `BudgetWorkbookPage.jsx:28` 的「只读」文案已过时 | 文案误导 | **已修**（`8d70747`）：改为「数据区可编辑 · 灰底只读」，与本页图例「灰色底纹为只读区域」一致，且不列举不全的只读清单（`04_dirty.png` 可见） |
 
-### 尚未验证项（T4 后更新）
+### T4-3 补验结果（T3 遗留三项，2026-09-14）
 
-- **① 离开页面确认**、**② 保存期防重复提交** —— **仍未在浏览器验证**。原因**不是缺陷**，而是**验收脚本自身缺陷 + 3 次 Playwright 上限用尽**：
-  - 第 3 次运行在「保存」后 `reload`，而 **reload 后活动表是快照默认的 `参数表`**（首次加载路径，与已修的 #4 无关）；脚本此后**没有再点 `表三甲` 标签**，就接着改 `E12`/`E13` → 脏数据始终为 0（要么被只读校验拒掉、要么按键根本没送到网格 —— 脚本没留下能区分两者的证据）→ 「放弃修改」「离开确认」「保存中禁用」三条都触发不到。
-  - 补齐办法（需再跑 1 次）：每次编辑前显式点目标标签并断言活动标签；提示文案别用 `.ant-message-notice-content` 抓（本仓实测抓不到），改断言页面文本或 `.ant-message`。
+> 补验只在**临时 session 14**（从 13 逐行克隆）上操作，验收后删除；**session 13 全字段（含主键）比对 `IDENTICAL`**。克隆/清理脚本 `/tmp/t4c/{clone,cleanup}.py`（未提交）；截图 `/tmp/t4c_discard.png`、`/tmp/t4c_leave.png`。
+
+**规避「重建后活动表被重置」**（上一轮栽跟头点）：每次编辑前用 facade 显式切表并**断言**切成功 —— `window.__univerAPI.getActiveWorkbook().getSheetByName(name).activate()`，随后读回 `getActiveSheet().getSheetName()` 必须等于目标。实跑核对到的 facade 名（`setup.js` 里临时 DEV 钩子暴露 `window.__univerAPI`，**已 `git checkout --` 还原，`git diff --stat` 为空**）：`FWorkbook` 有 `getSheets`/`getSheetByName`/`getSheetBySheetId`/`getActiveSheet`；`FWorksheet` 有 **`getSheetName`（没有 `getName`）**、`activate`、`getRange`；`FRange` 有 `getValue`/`setValue`/`setValues`。
+
+| # | 结果 | 证据（本轮实跑输出） |
+|---|---|---|
+| ⑥ 放弃修改 | **FAIL（缺陷）** | 改 `表三甲!E9` 48→49，脏数据 1（`保存修改（1）`）；点「放弃修改」→ `保存修改（0）`（**脏数据已清零 ✓**）、`GET /preview` 仍 `48.0`（**服务端未变 ✓**）；**但网格未还原** —— `live=49.00`、新实例 `getSnapshot()` 该格 `=49`。 |
+| ⑧ 离开拦截 | **部分验证（原生 beforeunload 生效）** | 造脏数据后 `page.reload()` 在注册 dialog 监听并 `dismiss()` 的情况下 **30s 超时**（导航被取消）→ `beforeunload` 拦截确实触发；**未捕获 dialog.message**，自定义 `history.pushState` 弹窗路径未测。 |
+| ⑨ 保存期防重复提交 | **未验证** | 脚本在 ⑧ 的 `reload` 处抛 `TimeoutError` 中断，未执行到 ⑨；`/tmp/t4c_saving.png` 未生成。 |
+
+**⑥ 缺陷详情**：`BudgetWorkbook.handleDiscard()` 只做「清空脏数据 Map + `renderKey++`」。`renderKey` 确在重建 effect 的依赖里，故实例会重建，但重建用的仍是 `GET /preview` 返回、又被 `createWorkbook(snapshot)` **就地改写**过的同一个 `snapshot` 对象 ⇒ 重建出来仍带用户的编辑值。判据：新实例 `getSnapshot()` 该格 = 49（编辑值），而 React 侧从未 `setSnapshot` 过 49；且重建后头部按钮仍在（未走 error Alert），说明 effect 确实重跑、`window.__univerAPI` 已换成新实例。**此为强推断：受 3 次运行上限所限，未再做一次决定性运行确认「快照对象被就地改写」这一条。**
+拟最小修（**未实施、未验证**）：把交给 Univer 的数据与 React 持有的快照解耦 —— 例如 `createUniverInstance(el, structuredClone(snapshot))`，或为「放弃」保留一份原始快照副本。
+
+**补验过程三次运行**（均未改动产品代码）：①探路因 `getName` 不存在而崩（`FWorksheet` 只有 `getSheetName`）；②正式因我脚本在 ⑥ 的断言而崩；③采到 ⑥ 证据后在 `reload` 超时中断。**建议再授权 1–2 次运行**：⑧（改用 `dialog.accept()` 并捕获 message，再测自定义弹窗）、⑨（用 `page.route` **不 continue** 的方式挂起 `/preview/save` 制造可观测窗口，断言按钮 `disabled` 且请求计数为 1）、以及 ⑥ 修复后的复验。
 - `84e282b` 与浏览器验证版本的两处差异（删临时调试日志、底色判定改为经 `snapshot.styles` 解析 style id）：本轮已顺带验证 —— 矩阵外底纹在浏览器里正常渲染（`03`/`04`/`06` 截图）。
