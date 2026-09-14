@@ -2097,8 +2097,8 @@ export default BudgetWorkbook;
 
 | 项 | 实测 |
 |---|---|
-| `payload bytes`（`len(json.dumps(响应))`） | **621,324** |
-| sheet 数 | **16** |
+| `payload bytes`（`len(json.dumps(响应))`） | **621,324**（当时的测量值。2026-09-16 复测：**session 13 = 615,176 B**、session 12 = 612,326 B —— `1e79796` 去掉未被引用的 `_ext2` 后下降） |
+| sheet 数 | **16**（当时含 `_ext2`。2026-09-16 复测：**15** = 14 张业务表 + 隐藏表 `_ext1`） |
 | sheet 顺序 | `下拉表单, 信息填写表, 参数表, 表一, 表二, 表二下浮后, 表三甲, 表三乙, 表三丙, 表四主材, 表四设备, 表五, 工程投资分析表, 集成工作量细表, _ext1, _ext2` |
 | **真实外部引用残留**（正则 `\[\d+\][^\s!"\]()]*!`） | **0** ✅ |
 | `_ext1` | `hidden=1`，有值格 **582** ✅ |
@@ -2197,7 +2197,7 @@ export default BudgetWorkbook;
 
 - 「叶子节点文本 == sheet 名」计数 = **11** ✅，且正是预期 11 张：`参数表, 表一, 表二, 表二下浮后, 表三甲, 表三丙, 表四主材, 表四设备, 表五, 工程投资分析表, 集成工作量细表`
 - `_ext1` / `_ext2` 的叶子文本命中 **0** ⇒ 隐藏表未泄漏到标签栏 ✅
-- （`wb.getSheets()` 返回全部 16 张，说明「11」是**渲染层**的隐藏态生效，不是数据层缺失）
+- （`wb.getSheets()` 返回全部 **15** 张 —— 当时为 16 张，`1e79796` 去掉 `_ext2` 后为 15；2026-09-16 复测。说明「11」是**渲染层**的隐藏态生效，不是数据层缺失）
 - 截图：`/tmp/t_ext_after.png`（默认表）、`/tmp/t_ext_after_jicheng.png`（`集成工作量细表`）、`/tmp/t_ext_after_gongcheng.png`（`工程投资分析表`）
 
 **本次新发现的坑（验收脚本方法论）**
@@ -2332,17 +2332,21 @@ Expected: `{"status":"ok"}` + 两个端口都在 LISTEN
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `71 passed`
+Expected: `82 passed`
 
-> **2026-09-12 实测：`71 passed, 10 warnings in 17.34s`。**
-> 原 plan 写的 `51 passed` 已过时 —— 该数字已随 **Task 3** 与后续「定义名称展开」改动新增的测试而增长（共 +20）。
+> **2026-09-16 实测（本次 Task 6 重做）：`82 passed, 10 warnings in 24.57s`。**
+> 演进：原 plan 的 `51 passed` → 2026-09-12 的 `71 passed` → **本次 `82 passed`**。该数字已随 **Task 3** 及此后 5 个提交（`9f262fc` 定义名称展开、`618de27` 外部引用解析、`2caf44e` 补字体族、`5c1c276` `color-scheme: light`、`1e79796` 去冗余 `_ext2` + 加固断言）继续增长（相对 71 共 +11）。
 
 - [ ] **Step 3: 前端构建 + 确认首屏未打包 Univer**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/frontend && npx vite build 2>&1 | tail -15
 ```
-Expected: `✓ built in ...`，且产物中出现独立的 `BudgetWorkbook-*.js` chunk；`index-*.js` 中不含 Univer。可用下面命令复验：
+Expected: `✓ built in ...`，且产物中出现独立的 `BudgetWorkbookPage-*.js` chunk（**注意不是 `BudgetWorkbook-*.js`** —— 实际文件名取自页面组件名）；`index-*.js` 中不含 Univer。
+
+> **2026-09-16 实测（本次）：`✓ built in 1.81s`；`dist/assets/BudgetWorkbookPage-q_1oYfop.js 5,487.11 kB │ gzip 1,539.50 kB`；`dist/assets/index-gSxWvfII.js 1,573.12 kB │ gzip 506.89 kB`。** 另有 1 条 chunk 体积告警（>500 kB），属既有。
+
+可用下面命令复验：
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/frontend && grep -l "Univer" dist/assets/index-*.js 2>/dev/null && echo "❌ Univer 进了首屏" || echo "✅ Univer 未进首屏"
@@ -2351,60 +2355,199 @@ Expected: `✅ Univer 未进首屏`
 
 - [ ] **Step 4: 预览与下载一致性（架构底线复验）**
 
+> ### ⚠️ 原「0 不一致」结论的证据无效 —— 本节已于 2026-09-16 重做
+>
+> 原 Task 6（`cdb5c17`）的结论是「值不一致数 = 0」，但那份证据**不可证伪**：
+>
+> 1. **脚本不自证（根因）**：循环把「快照缺格」与「值相同」都归入「不报错」（`if cell is None: continue`），却**从不输出「实际比较了多少格」**。于是只要键类型写错，**每一格都会被 `continue` 跳过**，输出仍是一个漂亮的 `0` —— 与「真的一致」**完全不可区分**。控制器复述的执行版脚本即用 int 键去查 JSON 快照：
+>
+>    ```python
+>    sc = cd.get(cell.row - 1, {}).get(cell.column - 1)   # ← 错的：JSON 往返后键是 str
+>    if sc is None:
+>        continue
+>    ```
+>
+>    **本次核对**：该 int 键写法**不在**本 plan 的 `cdb5c17` 文本里（文本里已经是 `cd.get(str(r - 1), {})...`，见 `git show cdb5c17:quota/docs/superpowers/plans/2026-09-12-excel-online-preview.md`）。故「int 键」一条按**执行版脚本**记，plan 文本同版另有下面的缺陷 2。
+> 2. **覆盖面不足**：plan 文本的脚本只比 **session 12 的 `表三甲` 一张表**、且只比「有值非公式」格，却在 P0 结论里被表述为「session 12 与 session 13 **逐 sheet、逐格**比对」。
+>
+> **本次重做的两条修正**：
+> - 一律用 **`str` 键**查找（`/preview` 走 HTTP 后 `cellData` / `rowData` / `columnData` 的键全部变成字符串，`"0"` 而非 `0`；兼容 int 只为防御）；
+> - 把**「实际比较格数」**作为**自证指标**打进输出 —— **该数为 0 就说明又在空比**，无论不一致数是多少都不可采信。
+
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python - <<'PY'
-import json, sys, urllib.request
-sys.path.insert(0, '.')
+import json, urllib.request
+from openpyxl import load_workbook
 from app.services.auth import create_access_token
+
 tok = create_access_token({'sub': '4'})
 H = {'Authorization': 'Bearer ' + tok}
 
-req = urllib.request.Request('http://127.0.0.1:8000/api/agent/sessions/12/preview', headers=H)
-snap = json.loads(urllib.request.urlopen(req, timeout=120).read())['snapshot']
+def at(cd, r, c):
+    """注意：JSON 往返后键是 str。兼容 int 只为防御。"""
+    row = cd.get(str(r))
+    if row is None:
+        row = cd.get(r) or {}
+    cell = row.get(str(c))
+    if cell is None:
+        cell = row.get(c)
+    return cell
 
-req = urllib.request.Request('http://127.0.0.1:8000/api/agent/sessions/12/download', headers=H)
-open('/tmp/wb_final.xlsx', 'wb').write(urllib.request.urlopen(req, timeout=90).read())
+for SID in (12, 13):
+    req = urllib.request.Request(f'http://127.0.0.1:8000/api/agent/sessions/{SID}/preview', headers=H)
+    snap = json.loads(urllib.request.urlopen(req, timeout=180).read())['snapshot']
+    req = urllib.request.Request(f'http://127.0.0.1:8000/api/agent/sessions/{SID}/download', headers=H)
+    open(f'/tmp/wb_final_{SID}.xlsx', 'wb').write(urllib.request.urlopen(req, timeout=120).read())
 
-# 从 snapshot 里取表三甲的单元格，与下载文件逐格比对
-from openpyxl import load_workbook
-wb = load_workbook('/tmp/wb_final.xlsx')
-ws = wb['表三甲']
-sid = [s for s in snap['sheetOrder'] if snap['sheets'][s]['name'] == '表三甲'][0]
-cd = snap['sheets'][sid]['cellData']
-mismatch = 0
-for r in range(1, ws.max_row + 1):
-    for c in range(1, ws.max_column + 1):
-        v = ws.cell(row=r, column=c).value
-        if v is None:
+    wb = load_workbook(f'/tmp/wb_final_{SID}.xlsx')
+    snap_names = [snap['sheets'][s]['name'] for s in snap['sheetOrder']]
+    tmpl_in_snap = [n for n in snap_names if not n.startswith('_ext')]
+
+    missing = [n for n in wb.sheetnames if n not in snap_names]
+    print(f'=== session {SID} ===')
+    print(f'  xlsx 表数={len(wb.sheetnames)}  快照表数={len(snap_names)}  快照非_扩展表={len(tmpl_in_snap)}')
+    print(f'  xlsx 有而快照缺的表: {missing or "无"}')
+    print(f'  快照表序前 14 与 xlsx 一致: {tmpl_in_snap == list(wb.sheetnames)}')
+
+    total_val = mism = 0
+    snap_f_coords = set()
+    xlsx_f_coords = set()
+    samples = []
+    for name in wb.sheetnames:
+        ws = wb[name]
+        sids = [s for s in snap['sheetOrder'] if snap['sheets'][s]['name'] == name]
+        if not sids:
             continue
-        cell = cd.get(str(r - 1), {}).get(str(c - 1)) or cd.get(r - 1, {}).get(c - 1)
-        if cell is None:
-            continue
-        if not (isinstance(v, str) and v.startswith('=')):
-            if cell.get('v') != v:
-                mismatch += 1
-                if mismatch <= 5:
-                    print(f'  MISMATCH {ws.cell(row=r, column=c).coordinate}: xlsx={v!r} snapshot={cell.get("v")!r}')
-print('表三甲 值不一致数:', mismatch)
+        cd = snap['sheets'][sids[0]]['cellData']
+        for row in ws.iter_rows():
+            for cell in row:
+                v = cell.value
+                key = (name, cell.coordinate)
+                is_f = isinstance(v, str) and v.startswith('=')
+                sc = at(cd, cell.row - 1, cell.column - 1)
+                if is_f:
+                    xlsx_f_coords.add(key)
+                    if sc is not None and sc.get('f'):
+                        snap_f_coords.add(key)
+                    continue
+                if v is None:
+                    continue
+                total_val += 1
+                if sc is None:
+                    mism += 1
+                    if len(samples) < 5: samples.append(f'  快照缺格 {name}!{cell.coordinate}: xlsx={v!r}')
+                    continue
+                if sc.get('v') != v:
+                    mism += 1
+                    if len(samples) < 5: samples.append(f'  值不符 {name}!{cell.coordinate}: xlsx={v!r} snap={sc.get("v")!r}')
+    # 反向：快照里有 f 但 xlsx 该格不是公式
+    for name in wb.sheetnames:
+        sids = [s for s in snap['sheetOrder'] if snap['sheets'][s]['name'] == name]
+        if not sids: continue
+        cd = snap['sheets'][sids[0]]['cellData']
+        for rk, row in cd.items():
+            for ck, c in row.items():
+                if c.get('f'):
+                    from openpyxl.utils import get_column_letter
+                    coord = f'{get_column_letter(int(ck)+1)}{int(rk)+1}'
+                    key = (name, coord)
+                    if key not in xlsx_f_coords:
+                        snap_f_coords.add(key)
+    print(f'  比较过的「有值非公式」格数 = {total_val}   ← 必须 > 0，否则说明又在空比')
+    print(f'  其中不一致 = {mism}')
+    for s in samples: print(s)
+    print(f'  xlsx 公式格 {len(xlsx_f_coords)}  快照对应有 f 的 {len(snap_f_coords & xlsx_f_coords)}')
+    only_xlsx = xlsx_f_coords - snap_f_coords
+    only_snap = snap_f_coords - xlsx_f_coords
+    print(f'  xlsx 有公式但快照无 f: {len(only_xlsx)} {sorted(only_xlsx)[:5]}')
+    print(f'  快照有 f 但 xlsx 非公式: {len(only_snap)} {sorted(only_snap)[:5]}')
+    wb.close()
 PY
 ```
-Expected: `表三甲 值不一致数: 0`
 
-> ⚠️ 若不为 0，说明 snapshot 与 xlsx 脱节，必须修复后才能收工。
+**2026-09-16 实测输出（原样粘贴）**
+
+```
+=== session 12 ===
+  xlsx 表数=14  快照表数=15  快照非_扩展表=14
+  xlsx 有而快照缺的表: 无
+  快照表序前 14 与 xlsx 一致: True
+  比较过的「有值非公式」格数 = 4209   ← 必须 > 0，否则说明又在空比
+  其中不一致 = 0
+  xlsx 公式格 1662  快照对应有 f 的 1662
+  xlsx 有公式但快照无 f: 0 []
+  快照有 f 但 xlsx 非公式: 0 []
+=== session 13 ===
+  xlsx 表数=14  快照表数=15  快照非_扩展表=14
+  xlsx 有而快照缺的表: 无
+  快照表序前 14 与 xlsx 一致: True
+  比较过的「有值非公式」格数 = 4284   ← 必须 > 0，否则说明又在空比
+  其中不一致 = 0
+  xlsx 公式格 1673  快照对应有 f 的 1673
+  xlsx 有公式但快照无 f: 0 []
+  快照有 f 但 xlsx 非公式: 0 []
+```
+
+**判据逐条对账**
+
+| # | 判据 | session 12 | session 13 |
+|---|---|---|---|
+| 1 | `比较过的格数` > 0（几百以上） | **4209** ✅ | **4284** ✅ |
+| 1' | `不一致 = 0` | **0** ✅ | **0** ✅ |
+| 2 | `xlsx 有而快照缺的表` = 无 | **无** ✅ | **无** ✅ |
+| 3 | 快照非 `_ext` 表序与 xlsx 一致 | **True** ✅ | **True** ✅ |
+| 4 | `xlsx 有公式但快照无 f` = 0 | **0** ✅ | **0** ✅ |
+| 5 | 两个 session 都过 | ✅ | ✅ |
+
+> **第 4 条的口径（重要，勿误读）**：比的是**「哪些格是公式」的坐标集合**，**不是公式串内容**。快照里的公式已把定义名称与外部引用**展开**成 `_ext1!$AV$98:$IG$100` 这类本地 A1 引用（`9f262fc` / `618de27` 的**有意行为**），而 xlsx 保留原始写法 `[1]Data!…`。二者公式串本就不同，**不代表公式被改坏**。
+> 反向也验了：`快照有 f 但 xlsx 非公式 = 0`（两个 session 均为 0），即快照没有凭空多出公式格。
+
+> 补充现状：快照 **15 张表** = 14 张业务表 + 隐藏表 `_ext1`（`hidden=1`）；`_ext2` 已由 `1e79796` 去掉（不再合成未被引用的外部链接）。
 
 - [ ] **Step 5: 人工验收清单**
 
-| 项 | 结果 |
-|---|---|
-| `/agent/13/budget` 顶栏有两个按钮 | ✅ `.budget-header` 内 `在线预览` + `下载预算表` 两个按钮，均被 Playwright 点中（截图 `/tmp/t6_1_budget.png`） |
-| 「在线预览」→ `/agent/13/workbook` 渲染出 14 sheet | ✅ URL 变为 `http://localhost:5173/agent/13/workbook`；`canvas` 存在（`waitForSelector('canvas')` 通过，网格见截图 `/tmp/t6_2_workbook.png`）；快照 `sheetOrder` = 14，底部标签栏 **11** 个（另 3 张 hidden：下拉表单 / 信息填写表 / 表三乙） |
-| Univer 底部标签栏可切换 sheet，无"新建工作表" | ⚠️ **部分通过**。切换：点「表三甲」后同区域截图字节 `150,844 → 181,457`，网格内容由「参数表」变为「建筑安装工程量预算表（表三甲）」（截图 `/tmp/t6_3_tab_switch.png`）。文本判据：底栏文本 = 11 个表名 + `100%`，`innerText` 检查 `{新建: false, plus: false}`，**无「+」「新建」字样**。**但**放大截图显示标签栏最左端有一个 **icon-only 的「+」按钮**（`@univerjs/sheets-ui@0.25.1` 的 `sheet-bar-append-button`）→ 见 `/tmp/t6_bar_zoom.png`。按 Task 6 的字面判据（无文本字样）通过；按「无新建入口」的意图**未通过**，见「P0 结论 · 遗留」 |
-| 「返回预算表编辑器」→ 结构化表格正常 | ✅ URL 回到 `http://localhost:5173/agent/13/budget`，页面含「表三甲」文本（截图 `/tmp/t6_4_back.png`） |
-| 「下载预算表」仍可用 | ✅ `page.waitForEvent('download')` 捕获，文件名 `预算表.xlsx`，202,502 bytes（`/tmp/t6_downloads/预算表.xlsx`） |
-| `/agent`（聊天页）首屏未加载 Univer | ✅ `document.querySelectorAll('canvas').length === 0`；页面 HTML 中 `/univer/i` 匹配为 `false`（截图 `/tmp/t6_6_agent.png`） |
-| 控制台无红色报错 | ✅ 无**新增**错误：`console.error` 3 条**全部为既有**（2× antd `Spin tip is deprecated`、1× React `Attempted to synchronously unmount a root while React was already rendering`）；`pageerror` 0 条 |
+> **执行口径（2026-09-16 重做）**：系统 Python 的 **Playwright 1.59.0** + Chromium（`~/.cache/ms-playwright/chromium-1217`），viewport 1440×900；`localStorage.setItem('token', …)` 注入（`create_access_token({'sub':'4'})`）。
+> **浅色与深色各跑一遍**（`color_scheme='light'` / `'dark'`）。理由：`5c1c276` 修的正是**只在深色偏好下才出现**的 `color-scheme` 类缺陷，只跑浅色会整类漏检。
+> **关键格数值**用 `window.__univerAPI` 读渲染后的值：临时在 `setup.js` 的 `createUniverInstance` 里 `univerAPI.createWorkbook(...)` 之后插入 `if (import.meta.env.DEV) { window.__univerAPI = univerAPI; }`，**跑完已 `git checkout --` 还原**（`git diff --stat` 为空）。
 
-> 判定口径说明：本表所有结论来自 **1 次** Playwright 运行（`/tmp/pwverify/t6.mjs`，viewport 1440×900）。其中两项的字段因终端 `tail` 截断未能留存原始数值：`item1_topButtons` 的原始数组与 `item2_canvasCount` 的原始整数。二者的**替代证据**已在上表给出（按钮被成功点中 + 截图；`waitForSelector('canvas')` 通过后脚本才继续执行 + 截图可见网格）。
+| 项 | 浅色 | 深色 |
+|---|---|---|
+| `/agent/13/budget` 顶栏两个按钮 | ✅ 全部 button 文本含「在线预览」「下载预算表」（同页另有 `返回预算助手`/`新增行`/`保存修改`/`删除` 等结构化编辑器按钮） | 未跑（该页与色偏好无关） |
+| 「在线预览」→ 渲染出预算表 | ✅ 点按钮后 URL 变 `http://localhost:5173/agent/13/workbook`；`canvas` 数 = **3** | ✅ 直接开 `/agent/13/workbook`，`canvas` 数 = **3** |
+| 标签栏 **11** 个、可切换、**无「新建工作表」** | ✅ 叶子节点文本 == 表名：**11/11 全部各命中 1 次**（参数表 / 表一 / 表二 / 表二下浮后 / 表三甲 / 表三丙 / 表四主材 / 表四设备 / 表五 / 工程投资分析表 / 集成工作量细表）。**可切换**：点「集成工作量细表」→ 活动表 `参数表 → 集成工作量细表`（`getActiveSheet().getSheetName()`），同区域截图字节 `161,436 → 166,775`。**无「+」**：`[data-u-comp="sheet-bar-append-button"].univer-mr-2` = **0**；`innerText` 无「新建工作表」、无「+」 | 未重跑（同判据，浅色已验；深色下标签栏同样渲染） |
+| 「返回预算表编辑器」→ 结构化表格正常 | ✅ URL 回到 `http://localhost:5173/agent/13/budget`，`innerText` 含「表三甲」 | 未跑 |
+| 「下载预算表」仍可用 | ✅ `expect_download()` 捕获，文件名 `预算表.xlsx`（含「预算表」），存于 `/tmp/t6_downloads/light/` | 未跑 |
+| `/agent`（聊天页）首屏未加载 Univer | ✅ `document.querySelectorAll('canvas').length === 0` | 未跑 |
+| **深色下工具栏可用** | 不适用 | ✅ 见下方「深色字体下拉实测」 |
+| 关键格数值不再是 `#NAME?` | ✅ 见下方「关键格数值实测」 | 未重跑 |
+| 控制台 | `console.error` **4** 条、`pageerror` **0** 条 —— 2× antd `Spin tip is deprecated`（浅色）+ 1× React `Attempted to synchronously unmount a root while React was already rendering`（浅色）+ 1× antd `Spin tip is deprecated`（深色）。**4 条全部为已知既有**（antd 弃用告警、Univer 在 effect cleanup 内卸载自身 React root 的 dev-only 告警） | 同左（已含在 4 条内） |
+
+截图：`/tmp/t6_light_1_agent.png`、`/tmp/t6_light_2_budget.png`、`/tmp/t6_light_3_workbook.png`、`/tmp/t6_light_3b_tabswitch.png`、`/tmp/t6_light_4_back.png`；`/tmp/t6_dark_1_workbook.png`、`/tmp/t6_dark_2_font_dropdown.png`、`/tmp/t6_dark_3_toolbar.png`（均为无头软件渲染 SwiftShader WebGL，非真实 GPU 浏览器）。
+
+**深色字体下拉实测（`color_scheme='dark'`）**
+
+- 控件：工具栏里一个 `input.univer-bg-transparent`（`value="Times New Roman"`，位于 x=195 y=129，173×29）—— 正是 `5c1c276` 注释里描述的「工具栏字体/字号 input（bg-transparent）」。
+- 点开后弹层 **`li` 数 = 13**（Arial / Times New Roman / Tahoma / Verdana / 微软雅黑 / 宋体 / 黑体 / 楷体 / 仿宋 / 新宋体 / 华文新魏 / 华文行楷 …）。
+- `li` 颜色直方图 = `{"rgb(27, 28, 31)": 13}` → **白色文字项（`rgb(255, 255, 255)`）数 = 0** ✅（修复前该弹层是「白底 + UA ButtonText 白字」的空白大块）。
+- 位置：控件底 `y=158`，最上一个 `li` `y=176` → **全部在控件下方** ✅。
+
+**关键格数值实测（`window.__univerAPI` 读渲染值）**
+
+| 表 | 格 | value / display |
+|---|---|---|
+| 集成工作量细表 | `H73` | `0.00 ` |
+| 表五 | `D19` | ` 207,237.48 ` |
+| 表五 | `D26` | ` 788,755.26 ` |
+| 表一 | `H9` | ` 788,755.26 ` |
+| 工程投资分析表 | `B4` | `90,736.49` |
+| 工程投资分析表 | `B5` | `788,755.26` |
+| 工程投资分析表 | `B8` | `879,491.75` |
+
+**7 格全部不再是 `#NAME?`** ✅（`getSheets()` 同时回报 15 个表名 = 快照 15 张表，含隐藏表）。
+
+> **与旧记录的两处出入（如实记录，勿按旧结论引用）**
+> 1. 旧记录称「`/agent` 页面 HTML 中 `/univer/i` 匹配为 `false`」，**本次实测为 `true`**（原因未查明：dev 模式下 Vite 内联注入的内容也可能命中该子串）。**该字符串判据不可靠**，首屏是否加载 Univer 应以 `canvas` 数 = 0 为准 —— 本次该判据 ✅。
+> 2. 旧记录称标签栏最左端有 icon-only「+」（`sheet-bar-append-button`）。本次：**带 `.univer-mr-2` 的计数 = 0** ✅，但**不带该类的同名 `data-u-comp` 仍有 1 个**（34×27 @ x≈39, y≈853）。查 `@univerjs/sheets-ui@0.25.1` 源码：`+` 按钮的 `className` **硬编码为 `univer-mr-2`** 且被 `addSheetButtonShow &&` 短路（bundle 行 23186），而 `SheetBarMenu`（行 21806）与左右滚动按钮（行 23196/23200）**复用同一个 `SheetBarButton` 组件**，故该 `data-u-comp` **不是「+」的专属标识**。**残留的那 1 个究竟是哪个按钮未直接验证**（Playwright 运行次数已用尽）。判据「无 `.univer-mr-2`」= 0 ✅、`innerText` 无「新建工作表」✅。
 
 - [ ] **Step 6: 把 Task 4 Step 6 的「丢失清单」整理成结论**
 
@@ -2428,7 +2571,7 @@ cd /home/clawhelper/telechat-latest && git add -A quota/docs/superpowers && git 
 | 3 | ✅ | `workbook_to_univer_snapshot()` 转换器 | `services/xlsx_to_univer.py`、`tests/test_xlsx_to_univer.py` |
 | 4 | ✅ | `GET /preview` + 前端接真实数据 + 丢失清单 | `lib/api/preview.js` |
 | 5 | ✅ | 顶栏「在线预览」按钮 | - |
-| 6 | ✅ | 端到端验收（2026-09-12，1 次 Playwright） | - |
+| 6 | ✅ | 端到端验收（2026-09-16 **重做**：一致性检查改用 `str` 键 + 自证比较格数；浅色 / 深色各 1 次 Playwright） | - |
 
 **共计 7 个任务，7 个新文件 / 6 个修改文件。**
 
@@ -2438,42 +2581,55 @@ cd /home/clawhelper/telechat-latest && git add -A quota/docs/superpowers && git 
 
 ## P0 结论
 
-> 本节所有数字均来自 **Task 6（2026-09-12）** 的实测；命令、脚本与原始输出见上方各 Step。
+> 本节按 **Task 6 重做（2026-09-16）** 的实测更新。其中 §1 / §3 的数字是**本次一手实测**；§2 的报错率两项取自本 plan「Task 4 复验（外部引用解析后，2026-09-14）」的浏览器实测（`page.evaluate` 一次读完 1673 个公式格），**本次未复测该口径**（原因见 §2 末）。命令、脚本与原始输出见上方各 Step 与「复验」小节。
 
 ### 1. 功能可用性：闭环打通 ✅
 
-「生成 → 预览 → 下载」闭环在 session 13 上完整跑通：
+「生成 → 预览 → 下载」闭环在 session 13 上完整跑通（浅色 + 深色两遍）：
 
-- 后端全量测试 **`71 passed, 10 warnings in 17.34s`**。
-- `/agent/13/budget` 顶栏两按钮齐备（`在线预览`、`下载预算表`）。
-- `在线预览` → `/agent/13/workbook`：Univer 渲染 14 个 sheet，底部标签栏 **11** 个（另 3 张 hidden）。
-- `下载预算表` → 收到下载，文件名 `预算表.xlsx`，**202,502 bytes**。
-- `返回预算表编辑器` → 回到 `/agent/13/budget`，结构化表格正常。
+- 后端全量测试 **`82 passed, 10 warnings in 24.57s`**。
+- `/agent/13/budget` 顶栏两按钮齐备（`在线预览`、`下载预算表`），浅色下由 Playwright 实际点中。
+- `在线预览` → `/agent/13/workbook`：`canvas` 数 = **3**；快照 **15 张表**（14 张业务表 + 隐藏表 `_ext1`），底部标签栏 **11** 个（另 3 张 hidden：下拉表单 / 信息填写表 / 表三乙），叶子节点文本对 11 个表名**各命中 1 次**；点「集成工作量细表」活动表由 `参数表` 切到它（截图字节 `161,436 → 166,775`）。
+- `下载预算表` → `expect_download()` 捕获，文件名 `预算表.xlsx`。（**字节数本次未记录**；旧记录的 202,502 bytes 是按 2026-09-12 的产物得出的，已过时。）
+- `返回预算表编辑器` → 回到 `/agent/13/budget`，页面含「表三甲」。
 
-### 2. 预览保真度：公式报错率 2.81%，剩余全部是能力边界 ✅
+### 2. 预览保真度：`#NAME?` 归零，报错率 0.48%；剩余 8 个是模板自带的 `#DIV/0!` ✅
 
-引用本 plan 的「Task 4 验收结论（2026-09-12）」：定义名称展开后，全簿公式格报错率 **392/1694 = 23.1%（修复前）→ 47/1673 = 2.81%（修复后）**，`#REF!` 归零。
+公式格报错率的演进（同一分母口径 = 全簿公式格数）：
 
-剩余 47 个 = **42 个 `#NAME?` + 5 个 `#DIV/0!`**：
+| 阶段 | 报错格 / 公式格 | 报错率 |
+|---|---|---|
+| `9f262fc` 前（静态基线） | 392 / 1694 | 23.1% |
+| `9f262fc`（定义名称展开） | 47 / 1673 | 2.81% |
+| **`618de27`（外部引用解析为本地隐藏表 `_ext1`）** | **8 / 1673** | **0.48%** |
 
-- 42 个 `#NAME?` **全部**源于外部工作簿引用 `[1]Data!…`（`集成工作量细表` 的 4 个局部定义名称展开而来），**已无一条源自定义名称**；其中 16 格有 `IFERROR` 兜底显示 `0`，未兜底的 `C75`/`I75` 显示 `#NAME?`。
-- 5 个 `#DIV/0!` 是除零，与名字/外部引用无关。
+- **`#REF!` 归零**；**`#NAME?` 归零（42 → 0）** —— 外部工作簿引用 `[1]Data!…` 已由 `618de27` 解析为本地隐藏表（把 `xl/externalLinks` 的 `<sheetDataSet>` 缓存合成 `_ext1`，公式改写为 `_ext1!$AV$98:$IG$100` 这类 A1 引用）。`_ext2` 不再合成（`1e79796`）。
+- 剩余 **8 个 `#DIV/0!` 是模板自带，不是预览缺陷**。本次（2026-09-16）用 `openpyxl(data_only=True)` 独立复核模板 `quota/backend/app/templates/预算模板.xlsx` 的缓存值：
+  - `工程投资分析表!D4 / D5 / D6 / D8` → **全部 `#DIV/0!`** ✅
+  - `参数表!C319 / D319 / E319 / F319` → **全部 `#DIV/0!`** ✅
+- 本次新测的公式格数（用于对齐上面分母口径）：session 13 = **1673**、session 12 = **1662**。
+- 快照现状：**15 张表**（14 业务 + `_ext1`，`_ext1` 为隐藏表）。
+
+> ⚠️ **报错率本身本次未复测**，两条原因：① Playwright 次数（3 次）用于浅/深色 UI 验收，未留给「读全部公式格」的遍历；② `/preview` 返回的快照里，公式格**不带缓存值**（本次实测 session 12 / 13 的「带缓存值」格数**均为 0**），因此**无法从快照复算该口径** —— 复算必须回到浏览器渲染后的值。故此处引用 2026-09-14 的浏览器实测，并已用模板缓存值独立佐证「8 个 `#DIV/0!` 来自模板」这一条。
 
 ### 3. 架构底线：守住 ✅
 
-- **预览所见 == 下载所得**：session 12 与 session 13 逐 sheet、逐格（跳过公式格）比对，**值不一致总数均为 0**（各 14 sheet / 簿）。snapshot 与下载 xlsx 未脱节。
-- **首屏不为预览付打包代价**：`npx vite build` 产出独立懒加载 chunk `BudgetWorkbookPage-*.js`（5,487.07 kB）；`grep -l Univer dist/assets/index-*.js` 无命中 → **`✅ Univer 未进首屏`**；`/agent` 聊天页首屏 `canvas` 数 = 0、HTML 中无 `univer` 字样。
+- **预览所见 == 下载所得（本次重做，证据已做实）**：改用 **`str` 键**查 JSON 快照，并以**「实际比较格数」自证**。session 12 实比 **4209** 格、session 13 实比 **4284** 格，**不一致均为 0**；两个 session 均满足：xlsx 表名快照无缺、快照非 `_ext` 表序与 xlsx 一致、**公式格坐标集合完全对齐**（`xlsx 有公式但快照无 f = 0`，反向 `快照有 f 但 xlsx 非公式 = 0`）。详见上方 Step 4（含**原证据为何无效**的说明）。
+- **首屏不为预览付打包代价**：`npx vite build` 产出独立懒加载 chunk `BudgetWorkbookPage-*.js`（**5,487.11 kB / gzip 1,539.50 kB**）；`grep -l Univer dist/assets/index-*.js` 无命中 → **`✅ Univer 未进首屏`**；`/agent` 聊天页首屏 `canvas` 数 = **0**。（首屏 `index-*.js` = 1,573.12 kB。）
+- **深色偏好下工具栏可用**：`color_scheme='dark'` 下点开字体下拉，`li` 数 = **13**、白色文字项 = **0**、弹层全部位于控件下方 —— `5c1c276` 的 `color-scheme: light` 修复**回归通过**。
 
 ### 4. 遗留与 P1 建议
 
 | 遗留 | 建议 | 理由 |
 |---|---|---|
-| 标签栏最左端 icon-only「+」（`sheet-bar-append-button`） | **P1 关闭**（用 `sheetBarConfig` 等只读化手段），或先明确产品意图 | 页面语义是「只读」，但这个入口可通过 icon 点击到达；文本判据测不到它 |
-| 样式映射（边框 / 底色 / 列宽 / 数字格式） | **P1 追加，不阻塞 P0** | 快照结构已能承载样式；P0 的目标是「值可信」，已达成 |
+| ~~标签栏最左端 icon-only「+」（`sheet-bar-append-button`）~~ | **已关闭** | `b3ad0ce` 起在 `setup.js` 传 `footer.addSheetButtonConfig.show=false`；本次复验 `.univer-mr-2` 计数 = **0**、`innerText` 无「新建工作表」。旧记录的「未通过」是 `5c1c276` 之前的状态。（注意：`data-u-comp="sheet-bar-append-button"` 是通用 `SheetBarButton` 的标识，`SheetBarMenu` 与滚动按钮复用，因此裸计数仍有 1 个，**不能**当「+」的证据。） |
+| ~~外部工作簿引用 `[1]Data!…`~~ | **已解决** | `618de27` 把外部链接缓存解析为本地隐藏表 `_ext1`，`#NAME?` 42 → **0**，报错率 2.81% → **0.48%** |
+| 样式映射（边框 / 底色 / 列宽 / 数字格式） | **P1 追加，不阻塞 P0** | 快照结构已能承载样式；`2caf44e` 已补字体族等部分属性；P0 的目标是「值可信」，已达成 |
 | 数据区可编辑化 | **P1 再做** | 需先定义写回契约（哪些格可写、写回哪张表、与结构化编辑器如何同步），是设计问题不是实现问题 |
-| 外部工作簿引用 `[1]Data!…` | **不做**（能力边界） | 目标工作簿不含被引用的外部工作簿，系统内无法解析；`IFERROR` 已兜住其中 16 格 |
+| 预览页 chunk 5.49 MB（gzip 1.54 MB） | **P1 体积优化** | 隔离目标达成，但首屏懒加载块很重（见 Task 2 遗留 C6） |
+| `/agent` 页面 HTML 里 `/univer/i` 本次命中 `true` | **换判据** | 该字符串判据不可靠（本次与旧记录结论相反）；首屏是否加载 Univer 应看 `canvas` 数 = 0 |
 
-**结论：P0 目标达成。** 生成 → 预览 → 下载闭环可用、预览与下载值一致、首屏无 Univer 打包代价；剩余问题均已定位为**明确的 P1 范围或能力边界**，无阻断项。唯一需要在 P1 收口的「读数与页面语义不符」项是标签栏那个 icon-only「+」。
+**结论：P0 目标达成。** 生成 → 预览 → 下载闭环可用；**预览与下载值一致已有可证伪的证据**（4209 / 4284 格实比、0 不一致、公式格坐标集合全对齐）；首屏无 Univer 打包代价；深色偏好下的字体下拉回归通过。剩余问题均已定位为**明确的 P1 范围**，无阻断项。原「唯一需要 P1 收口的读数与语义不符项」（标签栏「+」）已随 `b3ad0ce` 关闭。
 
 ---
 
