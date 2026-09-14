@@ -260,7 +260,8 @@ def test_real_template_converts_without_error():
     wb = load_workbook(str(get_template_path()), data_only=False)
     snap = workbook_to_univer_snapshot(wb)
     wb.close()
-    assert len(snap["sheetOrder"]) == 14
+    # 模板 14 张表 + 2 张合成的外部缓存表 _ext1/_ext2（见 test_external_link_resolve）
+    assert len(snap["sheetOrder"]) == 16
     names = [snap["sheets"][sid]["name"] for sid in snap["sheetOrder"]]
     assert names[0] == "下拉表单"
     assert "表三甲" in names
@@ -286,7 +287,8 @@ def test_real_template_hidden_sheets_are_flagged():
     snap = workbook_to_univer_snapshot(wb)
     wb.close()
     hidden = [snap["sheets"][s]["name"] for s in snap["sheetOrder"] if snap["sheets"][s]["hidden"]]
-    assert sorted(hidden) == sorted(["下拉表单", "信息填写表", "表三乙"])
+    # _ext1/_ext2 是外部链接缓存合成表，同为隐藏表
+    assert sorted(hidden) == sorted(["下拉表单", "信息填写表", "表三乙", "_ext1", "_ext2"])
 
 
 def test_real_template_values_are_json_safe():

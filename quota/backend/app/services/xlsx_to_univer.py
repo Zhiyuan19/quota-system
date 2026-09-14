@@ -35,6 +35,8 @@ from __future__ import annotations
 
 import json
 import re
+import xml.etree.ElementTree as ET
+import zipfile
 
 from openpyxl import Workbook
 from openpyxl.utils import column_index_from_string
@@ -453,6 +455,233 @@ def _sheet_defined_name_map(ws: Worksheet) -> dict[str, str]:
     return _range_names_from(getattr(ws, "defined_names", None))
 
 
+# ---------------------------------------------------------------------------
+# Excel 外部工作簿引用（[n]Sheet!Ref）→ 合成隐藏表 _ext{n}
+#
+# 模板的 8 个定义名称指向外部工作簿（[1]/[2]Data!…），而 Univer 不读
+# xl/externalLinks：名称展开后公式里留下 [n]Data!… 前缀，预览里报 #NAME?。
+# 外部工作簿本机没有，但它的缓存值完整保存在模板 xl/externalLinks/externalLink{n}.xml
+# 的 <sheetDataSet> 里（openpyxl 加载时也把它解析到 wb._external_links）。
+# 故把这些值搬进一张合成的隐藏表 _ext{n}，并把名字改写成指向本地 —— 公式结构一个字符都不改。
+# ---------------------------------------------------------------------------
+
+# 外部引用前缀：[1]Data!$AV$98:$IG$100 → 捕获 "1" 与 "Data!$AV$98:$IG$100"
+_EXTERNAL_REF_RE = re.compile(r"^\[(\d+)\](.+)$")
+# 合成表名前缀：_ext1 / _ext2（分别对应 externalLink1 / externalLink2）
+_EXT_SHEET_PREFIX = "_ext"
+
+
+def _local_tag(tag: str) -> str:
+    """去掉 ElementTree 展开的命名空间前缀：'{ns}sheetData' → 'sheetData'。"""
+    return tag.rsplit("}", 1)[-1]
+
+
+def _convert_external_value(t: str | None, raw):
+    """按 <c> 的 t 属性把外部缓存值定类型。
+
+    t 为 None 或 "n" → 数值：先试 int 再试 float，都失败则保留原字符串；
+    其余（str/s/inlineStr/b…）→ 字符串。注意 '00'（本模板里 t="str"）必须留成字符串，
+    不能凭"看起来像数字"转成 0，否则会破坏工料机编号这类前导零数据。
+    """
+    if raw is None:
+        return None
+    if t in (None, "n"):
+        for cast in (int, float):
+            try:
+                return cast(raw)
+            except (TypeError, ValueError):
+                continue
+        return raw
+    return str(raw)
+
+
+def parse_external_link_cache(path) -> dict[int, dict[str, dict[tuple[int, str], object]]]:
+    """解析 xlsx 的 xl/externalLinks/externalLink{n}.xml，取出外部工作簿的缓存值。
+
+    返回 {link_index: {外部工作表名: {(行号, 列字母): 值}}}
+    为什么需要：Univer 不读外部链接；而 Excel 的外部链接缓存（<sheetDataSet>）
+    完整保存在文件里，可据此在快照中重建这些数据。
+    调用方义务：只用于**快照**路径，不要改动工作簿本身。
+
+    健壮性：路径不存在 / 不是 zip / 单个 link 的 XML 结构不符 → 跳过，绝不抛异常。
+    sheetId → 工作表名用 <sheetNames> 的文档顺序做 0 基下标
+    （自证：本模板唯一含值的 sheetData sheetId=2 对齐 sheetNames[2]='Data'，
+    与 8 个名字里的 "Data!" 完全一致）。
+    """
+    result: dict[int, dict[str, dict[tuple[int, str], object]]] = {}
+    try:
+        archive = zipfile.ZipFile(path)
+    except Exception:
+        return result
+    try:
+        for member in archive.namelist():
+            match = re.match(r"xl/externalLinks/externalLink(\d+)\.xml$", member)
+            if not match:
+                continue
+            try:
+                data = _parse_external_link_xml(archive.read(member))
+            except Exception:
+                continue
+            if data:
+                result[int(match.group(1))] = data
+    except Exception:
+        return result
+    finally:
+        archive.close()
+    return result
+
+
+def _parse_external_link_xml(xml_bytes: bytes) -> dict[str, dict[tuple[int, str], object]]:
+    """单个 externalLink{n}.xml → {工作表名: {(行, 列字母): 值}}。
+
+    结构不符时抛异常，交由 parse_external_link_cache 跳过该 link。
+    """
+    root = ET.fromstring(xml_bytes)
+    sheet_names = [
+        element.get("val")
+        for element in root.iter()
+        if _local_tag(element.tag) == "sheetName" and element.get("val") is not None
+    ]
+    sheets: dict[str, dict[tuple[int, str], object]] = {}
+    for sheet_data in root.iter():
+        if _local_tag(sheet_data.tag) != "sheetData":
+            continue
+        try:
+            sheet_name = sheet_names[int(sheet_data.get("sheetId"))]
+        except (TypeError, ValueError, IndexError):
+            sheet_name = str(sheet_data.get("sheetId"))
+        for row in sheet_data:
+            if _local_tag(row.tag) != "row":
+                continue
+            try:
+                row_number = int(row.get("r"))
+            except (TypeError, ValueError):
+                continue
+            for cell in row:
+                if _local_tag(cell.tag) != "cell":
+                    continue
+                coord = _COORD_RE.match(cell.get("r") or "")
+                if not coord:
+                    continue
+                raw = next(
+                    (node.text for node in cell if _local_tag(node.tag) == "v"), None
+                )
+                if raw is None:
+                    continue
+                sheets.setdefault(sheet_name, {})[
+                    (row_number, coord.group(1).upper())
+                ] = _convert_external_value(cell.get("t"), raw)
+    return sheets
+
+
+def _external_cache_from_workbook(
+    wb: Workbook,
+) -> dict[int, dict[str, dict[tuple[int, str], object]]]:
+    """从已加载的 Workbook 取外部链接缓存（与 parse_external_link_cache 同构）。
+
+    用 wb 而非重新打开 xlsx：调用方（/preview）传进来的就是 openpyxl Workbook，
+    它**不保留源文件路径**（wb.path 是内部部件路径 /xl/workbook.xml），但 openpyxl
+    加载时已把 <sheetDataSet> 解析到 wb._external_links（load_workbook 默认 allow
+    keep_links=True）。任何结构异常都跳过，绝不抛异常。
+    """
+    result: dict[int, dict[str, dict[tuple[int, str], object]]] = {}
+    links = getattr(wb, "_external_links", None)
+    if not links:
+        return result
+    for index, link in enumerate(links, start=1):
+        try:
+            book = getattr(link, "externalBook", None)
+            if book is None:
+                continue
+            names_holder = getattr(book, "sheetNames", None)
+            sheet_names = (
+                list(getattr(names_holder, "sheetName", []) or [])
+                if names_holder is not None
+                else []
+            )
+            sheets: dict[str, dict[tuple[int, str], object]] = {}
+            data_set = getattr(book, "sheetDataSet", None)
+            for sheet_data in getattr(data_set, "sheetData", None) or []:
+                try:
+                    sheet_name = sheet_names[int(sheet_data.sheetId)]
+                except (TypeError, ValueError, IndexError):
+                    sheet_name = str(getattr(sheet_data, "sheetId", ""))
+                for row in getattr(sheet_data, "row", None) or []:
+                    try:
+                        row_number = int(row.r)
+                    except (TypeError, ValueError):
+                        continue
+                    for cell in getattr(row, "cell", None) or []:
+                        coord = _COORD_RE.match(getattr(cell, "r", None) or "")
+                        if not coord:
+                            continue
+                        raw = getattr(cell, "v", None)
+                        if raw is None:
+                            continue
+                        sheets.setdefault(sheet_name, {})[
+                            (row_number, coord.group(1).upper())
+                        ] = _convert_external_value(getattr(cell, "t", None), raw)
+            if sheets:
+                result[index] = sheets
+        except Exception:
+            continue
+    return result
+
+
+def _rewrite_external_ref(ref: str, external_sheets: dict[int, str]) -> str:
+    """'[n]Sheet!Ref' → '_extn!Ref'，并把 n（及其外部工作表名）登记进 external_sheets。
+
+    非外部引用原样返回。external_sheets 是 {link_index: 外部工作表名}，供
+    workbook_to_univer_snapshot 决定合成表该搬哪张外部表的值。
+    """
+    match = _EXTERNAL_REF_RE.match(ref)
+    if not match:
+        return ref
+    index = int(match.group(1))
+    rest = match.group(2)
+    if "!" in rest:
+        sheet_name, a1 = rest.split("!", 1)
+    else:
+        sheet_name, a1 = "", rest
+    external_sheets.setdefault(index, sheet_name)
+    return f"{_EXT_SHEET_PREFIX}{index}!{a1}"
+
+
+def _build_external_sheet(
+    sheet_id: str,
+    cells: dict[tuple[int, str], object] | None,
+) -> dict:
+    """把外部链接缓存格按原始行列坐标铺进一张合成隐藏表（坐标各减 1 转 0 基）。"""
+    cell_data: dict = {}
+    max_row = -1
+    max_col = -1
+    for (row_number, col_letters), value in (cells or {}).items():
+        try:
+            col_index = column_index_from_string(col_letters) - 1
+        except Exception:
+            continue
+        row_index = row_number - 1
+        if row_index < 0 or col_index < 0:
+            continue
+        cell_data.setdefault(row_index, {})[col_index] = {"v": value}
+        max_row = max(max_row, row_index)
+        max_col = max(max_col, col_index)
+    return {
+        "id": sheet_id,
+        "name": sheet_id,
+        "hidden": 1,
+        "rowCount": max(max_row + 1, MIN_ROW_COUNT),
+        "columnCount": max(max_col + 1, MIN_COL_COUNT),
+        "defaultColumnWidth": DEFAULT_COL_WIDTH,
+        "defaultRowHeight": DEFAULT_ROW_HEIGHT,
+        "freeze": {},
+        "mergeData": [],
+        "cellData": cell_data,
+        "rowData": {},
+        "columnData": {},
+    }
+
+
 def _worksheet_to_sheet(
     ws: Worksheet,
     sheet_id: str,
@@ -599,15 +828,40 @@ def workbook_to_univer_snapshot(
     resolver = _ColorResolver(wb)
     # 定义名称解析按 Excel 作用域做：全局名对所有表生效，工作表级名（localSheetId）
     # 只在自己那张表生效且覆盖同名全局名。两类都只收 RANGE 类型（见 _range_names_from）。
-    global_names = _defined_name_map(wb)
+    # 外部引用（[n]Sheet!Ref）在构造映射时即改写成指向合成隐藏表 _ext{n}，并登记待合成的 link。
+    external_sheets: dict[int, str] = {}
+    global_names = {
+        key: _rewrite_external_ref(value, external_sheets)
+        for key, value in _defined_name_map(wb).items()
+    }
 
     for idx, ws in enumerate(wb.worksheets):
         sheet_id = f"sheet{idx + 1}"
-        name_to_ref = {**global_names, **_sheet_defined_name_map(ws)}
+        local_names = {
+            key: _rewrite_external_ref(value, external_sheets)
+            for key, value in _sheet_defined_name_map(ws).items()
+        }
+        name_to_ref = {**global_names, **local_names}
         sheets[sheet_id] = _worksheet_to_sheet(
             ws, sheet_id, styles, style_ids, resolver, name_to_ref
         )
         sheet_order.append(sheet_id)
+
+    # 追加合成的外部缓存表（隐藏）：Univer 不读外部链接，只能把缓存值搬进来。
+    # 某个 link 被引用但缓存缺失 → 合成一张空表（Univer 算不出结果，但不会崩）。
+    if external_sheets:
+        cache = _external_cache_from_workbook(wb)
+        for link_index, ext_sheet_name in sorted(external_sheets.items()):
+            sheet_id = f"{_EXT_SHEET_PREFIX}{link_index}"
+            cells = (cache.get(link_index) or {}).get(ext_sheet_name) if ext_sheet_name else None
+            if cells is None:
+                # 缓存缺失或名字里没带工作表名：退回合并该 link 的全部外部表
+                merged: dict[tuple[int, str], object] = {}
+                for part in (cache.get(link_index) or {}).values():
+                    merged.update(part)
+                cells = merged
+            sheets[sheet_id] = _build_external_sheet(sheet_id, cells)
+            sheet_order.append(sheet_id)
 
     return {
         "id": workbook_id,
