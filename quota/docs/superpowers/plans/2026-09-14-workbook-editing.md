@@ -275,10 +275,10 @@ coord_map = {
 | 3 | 保存 | PASS | 提示「已保存 1 处修改」；页面该格显示 49.00；**服务端复读** `GET /preview`：`表三甲!E9` 48 → **49**。`07_saved.png`、`prev14_after.json` |
 | 4 | reload 后仍是新值 | PASS（服务端证据） | 验收后重新 `GET /preview` 得 49.0（真落库）。**脚本缺陷**：reload 后活动表回到快照默认的 `参数表`，脚本没再点标签，故 `10_reload.png` 拍到的是参数表而非 E9 |
 | 5 | 矩阵外 / 公式列被拒 | PASS | 改 `H9`（公式列）→「表三甲」第 9 行 H 列是只读区域，不可编辑（`05_reject_H9.png`）；改 `A9`（序号列）→ 同类提示、格值仍为 2（`06_reject_A9.png`）；两次尝试后脏数据仍为 1；**全表逐格比对 vs 验收前快照：只有 `表三甲!E9` 一处差异** |
-| 6 | 放弃修改 | **FAIL（缺陷，见「T4-3 补验结果」）** | 脏数据清零 ✓、服务端未变 ✓；**但网格未还原** —— 放弃后 `表三甲!E9` 仍显示 49.00（原值 48.00） |
+| 6 | 放弃修改 | **FAIL → 复验 PASS（见「T4-3 补验结果」）** | 脏数据清零 ✓、服务端未变 ✓；**但网格未还原** —— 放弃后 `表三甲!E9` 仍显示 49.00（原值 48.00）。已定位根因（快照被 Univer 就地改写）并修复（`d9565e0`），复验：放弃后回到原值且脏数据清零 |
 | 7 | 保存后活动表保持在原表 | PASS（保存路径） | `07_saved.png`：整体重建后标签栏仍高亮 `表三甲`、表内容是「建筑安装工程量预算表（表三甲）」；脚本另以「点标签 + 活动标签 class 判定」交叉确认 `before=表三甲 / after=表三甲`（`run_result.json`，同一判定在 reload 后正确报出 `参数表`，说明不是恒真） |
-| 8 | 有脏数据时离开页面的确认 | **部分验证** | 有脏数据时 `page.reload()` 被 `beforeunload` 拦截（注册 dialog 监听并 `dismiss()` 后 reload 30s 超时＝导航被取消）；未捕获 dialog.message，`pushState` 自定义弹窗路径未测 |
-| 9 | 保存期间防重复提交 | **未验证** | 脚本在 ⑧ 的 `reload` 处 `TimeoutError` 中断，未执行到 ⑨ |
+| 8 | 有脏数据时离开页面的确认 | **部分验证 → 补验 PASS（见「T4-3 补验结果」）** | 有脏数据时 `page.reload()` 被 `beforeunload` 拦截（注册 dialog 监听并 `dismiss()` 后 reload 30s 超时＝导航被取消）；未捕获 dialog.message，`pushState` 自定义弹窗路径未测。补验：两条路径均拦截并捕获到 dialog |
+| 9 | 保存期间防重复提交 | **未验证 → 补验 PASS（见「T4-3 补验结果」）** | 脚本在 ⑧ 的 `reload` 处 `TimeoutError` 中断，未执行到 ⑨。补验：挂起 `/preview/save` 后按钮 `disabled`、请求数恒为 1（含二次点击） |
 | 10 | console 无**新增** error | PASS | 仅有既有的 antd `Spin tip` 弃用警告、Univer 图标的 `Invalid DOM property`、React 卸载竞态 |
 
 **A 项用到的 API**（读 `.d.ts` 核对，非猜测）：
@@ -309,18 +309,33 @@ coord_map = {
 
 ### T4-3 补验结果（T3 遗留三项，2026-09-14）
 
-> 补验只在**临时 session 14**（从 13 逐行克隆）上操作，验收后删除；**session 13 全字段（含主键）比对 `IDENTICAL`**。克隆/清理脚本 `/tmp/t4c/{clone,cleanup}.py`（未提交）；截图 `/tmp/t4c_discard.png`、`/tmp/t4c_leave.png`。
+> 补验只在**临时 session 14**（从 13 逐行克隆）上操作，验收后删除；**session 13 全字段（含主键）比对 `IDENTICAL`**。克隆 / 清理脚本 `/tmp/t4c/{clone,cleanup}.py`、验收脚本 `/tmp/t5c/verify5.py`（均未提交）；截图 `/tmp/t5c/{6a_dirty,6b_after_discard,8b_inner_route,8a_reload,9a_saving,9b_saved}.png`。
 
-**规避「重建后活动表被重置」**（上一轮栽跟头点）：每次编辑前用 facade 显式切表并**断言**切成功 —— `window.__univerAPI.getActiveWorkbook().getSheetByName(name).activate()`，随后读回 `getActiveSheet().getSheetName()` 必须等于目标。实跑核对到的 facade 名（`setup.js` 里临时 DEV 钩子暴露 `window.__univerAPI`，**已 `git checkout --` 还原，`git diff --stat` 为空**）：`FWorkbook` 有 `getSheets`/`getSheetByName`/`getSheetBySheetId`/`getActiveSheet`；`FWorksheet` 有 **`getSheetName`（没有 `getName`）**、`activate`、`getRange`；`FRange` 有 `getValue`/`setValue`/`setValues`。
+**规避「重建后活动表被重置」**（上一轮栽跟头点）：每次编辑前用 facade 显式切表并**断言**切成功 —— `window.__univerAPI.getActiveWorkbook().getSheetByName(name).activate()`，随后读回 `getActiveSheet().getSheetName()` 必须等于目标。实跑核对到的 facade 名（临时 DEV 钩子写在 `BudgetWorkbook.jsx` 的重建 effect 里、暴露 `window.__univerAPI`，**复验后已删除，`git diff` 无该行**）：`FWorkbook` 有 `getSheets`/`getSheetByName`/`getSheetBySheetId`/`getActiveSheet`；`FWorksheet` 有 **`getSheetName`（没有 `getName`）**、`activate`、`getRange`；`FRange` 有 `getValue`/`setValue`/`setValues`。
 
 | # | 结果 | 证据（本轮实跑输出） |
 |---|---|---|
-| ⑥ 放弃修改 | **FAIL（缺陷）** | 改 `表三甲!E9` 48→49，脏数据 1（`保存修改（1）`）；点「放弃修改」→ `保存修改（0）`（**脏数据已清零 ✓**）、`GET /preview` 仍 `48.0`（**服务端未变 ✓**）；**但网格未还原** —— `live=49.00`、新实例 `getSnapshot()` 该格 `=49`。 |
-| ⑧ 离开拦截 | **部分验证（原生 beforeunload 生效）** | 造脏数据后 `page.reload()` 在注册 dialog 监听并 `dismiss()` 的情况下 **30s 超时**（导航被取消）→ `beforeunload` 拦截确实触发；**未捕获 dialog.message**，自定义 `history.pushState` 弹窗路径未测。 |
-| ⑨ 保存期防重复提交 | **未验证** | 脚本在 ⑧ 的 `reload` 处抛 `TimeoutError` 中断，未执行到 ⑨；`/tmp/t4c_saving.png` 未生成。 |
+| ⑥ 放弃修改 | **PASS（修复 `d9565e0` 后复验）** | 改 `表三甲!E9` 55→49（`original=55.00`）：脏数据 1（`保存修改（1）`）、`live=49.00`；点「放弃修改」→ `dirty_count=0`、`live=55.00`、新实例 `getSnapshot()` 该格 `=55`、`server_cell=55.0`、`api_object_reused=false`（实例确已重建）⇒ 五条判据全过，`verdict=PASS`。 |
+| ⑧ 离开拦截 | **PASS（两条路径都拦截）** | 内层路由：点「返回预算表编辑器」→ 收到 `{"type": "confirm", "message": "有未保存的修改，确定离开吗？"}`，`accept` 后 URL 由 `/agent/14/workbook` 变为 `/agent/14/budget`。原生：脏数据下 `page.reload()` → 收到 `{"type": "beforeunload", "message": ""}`（Chrome 不允许自定义 beforeunload 文案，故 message 为空），`accept` 后 reload 正常完成（`reload_error=null`）。 |
+| ⑨ 保存期防重复提交 | **PASS** | 用 `page.route` 挂起 `/preview/save`（不 continue）造观测窗口：按钮 `disabled=true`、class 含 `ant-btn-loading`；**路由命中数 1、`page.on('request')` 计数 1**；再 `click(force=True)` 与「解除 disabled 后真点一次」两种二次点击后仍 1/1。放行后 `dirty_count=0`、`live=55.00`、`server_cell=55.0` ⇒ `verdict=PASS`。 |
 
-**⑥ 缺陷详情**：`BudgetWorkbook.handleDiscard()` 只做「清空脏数据 Map + `renderKey++`」。`renderKey` 确在重建 effect 的依赖里，故实例会重建，但重建用的仍是 `GET /preview` 返回、又被 `createWorkbook(snapshot)` **就地改写**过的同一个 `snapshot` 对象 ⇒ 重建出来仍带用户的编辑值。判据：新实例 `getSnapshot()` 该格 = 49（编辑值），而 React 侧从未 `setSnapshot` 过 49；且重建后头部按钮仍在（未走 error Alert），说明 effect 确实重跑、`window.__univerAPI` 已换成新实例。**此为强推断：受 3 次运行上限所限，未再做一次决定性运行确认「快照对象被就地改写」这一条。**
-拟最小修（**未实施、未验证**）：把交给 Univer 的数据与 React 持有的快照解耦 —— 例如 `createUniverInstance(el, structuredClone(snapshot))`，或为「放弃」保留一份原始快照副本。
+**⑥ 根因（读已安装的 `node_modules` 源码确认，非推断）**：`handleDiscard()` 只做「清空脏数据 Map + `renderKey++`」，重建 effect（`BudgetWorkbook.jsx:254-359`）确实重跑，但它把 React state 里的 `snapshot` **同一个对象**交给了 `createUniverInstance`（原 `:261`）→ `univerAPI.createWorkbook(snapshotUniverData)`（`setup.js:81`）。而 Univer 全程不拷贝，整条链都是引用传递、且就地改写（行号均为 `@univerjs/core/lib/es/index.js`）：
 
-**补验过程三次运行**（均未改动产品代码）：①探路因 `getName` 不存在而崩（`FWorksheet` 只有 `getSheetName`）；②正式因我脚本在 ⑥ 的断言而崩；③采到 ⑥ 证据后在 `reload` 超时中断。**建议再授权 1–2 次运行**：⑧（改用 `dialog.accept()` 并捕获 message，再测自定义弹窗）、⑨（用 `page.route` **不 continue** 的方式挂起 `/preview/save` 制造可观测窗口，断言按钮 `disabled` 且请求计数为 1）、以及 ⑥ 修复后的复验。
+1. `:17193` `this._snapshot = Tools.commonExtend(DEFAULT_WORKBOOK, workbookData)`，而 `commonExtend`（`:1715-1723`）是**浅**合并 ⇒ `_snapshot.sheets === snapshot.sheets`；
+2. `_parseWorksheetSnapshots()`（`:17443`）取 `const worksheetSnapshot = sheets[sheetId]`（`:17451`）这个原对象直接 `new Worksheet(...)`（`:17455`），并且**当场就地写** `worksheetSnapshot.name = ...`（`:17453`）；
+3. `Worksheet` 构造器 `this._snapshot = mergeWorksheetSnapshotWithDefault(snapshot)`（`:16180`），该函数（`:15905`）结尾是 `return snapshot`（`:15943`）—— 同样就地改写传入对象；
+4. `this._cellData = new ObjectMatrix(cellData)`（`:16183`），而 `ObjectMatrix._setOriginValue` 是 `this._matrix = matrix`（`:6083-6085`）。
+
+⇒ 用户一编辑，值就顺这条链写回 React state 里那个 `sheets[id].cellData`：React 侧从未 `setSnapshot` 过 49，但 state 已被污染，故按 `renderKey` 重建出来仍是编辑值。
+
+**⑥ 修复（`d9565e0`）**：`BudgetWorkbook.jsx` 只改一行（+1/-1），另加 9 行说明注释 —— 交给 Univer 的改用 `structuredClone(snapshot)`，React 那份恒为服务端原值、Univer 只在自己那份上就地改写。不用 `JSON.parse(JSON.stringify())` 的理由：快照就是 `GET /preview` 的 JSON 响应体，`structuredClone` 是浏览器原生（不引入依赖）且比序列化快，验收所用 Chromium 支持。保存路径（`setSnapshot(data.snapshot)`）与换 session 路径走的是同一个重建 effect，故一并解耦 —— 本轮第 2 次运行的原值 `55.00` 正是上一轮保存响应写进 state 的值，放弃后仍能还原，即保存路径也未被污染。
+
+**⑧ 结论（两条路径都拦截，产品意图达成）**：内层路由拦的是 React Router 的编程式导航 —— `BudgetWorkbook.jsx:243-247` 覆写 `window.history.pushState` 并 `window.confirm('有未保存的修改，确定离开吗？')`；`navigate()` 最终调用的就是这个被覆写的方法，故点「返回预算表编辑器」弹出的是**原生 confirm**（不是自定义弹窗），Playwright 侧同样以 `dialog` 事件捕获。
+
+> ⚠️ **该实现覆盖不到浏览器后退键**：`popstate` 不经过 `pushState`，有脏数据时按后退不会弹确认，也不会触发 `beforeunload`（SPA 内导航不触发）。本轮**未实测**后退键，按实现推断为盲区，**记录为待修**（不在本次授权范围）。
+
+**未验证 / 待修**：浏览器后退键路径（见上）；⑧ 的「弹窗拦截」只在桌面 Chromium 上实测，未测触屏 / 移动端返回手势。
+
+**上一轮的三次运行**（均未改动产品代码）：①探路因 `getName` 不存在而崩（`FWorksheet` 只有 `getSheetName`）；②正式因脚本在 ⑥ 的断言而崩；③采到 ⑥ 证据后在 `reload` 超时中断 —— 当时用了 `dismiss()`，会取消导航把 reload 卡死，应改用 `accept()`。**本轮 2 次运行**完成 ⑥ 复验 + ⑧ 两条路径 + ⑨，三项均 PASS（第 1 次运行的判据里「实例是否重建」一度用 `wb.getId()` 判定，但该值是快照 id、重建后不变，属判据写错；改用「在 FUniver API 对象上打戳」判定后重跑）。
+
 - `84e282b` 与浏览器验证版本的两处差异（删临时调试日志、底色判定改为经 `snapshot.styles` 解析 style id）：本轮已顺带验证 —— 矩阵外底纹在浏览器里正常渲染（`03`/`04`/`06` 截图）。
