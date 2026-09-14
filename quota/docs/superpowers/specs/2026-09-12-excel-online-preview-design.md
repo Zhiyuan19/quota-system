@@ -204,7 +204,7 @@ POST /api/agent/sessions/{session_id}/preview/save
 | 返回 `/agent/:sessionId/budget` 时自动刷新 | 该页重新挂载，5 个 `Editable*Table` 按现有逻辑重新 `load()`，**无需额外写刷新代码** |
 | 数据区可编辑 + 坐标回写 DB（P1） | 保持 DB 单真源。替代方案（另存 xlsx / 放弃单真源）会让预算表脱离可追溯性，并废掉 `quota_budget_edit` 那套 agent 工具 |
 | P1 禁止插行/删行 | `coord_map` 按行号索引，插删行会让映射失效；P2 再按行内容重匹配 |
-| 锁定靠"视觉提示 + 提交校验" | Univer OSS **没有** range protection（属 Pro 协作面）。OSS 有 data validation，可用于枚举列下拉 |
+| 锁定靠"视觉提示 + 提交校验" | ⚠️ **2026-09-14 更正**：原写"OSS 没有 range protection"**不准确** —— API 实际存在（`f-range.d.ts:1700 getRangePermission()`、`facade/permission/f-range-permission.d.ts` 的 `protect()/isProtected()`）。但仍**不采用**，理由：① 其强制力挂在 authz 链上，而 OSS 唯一实现 `AuthzIoLocalService` 的 docstring 明写 "Do not use the mock implementation in a production environment as it is a minimal version"；② 要保护的是白名单的**补集**（几乎整表），规则查表开销大；③ 若它拦 mutation 会**冻住公式重算**。故仍走「视觉提示 + 双端校验」 |
 | 14 张表的切换用 Univer 自带标签栏 | 与 Excel 行为一致，零自研成本；只需隐藏"新建/删除工作表"按钮 |
 | 用 pnpm 装依赖 | `node_modules/.pnpm/` 证明项目用 pnpm；用 npm 会造成 lockfile 冲突 |
 | 只引入 `preset-sheets-core` | `preset-sheets-advanced` 可能引入 Pro 依赖，需实测裁剪 |
