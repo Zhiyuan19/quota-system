@@ -66,9 +66,10 @@ def test_snapshot_synthesizes_hidden_external_sheets():
     snap = _snapshot()
     by_name = {snap["sheets"][s]["name"]: snap["sheets"][s] for s in snap["sheetOrder"]}
     assert "_ext1" in by_name, "应合成 _ext1（集成工作量细表 的局部名指向 [1]）"
-    assert "_ext2" in by_name, "应合成 _ext2（全局名指向 [2]）"
-    for n in ("_ext1", "_ext2"):
-        assert by_name[n]["hidden"] == 1, f"{n} 应隐藏"
+    assert by_name["_ext1"]["hidden"] == 1, "_ext1 应隐藏"
+    # 18 个公式全部命中「集成工作量细表」的局部名（指向 [1]，局部覆盖全局）；全局名指向的
+    # [2] 没有任何公式引用 → 不合成 _ext2，避免一份完全相同的冗余载荷。
+    assert "_ext2" not in by_name, "_ext2 未被任何公式引用，不应合成"
     # $AV$98 → 0 基 (97, 47)
     assert by_name["_ext1"]["cellData"][97][47]["v"] == "工作内容"
     # $AZ$99 工日 → 0 基 (98, 51)，且是数字

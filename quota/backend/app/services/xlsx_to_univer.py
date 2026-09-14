@@ -480,6 +480,8 @@ def _sheet_defined_name_map(ws: Worksheet) -> dict[str, str]:
 _EXTERNAL_REF_RE = re.compile(r"^\[(\d+)\](.+)$")
 # 合成表名前缀：_ext1 / _ext2（分别对应 externalLink1 / externalLink2）
 _EXT_SHEET_PREFIX = "_ext"
+# 公式里对合成表的引用形态：_ext1!A1 / _ext12!$B$2
+_EXT_SHEET_REF_RE = re.compile(rf"{_EXT_SHEET_PREFIX}(\d+)!")
 
 
 def _local_tag(tag: str) -> str:
@@ -693,6 +695,24 @@ def _build_external_sheet(
     }
 
 
+def _referenced_external_links(sheets: dict) -> set[int]:
+    """扫描已写出的公式串，收集实际被引用的合成表下标（_ext{n} 里的 n）。
+
+    为什么要扫描而非按登记合成：模板的 8 个指向外部的名字里，全局名指向 [2]、集成工作量
+    细表的局部同名指向 [1]（Excel 作用域下局部覆盖全局），于是展开后的 18 个公式全部命中
+    局部名、只引用 _ext1；[2] 的候选表没有任何公式引用，合成出来是纯冗余。
+    故先把候选 link 登记在册，最后只对该集合里的 link 建表。
+    """
+    found: set[int] = set()
+    for sheet in sheets.values():
+        for row in sheet["cellData"].values():
+            for cell in row.values():
+                formula = cell.get("f")
+                if formula:
+                    found.update(int(m) for m in _EXT_SHEET_REF_RE.findall(formula))
+    return found
+
+
 def _worksheet_to_sheet(
     ws: Worksheet,
     sheet_id: str,
@@ -839,7 +859,8 @@ def workbook_to_univer_snapshot(
     resolver = _ColorResolver(wb)
     # 定义名称解析按 Excel 作用域做：全局名对所有表生效，工作表级名（localSheetId）
     # 只在自己那张表生效且覆盖同名全局名。两类都只收 RANGE 类型（见 _range_names_from）。
-    # 外部引用（[n]Sheet!Ref）在构造映射时即改写成指向合成隐藏表 _ext{n}，并登记待合成的 link。
+    # 外部引用（[n]Sheet!Ref）在构造映射时即改写成指向合成隐藏表 _ext{n}，并登记**候选**
+    # link（index → 外部工作表名）；真正合成哪些表以下方的公式扫描结果为准。
     external_sheets: dict[int, str] = {}
     global_names = {
         key: _rewrite_external_ref(value, external_sheets)
@@ -858,11 +879,14 @@ def workbook_to_univer_snapshot(
         )
         sheet_order.append(sheet_id)
 
-    # 追加合成的外部缓存表（隐藏）：Univer 不读外部链接，只能把缓存值搬进来。
+    # 只为**实际被某个公式引用**的 link 追加合成的外部缓存表（隐藏）：Univer 不读外部链接，
+    # 只能把缓存值搬进来；未被引用的候选 link 不产出表（避免冗余的重复 payload）。
     # 某个 link 被引用但缓存缺失 → 合成一张空表（Univer 算不出结果，但不会崩）。
-    if external_sheets:
+    referenced_links = _referenced_external_links(sheets)
+    if referenced_links:
         cache = _external_cache_from_workbook(wb)
-        for link_index, ext_sheet_name in sorted(external_sheets.items()):
+        for link_index in sorted(referenced_links):
+            ext_sheet_name = external_sheets.get(link_index)
             sheet_id = f"{_EXT_SHEET_PREFIX}{link_index}"
             cells = (cache.get(link_index) or {}).get(ext_sheet_name) if ext_sheet_name else None
             if cells is None:

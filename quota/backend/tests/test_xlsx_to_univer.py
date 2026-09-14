@@ -6,6 +6,7 @@ from openpyxl.worksheet.dimensions import ColumnDimension
 
 from app.scripts.generate_budget import get_template_path
 from app.services.xlsx_to_univer import workbook_to_univer_snapshot
+from tests.test_budget_workbook import EXPECTED_SHEETS
 
 # 一份最小但完整的 theme1.xml（clrScheme 的 12 个槽位齐全），色值与真实模板的
 # "Office 2007 - 2010" 一致，用于验证 theme/tint 解析。
@@ -260,12 +261,11 @@ def test_real_template_converts_without_error():
     wb = load_workbook(str(get_template_path()), data_only=False)
     snap = workbook_to_univer_snapshot(wb)
     wb.close()
-    # 模板 14 张表 + 2 张合成的外部缓存表 _ext1/_ext2（见 test_external_link_resolve）
-    assert len(snap["sheetOrder"]) == 16
+    # 14 张模板表必须**按序**出现（名字、顺序、拼写都钉死）；合成的 _ext{n} 缓存表追加在后，
+    # 不参与这条比对，故这里不钉死 sheet 总数（设计变动不必再改断言）。
     names = [snap["sheets"][sid]["name"] for sid in snap["sheetOrder"]]
-    assert names[0] == "下拉表单"
-    assert "表三甲" in names
-    assert "集成工作量细表" in names
+    template_names = [n for n in names if not n.startswith("_ext")]
+    assert template_names == EXPECTED_SHEETS
 
 
 def test_real_template_default_font_color_is_black():
@@ -286,9 +286,12 @@ def test_real_template_hidden_sheets_are_flagged():
     wb = load_workbook(str(get_template_path()), data_only=False)
     snap = workbook_to_univer_snapshot(wb)
     wb.close()
-    hidden = [snap["sheets"][s]["name"] for s in snap["sheetOrder"] if snap["sheets"][s]["hidden"]]
-    # _ext1/_ext2 是外部链接缓存合成表，同为隐藏表
-    assert sorted(hidden) == sorted(["下拉表单", "信息填写表", "表三乙", "_ext1", "_ext2"])
+    by_name = {snap["sheets"][s]["name"]: snap["sheets"][s] for s in snap["sheetOrder"]}
+    # 模板里的 3 张隐藏表必须标 hidden=1，且**没有别的模板表被误标隐藏**（不钉死隐藏表绝对数量）。
+    hidden_template = {n for n, s in by_name.items() if s["hidden"] and not n.startswith("_ext")}
+    assert hidden_template == {"下拉表单", "信息填写表", "表三乙"}
+    # 任何合成的 _ext* 缓存表也必须是隐藏表。
+    assert all(s["hidden"] == 1 for n, s in by_name.items() if n.startswith("_ext"))
 
 
 def test_real_template_values_are_json_safe():
