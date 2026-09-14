@@ -17,7 +17,16 @@
 
   font: 18px/145% var(--sans);
   letter-spacing: 0.18px;
-  color-scheme: light dark;
+  /* 必须锁死为 light，不能写 `light dark`。
+     Univer OSS 主题是浅色硬编码（弹层底色是 univer-bg-white，其 CSS 里没有任何
+     `prefers-color-scheme` 变体），但表单控件与系统色（Field / FieldText /
+     ButtonText / 滚动条）由浏览器的 color-scheme 决定。若声明 `light dark`，
+     在「OS 深色」下 UA 会把这些系统色切成深色，而 Univer 的硬编码白底不变，于是：
+       - 字体下拉弹层 = 白底 + 白字(UA ButtonText) → 渲染成一个空白大白块
+       - 名称框 input = 深底(UA Field, #3B3B3B) + 深字(univer-text-gray-900) → 黑框
+       - 工具栏字体/字号 input（bg-transparent）= 白字 → 空白小框
+     本应用所有页面的底色/文字都是硬编码浅色，故整体声明为浅色。 */
+  color-scheme: light;
   color: var(--text);
   background: var(--bg);
   font-synthesis: none;
@@ -30,25 +39,11 @@
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
-}
+/* 原先这里有一段 @media (prefers-color-scheme: dark) 把 :root 变量改成深色
+   （--text: #9ca3af / --bg: #16171d 等）。它与上面 color-scheme 的修复同源：
+   本应用每个页面的底色与文字都是硬编码浅色，OS 深色下只会得到「浅底 + 浅字」的
+   低对比混搭（Univer 工具栏图标/部分文本继承 --text，会从 #6b6375 变成 #9ca3af），
+   属于同一类缺陷，故一并删除。变量仅本文件使用，删除不影响其它页面。 */
 
 body {
   margin: 0;
