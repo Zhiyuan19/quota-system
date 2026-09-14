@@ -231,25 +231,71 @@ const BudgetWorkbook = ({ sessionId }) => {
     return () => { cancelled = true; };
   }, [sessionId]);
 
+  /** 有没有脏数据（离开拦截只关心这一位，不关心条数） */
+  const hasDirty = dirty.size > 0;
+
   // 有脏数据时的离开确认。本应用用的是 <BrowserRouter>（src/App.jsx:29），不是 data router，
-  // useBlocker 在非 data router 下会抛错，故用 beforeunload + history.pushState 拦截等价实现。
+  // useBlocker 在非 data router 下会抛错，故用 beforeunload + history.pushState + popstate 拦截等价实现。
+  //
+  // 浏览器后退键走 popstate，前两条都拦不到：popstate 不经过 pushState，而 SPA 内导航
+  // 不触发 beforeunload。光加一个 popstate 监听也没用 —— popstate 触发时历史已经移动，
+  // 且 BrowserRouter 自己也在监听 popstate 并按上一个路由渲染，事件里「取消」不掉既成事实。
+  // 所以用哨兵条目：dirty 变非空时立刻在当前位置之上压一个「同 URL」条目，用户按后退
+  // 先落回这条同 URL 条目（React Router 渲染同一路由 ⇒ 组件不卸载、脏数据还在），
+  // 拦截才有得谈。
+  //
+  // ⚠️ 压哨兵必须用下面保存的 originalPush：pushState 在本 effect 里已被覆写成带 confirm 的
+  // 版本，用被覆写的那个会把「压哨兵」变成又一次「有未保存的修改」拦截，取消后又要压哨兵，
+  // 形成「取消 → 弹窗 → 取消 → 弹窗」的死循环。历史遍历（back / go）走的是 History 的
+  // traverse，不经过 pushState，故确认离开时可以放心用 history.go(-1) 跨过哨兵条目。
+  //
+  // 副作用（History API 无删除条目的能力）：dirty 归零后这条同 URL 哨兵条目仍留在会话历史里，
+  // 用户下次按后退会先落回本页（URL 不变、看不出反应），要多按一次后退才真正离开。
+  // 这里选择保留而不在清理时导航 —— 清理时要判断「当前条目是否就是哨兵」，一旦前一条历史
+  // 恰好也是本页就会把用户刚确认的离开又拉回来，风险大于收益。
   useEffect(() => {
-    if (dirty.size === 0) return undefined;
+    if (!hasDirty) return undefined;
+    const MESSAGE = '有未保存的修改，确定离开吗？';
+    const originalPush = window.history.pushState;
+    const pushSentinel = () =>
+      originalPush.call(window.history, window.history.state, '', window.location.href);
+
     const onBeforeUnload = (e) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
-    const originalPush = window.history.pushState;
+
     window.history.pushState = function guarded(...args) {
-      if (window.confirm('有未保存的修改，确定离开吗？')) return originalPush.apply(this, args);
+      if (window.confirm(MESSAGE)) return originalPush.apply(this, args);
       return undefined;
     };
+
+    pushSentinel();
+
+    // 单次放行标记：确认离开时 history.go(-1) 会再触发一次 popstate，不加标记会二次 confirm；
+    // 用「一次即复位」而不是常驻 true，是为了万一 go(-1) 落回的仍是本页 URL 时不留下永久放行的口子。
+    let leaving = false;
+    const onPopState = () => {
+      if (leaving) {
+        leaving = false;
+        return;
+      }
+      if (window.confirm(MESSAGE)) {
+        leaving = true;
+        window.history.go(-1);
+      } else {
+        pushSentinel();
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('popstate', onPopState);
       window.history.pushState = originalPush;
     };
-  }, [dirty.size]);
+  }, [hasDirty]);
 
   useEffect(() => {
     const el = containerRef.current;
