@@ -258,7 +258,16 @@ const BudgetWorkbook = ({ sessionId }) => {
     let cancelled = false;
     let disposables = [];
     try {
-      const { univer, univerAPI } = createUniverInstance(el, snapshot);
+      /**
+       * 必须传深拷贝：Univer 只做浅合并、且直接持有传入的 cellData 引用
+       * （@univerjs/core Workbook 构造器 `commonExtend` → `_parseWorksheetSnapshots`
+       * 把 `sheets[id]` 原对象交给 Worksheet → `new ObjectMatrix(cellData)`，
+       * 而 `ObjectMatrix._setOriginValue` 是 `this._matrix = matrix`），
+       * 用户编辑会就地改写这个对象。若直接把 React state 里的 snapshot 交出去，
+       * state 会被污染，「放弃修改」按 renderKey 重建时又拿到编辑值（网格不还原）。
+       * 传拷贝后 state 恒为服务端原值，保存 / 放弃 / 换 session 三条路径都走这里。
+       */
+      const { univer, univerAPI } = createUniverInstance(el, structuredClone(snapshot));
       if (cancelled) {
         disposeUniver(univer);
         return undefined;
