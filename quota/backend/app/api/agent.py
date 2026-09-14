@@ -680,6 +680,212 @@ async def download_budget(
     )
 
 
+class PreviewSaveRequest(BaseModel):
+    """POST /preview/save 请求体：``changes: [{sheet, row, col, value}]``。
+
+    ``value`` 是单元格的**值**（Univer 的 ``v``：number / string / bool / null），
+    不是格式化后的显示串（plan D6）。
+    """
+    changes: list[dict] = []
+
+
+async def _preview_rows_by_sheet(db: AsyncSession, session_id: int) -> dict[str, dict]:
+    """读出五张表在该 session 下的 DB 记录，**按 sheet 名分组**。
+
+    分组不是洁癖：``record_id`` 只在同一张表内唯一（坑 #3，主材 id 1-7 与设备 id
+    1-6 直接重叠），只凭 id 查表必然串表。表三甲/表三丙 同属 BudgetEntry，按
+    ``budget_type`` 拆开。
+
+    返回 ``{sheet: {record_id: ORM 记录}}``，插入顺序＝查询顺序，且与
+    ``build_budget_workbook`` 的读取顺序一致 —— bulk-upsert 是「整表删光重插」，
+    重插顺序决定重建后的落行，顺序必须对齐，否则坐标漂移。
+    """
+    from app.models import (
+        BudgetEntry, BudgetEquipmentEntry, BudgetMaterialEntry,
+        IntegrationWorkloadEntry,
+    )
+    entries = (await db.execute(
+        select(BudgetEntry)
+        .where(BudgetEntry.agent_session_id == session_id)
+        .order_by(BudgetEntry.budget_type, BudgetEntry.id)
+    )).scalars().all()
+    mats = (await db.execute(
+        select(BudgetMaterialEntry)
+        .where(BudgetMaterialEntry.agent_session_id == session_id)
+        .order_by(BudgetMaterialEntry.sort_order, BudgetMaterialEntry.id)
+    )).scalars().all()
+    eqs = (await db.execute(
+        select(BudgetEquipmentEntry)
+        .where(BudgetEquipmentEntry.agent_session_id == session_id)
+        .order_by(BudgetEquipmentEntry.sort_order, BudgetEquipmentEntry.id)
+    )).scalars().all()
+    wls = (await db.execute(
+        select(IntegrationWorkloadEntry)
+        .where(IntegrationWorkloadEntry.agent_session_id == session_id)
+        .order_by(IntegrationWorkloadEntry.sort_order, IntegrationWorkloadEntry.id)
+    )).scalars().all()
+    return {
+        "表三甲": {r.id: r for r in entries if r.budget_type == "construction"},
+        "表三丙": {r.id: r for r in entries if r.budget_type == "instrument"},
+        "表四主材": {r.id: r for r in mats},
+        "表四设备": {r.id: r for r in eqs},
+        "集成工作量细表": {r.id: r for r in wls},
+    }
+
+
+async def _bulk_upsert_sheet(db: AsyncSession, session_id: int, user: User,
+                            sheet: str, rows: list) -> None:
+    """按**既有** bulk-upsert 端点的语义整表重写某张表（删光重插）。
+
+    为什么直接调用那四个端点函数、而不另写一条写入路径：它们是编辑器整表保存的
+    既有唯一写入路径，自带历史语义（BudgetEntry 的 ``round4``、各表 ``sort_order``
+    兜底等）。另起一条必然与它漂移，那才是真正的"第二条写入路径"。
+
+    传进来的是该表**全量**记录（不是只改过的那几条）：未改字段的值来自读出的 DB
+    原值 —— 这正是 plan D1-b 的保险（表四主材 L 列归一化、表四设备 L 列 bool→文本
+    都是有损的，绝不能拿渲染值整表覆盖）。
+    """
+    from app.api import budget_entries as be_api
+    from app.api import budget_equipment as bq_api
+    from app.api import budget_materials as bm_api
+    from app.api import integration_workload as iw_api
+    from app.services.preview_edit import BUDGET_TYPE_BY_SHEET
+
+    if sheet == "表四主材":
+        request = bm_api.BulkUpsertRequest(entries=[
+            bm_api.BudgetMaterialBulkItem(
+                material_name=r.material_name,
+                material_spec=r.material_spec or "",
+                unit=r.unit or "",
+                quantity=r.quantity or 0,
+                unit_price=r.unit_price or 0,
+                supply_type=r.supply_type or "甲供材料",
+                material_category=r.material_category or "其他",
+                remark=r.remark or "",
+                sort_order=r.sort_order or 0,
+            ) for r in rows
+        ])
+        _detach(db, rows)
+        await bm_api.bulk_upsert_materials(session_id, request, user, db)
+        return
+
+    if sheet == "表四设备":
+        request = bq_api.BulkUpsertRequest(entries=[
+            bq_api.BudgetEquipmentBulkItem(
+                equipment_name=r.equipment_name,
+                equipment_spec=r.equipment_spec or "",
+                unit=r.unit or "",
+                quantity=r.quantity or 0,
+                unit_price=r.unit_price or 0,
+                material_code=r.material_code or "",
+                # DB 是 bool，表格 L 列是 是/否 文本（坑 #2）——这里取 DB 值，不取渲染值
+                needs_installation=(bool(r.needs_installation)
+                                    if r.needs_installation is not None else True),
+                category_group=r.category_group or "",
+                equipment_category=r.equipment_category or "",
+                remark=r.remark or "",
+                sort_order=r.sort_order or 0,
+            ) for r in rows
+        ])
+        _detach(db, rows)
+        await bq_api.bulk_upsert_equipment(session_id, request, user, db)
+        return
+
+    if sheet == "集成工作量细表":
+        request = iw_api.BulkUpsertRequest(entries=[
+            iw_api.IntegrationWorkloadBulkItem(
+                sort_order=r.sort_order or 0,
+                device_name=r.device_name or "",
+                work_item=r.work_item or "",
+                attr=r.attr or "",
+                unit=r.unit or "",
+                quantity=r.quantity or 0,
+                unit_days=r.unit_days or 0,
+                total_days=r.total_days or 0,
+            ) for r in rows
+        ])
+        _detach(db, rows)
+        await iw_api.bulk_upsert_workload(session_id, request, user, db)
+        return
+
+    # 表三甲 / 表三丙 → 同一张 BudgetEntry 表，按 budget_type 分段（端点按该字段过滤删除）
+    budget_type = BUDGET_TYPE_BY_SHEET[sheet]
+    request = be_api.BulkUpsertRequest(entries=[
+        be_api.BudgetEntryBulkItem(
+            quota_no=r.quota_no,
+            quota_name=r.quota_name,
+            unit=r.unit or "",
+            quantity=r.quantity or 0,
+            skilled_days=r.skilled_days or 0,
+            unskilled_days=r.unskilled_days or 0,
+            labor_cost=r.labor_cost or 0,
+            material_cost=r.material_cost or 0,
+            machine_cost=r.machine_cost or 0,
+            instrument_cost=r.instrument_cost or 0,
+            total_cost=r.total_cost or 0,
+            budget_type=budget_type,
+            machine_name=r.machine_name or "",
+            machine_qty_per_unit=r.machine_qty_per_unit or 0,
+            machine_unit_price=r.machine_unit_price or 0,
+        ) for r in rows
+    ])
+    _detach(db, rows)
+    await be_api.bulk_upsert(session_id, request, user, db)
+
+
+def _detach(db: AsyncSession, rows: list) -> None:
+    """把即将被 bulk-upsert 删掉的 ORM 对象移出 identity map。
+
+    bulk-upsert 是「删光重插」，新行会拿到新的主键；若表被删空，SQLite 还会复用最小
+    rowid → 缓存里那批持有旧主键的对象会被后续 SELECT 当成新行返回（脏读，且读过时值）。
+    载荷已构建完毕，这些对象不再需要，先 expunge 掉。顺带省掉一次对将删行的 UPDATE
+    （dirty 对象会在 DELETE 前被 autoflush）。
+    """
+    for r in rows:
+        db.expunge(r)
+
+
+async def _materialize_workload_prefill(db: AsyncSession, session_id: int, user: User) -> int:
+    """plan D3：把集成工作量细表的**当前预填集整体落库**，返回落库行数。
+
+    用户编辑预填行＝用动作声明"这些行有效"，不落库会导致"改了却不生效"。
+    复用该表既有的 bulk-upsert 端点（删光重插）；预填集来自
+    ``prefill_workload_entries``，与预览里显示的完全同源。
+    """
+    from app.api.integration_workload import (
+        BulkUpsertRequest as WorkloadBulkRequest,
+        IntegrationWorkloadBulkItem,
+        bulk_upsert_workload,
+        prefill_workload_entries,
+    )
+    entries = await prefill_workload_entries(db, session_id)
+    if not entries:
+        return 0
+    items = [
+        IntegrationWorkloadBulkItem(
+            sort_order=i,
+            device_name=e.get("device_name") or "",
+            work_item=e.get("work_item") or "",
+            attr=e.get("attr") or "",
+            unit=e.get("unit") or "",
+            quantity=e.get("quantity") or 0,
+            unit_days=e.get("unit_days") or 0,
+            total_days=e.get("total_days") or 0,
+        )
+        for i, e in enumerate(entries)
+    ]
+    await bulk_upsert_workload(session_id, WorkloadBulkRequest(entries=items), user, db)
+    return len(items)
+
+
+def _only_prefill_errors(errors: list[dict]) -> bool:
+    """该批错误是否**只**由「细表预填行」造成（＝可走 D3 落库后重试的唯一情形）。"""
+    return bool(errors) and all(
+        e.get("reason") == "prefill_row" and e.get("sheet") == "集成工作量细表"
+        for e in errors
+    )
+
+
 @router.get("/sessions/{session_id}/preview")
 async def preview_budget(
     session_id: int,
@@ -705,15 +911,17 @@ async def preview_budget(
     if not session:
         raise HTTPException(404, "会话不存在")
 
+    coord_out: dict = {}
     if not await has_budget_entries(db, session_id):
-        # 与 download_budget 保持一致：无 DB 数据时回退到磁盘上的文件
+        # 与 download_budget 保持一致：无 DB 数据时回退到磁盘上的文件。
+        # 文件回退路径没有坐标台账（无 DB 单真源可写），editable/coord_map 保持空对象。
         file_budget = UPLOAD_DIR / f"budget_{session_id}" / "预算表.xlsx"
         if not file_budget.exists():
             raise HTTPException(404, "该会话尚未生成预算数据")
         from openpyxl import load_workbook
         wb = load_workbook(str(file_budget), data_only=False)
     else:
-        wb = await build_budget_workbook(db, session)
+        wb = await build_budget_workbook(db, session, coord_out=coord_out)
 
     snapshot = workbook_to_univer_snapshot(
         wb,
@@ -723,8 +931,140 @@ async def preview_budget(
 
     return {
         "snapshot": snapshot,
-        "editable": {},   # P0 只读；P1 填充 可编辑列矩阵
-        "coord_map": {},  # P0 只读；P1 填充 坐标→DB字段 映射
+        # 坐标台账：writer 边写边记（T1）。用 .get 兜底 —— writer 中途 raise 时
+        # coord_out 里根本没有 "coord_map" 键（坑 #4），预览绝不能因此 500。
+        "editable": coord_out.get("editable") or {},
+        "coord_map": coord_out.get("coord_map") or {},
+        "generated_at": _to_iso(datetime.datetime.now(datetime.timezone.utc)),
+    }
+
+
+@router.post("/sessions/{session_id}/preview/save")
+async def save_preview_budget(
+    session_id: int,
+    req: PreviewSaveRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """保存预览里的单元格改动（plan D1：服务端读-改-写，客户端只发坐标+值）。
+
+    流程（严格按 plan D1 / D1-b / D3 / D4）：
+    1. 校验 session 归属（与 download_budget 同一写法）
+    2. 构表拿**改前**的 coord_map（布局只算一次 → 组内多格同改不会漂移）
+    3. 从 DB 读出五张表记录（按 sheet 分组，坑 #3）
+    4. validate_and_plan：白名单 + 公式列 + 值域转换，任一越权 → 整批拒绝
+    5. D3：改动落在细表预填行上时，先把预填集整体落库，再重算坐标重校验
+    6. 只把方案里的字段 setattr 到 DB 记录上（D1-b）
+    7. 落库走既有 bulk-upsert（整表删光重插，未改字段取 DB 原值）
+    8. 重新构表 → 返回全新快照（前端整体替换，不做局部合并）
+
+    响应：
+    - 200 ``{snapshot, editable, coord_map, applied, prefill_materialized, generated_at}``
+    - 400 ``{rejected: [{sheet,row,col,reason}], detail}``（**DB 未被修改**，不做部分成功）
+    - 404 会话不存在 / 该会话无预算数据（走文件回退的会话没有 DB 单真源可写）
+    """
+    from fastapi.responses import JSONResponse
+    from app.services.budget_workbook import build_budget_workbook, has_budget_entries
+    from app.services.preview_edit import validate_and_plan
+    from app.services.xlsx_to_univer import workbook_to_univer_snapshot
+
+    # ① 校验 session 归属
+    sess_result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = sess_result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+
+    # 空 changes → 400（不做无意义的重建；也不是"整表覆盖为 0 行"的指令）
+    if not req.changes:
+        raise HTTPException(400, "changes 不能为空")
+
+    if not await has_budget_entries(db, session_id):
+        raise HTTPException(404, "该会话尚未生成预算数据")
+
+    # ② 改前布局：所有坐标都在这份 coord_map 上定位（D1，布局只算一次）
+    coord_out: dict = {}
+    await build_budget_workbook(db, session, coord_out=coord_out)
+    if "coord_map" not in coord_out:
+        # 坑 #4：writer 中途 raise 时 coord_out 里没有 coord_map 键。
+        # 选 500 而不是 400：这不是用户请求的问题，而是服务端渲染管线没有走完台账，
+        # 报 400 会让用户以为是自己改错了格子。
+        raise HTTPException(500, "坐标台账缺失，无法定位单元格改动")
+
+    # ③ 读出五张表的 DB 记录（按 sheet 分组）→ ④ 校验 + 出计划
+    rows_by_sheet = await _preview_rows_by_sheet(db, session_id)
+    plan, errors = validate_and_plan(
+        req.changes, coord_out["coord_map"], db_rows_by_sheet=rows_by_sheet
+    )
+
+    prefill_materialized = 0
+    if errors:
+        # ⑤ D3：唯一允许"先落库再重试"的情形 —— 该批错误全部来自细表预填行，
+        # 且该表 DB 里确实还没有记录。其余任何错误一律整批拒绝、不动 DB。
+        if not (_only_prefill_errors(errors) and not rows_by_sheet["集成工作量细表"]):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "rejected": errors,
+                    "detail": f"{len(errors)} 处改动被拒绝（坐标越权或值非法），数据库未做任何修改",
+                },
+            )
+
+        prefill_materialized = await _materialize_workload_prefill(db, session_id, user)
+        # 落库后重算坐标（预填行有了真实 record_id），再重新校验同一批 changes。
+        coord_out = {}
+        await build_budget_workbook(db, session, coord_out=coord_out)
+        if "coord_map" not in coord_out:
+            raise HTTPException(500, "坐标台账缺失，无法定位单元格改动")
+        rows_by_sheet = await _preview_rows_by_sheet(db, session_id)
+        plan, errors = validate_and_plan(
+            req.changes, coord_out["coord_map"], db_rows_by_sheet=rows_by_sheet
+        )
+        if errors:
+            # 理论上不可达：列越权/行越权在上一轮就已报出（列校验先于 record_id 校验），
+            # 预填落库后同一批坐标只会从 prefill_row 变成合法。真出现了就报 400 并如实
+            # 附带 refused 理由（此时预填行已落库，是 D3 本身的副作用）。
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "rejected": errors,
+                    "detail": "预填行已落库，但改动仍被拒绝（坐标越权或值非法）",
+                },
+            )
+
+    # ⑥ 只改用户改动过的字段（D1-b：绝不拿渲染值覆盖其它字段）
+    for sheet, records in plan.items():
+        for record_id, fields in records.items():
+            row = rows_by_sheet[sheet][record_id]
+            for field, value in fields.items():
+                setattr(row, field, value)
+
+    # ⑦ 落库：复用既有 bulk-upsert（整表删光重插），未改字段取第 ③ 步读出的 DB 原值
+    for sheet in plan:
+        await _bulk_upsert_sheet(
+            db, session_id, user, sheet, list(rows_by_sheet[sheet].values())
+        )
+
+    # ⑧ 重新构表 → 全新快照（前端用它整体替换，不做局部合并）
+    new_coord: dict = {}
+    wb = await build_budget_workbook(db, session, coord_out=new_coord)
+    snapshot = workbook_to_univer_snapshot(
+        wb,
+        workbook_id=f"quota-budget-{session_id}",
+        name=f"{session.project_name or '预算表'}.xlsx",
+    )
+
+    return {
+        "snapshot": snapshot,
+        "editable": new_coord.get("editable") or {},
+        "coord_map": new_coord.get("coord_map") or {},
+        # 整批要么全成功要么全拒（D4），故 applied 就是本批改动条数
+        "applied": len(req.changes),
+        "prefill_materialized": prefill_materialized,
         "generated_at": _to_iso(datetime.datetime.now(datetime.timezone.utc)),
     }
 
