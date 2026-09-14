@@ -304,3 +304,64 @@ def test_real_template_values_are_json_safe():
                 if "v" in cell and not isinstance(cell["v"], (str, int, float, bool)):
                     bad.append((sheet["name"], type(cell["v"]).__name__))
     assert not bad, f"出现不可 JSON 化的值类型: {bad[:5]}"
+
+
+def test_font_family_is_converted():
+    """模板主力字体是宋体；不转 ff 会让 Univer 用默认字体渲染。"""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "字体"
+    ws["A1"] = "宋体"
+    ws["A1"].font = Font(name="宋体", size=11)
+    ws["B1"] = "Times"
+    ws["B1"].font = Font(name="Times New Roman", size=9)
+
+    snap = workbook_to_univer_snapshot(wb)
+    sid = snap["sheetOrder"][0]
+    cd = snap["sheets"][sid]["cellData"]
+    s1 = snap["styles"][cd[0][0]["s"]]
+    s2 = snap["styles"][cd[0][1]["s"]]
+    assert s1.get("ff") == "宋体"
+    assert s2.get("ff") == "Times New Roman"
+    assert s1["ff"] != s2["ff"]
+
+
+def test_font_name_is_a_style_dedup_dimension():
+    """同字号同颜色、仅字体不同的两格必须落到不同 style id（ff 进了样式去重指纹）。"""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "字体去重"
+    ws["A1"] = "甲"
+    ws["A1"].font = Font(name="宋体", size=11, color="FF000000")
+    ws["A2"] = "乙"
+    ws["A2"].font = Font(name="Times New Roman", size=11, color="FF000000")
+
+    snap = workbook_to_univer_snapshot(wb)
+    cd = _sheet(snap)["cellData"]
+    assert cd[0][0]["s"] != cd[1][0]["s"], "仅字体不同的两格不得复用同一样式"
+    assert len(snap["styles"]) == 2
+
+
+def test_font_family_omitted_when_name_missing():
+    """未显式设字体（font.name 为 None）时不能产出空的 ff 字段。"""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "无字体"
+    ws["A1"] = "x"
+    ws["A1"].font = Font(bold=True)     # openpyxl：显式覆盖后 name 为 None
+
+    snap = workbook_to_univer_snapshot(wb)
+    style = snap["styles"][_sheet(snap)["cellData"][0][0]["s"]]
+    assert "ff" not in style
+    assert style.get("bl") == 1
+
+
+def test_real_template_param_sheet_header_font_is_songti():
+    """真实模板「参数表」B1='基本情况' 的字体应为宋体。"""
+    wb = load_workbook(str(get_template_path()), data_only=False)
+    snap = workbook_to_univer_snapshot(wb)
+    wb.close()
+    by_name = {snap["sheets"][s]["name"]: snap["sheets"][s] for s in snap["sheetOrder"]}
+    cell = by_name["参数表"]["cellData"][0][1]      # openpyxl B1 → 0 基 (0,1)
+    assert cell["v"] == "基本情况"
+    assert snap["styles"][cell["s"]]["ff"] == "宋体"

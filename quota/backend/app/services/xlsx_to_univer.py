@@ -14,7 +14,12 @@ Univer 只用 OSS 版（Apache-2.0）；其 xlsx 导入导出属 Pro，本项目
   - 对齐/换行/边框等枚举:
     node_modules/@univerjs/core/lib/types/types/enum/{text-style,border-style-types}.d.ts
 要点：cellData 是「行→列→单元格」两级键对象（非二维数组）；值/公式用 v/f 互斥；
-合并用 startRow/startColumn/endRow/endColumn；尺寸用 w/h；样式缩写 bl/it/fs/cl/bg/bd/ht/vt/tb/n。
+合并用 startRow/startColumn/endRow/endColumn；尺寸用 w/h；样式缩写 ff/bl/it/fs/cl/bg/bd/ht/vt/tb/n。
+
+字体族 ff：取值是 openpyxl 的 font.name（单名，如 "宋体"）。Univer 侧在
+engine-render 的 normalizeFontFamily 里按逗号切分并规范化，且渲染时自动追加自己的
+DEFAULT_FONTFACE_PLANE 兜底字体串，故**不必**写 "宋体, SimSun, sans-serif" 这类
+兜底列表——单名即可，兜底由 Univer 承担。
 
 单位换算：Univer 的 columnData[].w / rowData[].h 是**像素**，而 openpyxl 的
 column_dimensions[].width 是「字符数」、row_dimensions[].height 是「磅」（point）。
@@ -29,7 +34,9 @@ Univer 默认，不影响 /preview 可用性。
 已知偏离（有意不实现的字段）：
   - `tabColor` 不输出：模板当前 14 张表均无标签色，Univer 侧留空即默认行为。
   - `zoomRatio` 不输出：该字段在 @univerjs/core 0.25.1 已标注 `@deprecated`，输出无意义。
-日后模板若真需要还原这两项，再按同版类型定义补。
+  - `tr`（文字旋转）不输出：实测模板 14 张表无一个格子设置 textRotation（取值集合为空），
+    输出无意义；日后模板若真用到再按同版 ITextRotation 类型定义补。
+日后模板若真需要还原这些项，再按同版类型定义补。
 """
 from __future__ import annotations
 
@@ -251,7 +258,7 @@ def _split_coord(coord: str) -> tuple[int, int]:
 def _style_payload(cell, resolver: _ColorResolver) -> dict:
     """openpyxl 单元格样式 → Univer IStyleData。
 
-    只转换 Univer OSS 能表达的维度：加粗、斜体、字号、字色、填充色、四边边框、
+    只转换 Univer OSS 能表达的维度：字体族、加粗、斜体、字号、字色、填充色、四边边框、
     水平/垂直对齐、自动换行、数字格式。
 
     注意：本函数对未显式设置样式的单元格通常也返回非空 dict —— openpyxl 对它们同样
@@ -267,6 +274,10 @@ def _style_payload(cell, resolver: _ColorResolver) -> dict:
             style["bl"] = 1
         if font.italic:
             style["it"] = 1
+        if font.name:
+            # IStyleBase.ff（fontFamily）：单填 openpyxl 的字体名，Univer 渲染时
+            # 自行追加兜底字体（见模块 docstring）。name 为 None（未显式设字体）时不写该字段。
+            style["ff"] = font.name
         if font.size:
             style["fs"] = font.size
         font_rgb = resolver.resolve(font.color)
