@@ -8,3 +8,9 @@ export const getPreview = async (sessionId) => {
   const r = await api.get(`/agent/sessions/${sessionId}/preview`, { timeout: 120000 });
   return r.data;
 };
+
+/** 保存预览页的单元格改动 */
+export const savePreview = async (sessionId, changes) => {
+  const r = await api.post(`/agent/sessions/${sessionId}/preview/save`, { changes });
+  return r.data;
+};

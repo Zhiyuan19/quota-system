@@ -2,19 +2,197 @@
  * 预算表在线预览容器。
  *
  * P0: 只读，snapshot 由 GET /agent/sessions/{id}/preview 提供。
- * P1: 将按 editable 白名单解锁数据区。
+ * P1: 按响应里的 editable 白名单解锁数据区；改动先攒成脏数据，点「保存修改」时
+ *     POST /preview/save 回写 DB，并用响应里的新快照整体替换重新渲染。
+ *
+ * 编辑拦截跑在 Univer facade 事件上（@univerjs/core/lib/types/facade/f-event.d.ts）：
+ *   - BeforeCommandExecute（:216-227）→ 置 event.cancel = true（:221）即可取消命令
+ *   - CommandExecuted（:202-210）→ 命令已生效，此时收集改动
+ *   - 事件里的 id / params 见 ICommandEvent（:69-78）
+ *   - cancel 生效点在 @univerjs/core/lib/es/facade.js:1258-1268（cancel → throw CanceledError）
+ * 命令 ID 取证（@univerjs/sheets@0.25.1 lib/es/index.js）：
+ *   - sheet.command.set-range-values        :5308   用户输入 / 编辑落值
+ *   - sheet.command.clear-selection-content :12274  Delete 键清除内容
+ *   - sheet.mutation.set-range-values       :2364   值变更 mutation（公式重算也走它）
+ *     → 只监听不拦截（拦了会冻住公式列），坐标与值直接来自 cellValue 矩阵
+ * 取坐标 / 取值用到的 facade 方法（@univerjs/sheets/lib/types/facade）：
+ *   f-workbook.d.ts getSheetByName :207 / getSheetBySheetId :194 / getActiveRange :395
+ *   f-worksheet.d.ts getRange :229-258
+ *   f-range.d.ts getValue :309 / getSheetName :74 / getSheetId :87 / getRow :115 /
+ *     getLastRow :128 / getColumn :141 / getLastColumn :154 / setBackgroundColor :770
  */
 import { useEffect, useRef, useState } from 'react';
-import { Spin, Alert } from 'antd';
+import { Spin, Alert, Button, Space, Typography, message } from 'antd';
 import { createUniverInstance, disposeUniver } from '../lib/univer/setup';
-import { getPreview } from '../lib/api/preview';
+import { getPreview, savePreview } from '../lib/api/preview';
+
+const { Text } = Typography;
+
+const CMD_SET_RANGE_VALUES = 'sheet.command.set-range-values';
+const CMD_CLEAR_CONTENT = 'sheet.command.clear-selection-content';
+const MUT_SET_RANGE_VALUES = 'sheet.mutation.set-range-values';
+
+/** 只读区底纹色（矩阵外） */
+const READONLY_BG = '#f2f2f2';
+
+/** 0 基列号 → 列字母（A/B/…/AA） */
+const colLetter = (col) => {
+  let s = '';
+  let n = col;
+  while (n >= 0) {
+    s = String.fromCharCode(65 + (n % 26)) + s;
+    n = Math.floor(n / 26) - 1;
+  }
+  return s;
+};
+
+/** 展开 IRange 为 0 基 (row, col) 列表 */
+const expandRange = (range) => {
+  if (!range) return [];
+  const r0 = range.startRow ?? range.row;
+  const r1 = range.endRow ?? r0;
+  const c0 = range.startColumn ?? range.col;
+  const c1 = range.endColumn ?? c0;
+  if (![r0, r1, c0, c1].every((n) => Number.isInteger(n))) return [];
+  const cells = [];
+  for (let r = r0; r <= r1; r += 1) {
+    for (let c = c0; c <= c1; c += 1) cells.push({ row: r, col: c });
+  }
+  return cells;
+};
+
+/**
+ * 从「行列矩阵」形态的参数里取坐标与值，形如
+ * IObjectMatrixPrimitiveType<ICellData> = { [row]: { [col]: ICellData } }。
+ *
+ * 命令参数（set-range-values.command.d.ts:20-30）与 mutation 参数
+ * （set-range-values.mutation.d.ts:22-35 的 cellValue）都是这个形态；
+ * 取不到或形状不符时返回空数组，由调用方回退，绝不猜。
+ */
+const matrixCells = (matrix) => {
+  if (!matrix || typeof matrix !== 'object' || Array.isArray(matrix)) return [];
+  const cells = [];
+  for (const [rowKey, cols] of Object.entries(matrix)) {
+    if (!cols || typeof cols !== 'object' || Array.isArray(cols)) return [];
+    for (const [colKey, cell] of Object.entries(cols)) {
+      const row = Number(rowKey);
+      const col = Number(colKey);
+      if (!Number.isInteger(row) || !Number.isInteger(col)) return [];
+      cells.push({ row, col, hasValue: true, value: cell?.v ?? null });
+    }
+  }
+  return cells;
+};
+
+/** 从命令参数里取受影响坐标（不含值） */
+const cellsOfCommand = (params) => {
+  if (!params) return [];
+  if (Array.isArray(params.ranges) && params.ranges.length) {
+    return params.ranges.flatMap(expandRange);
+  }
+  if (params.range) {
+    const cells = expandRange(params.range);
+    if (cells.length) return cells;
+  }
+  return matrixCells(params.value).map(({ row, col }) => ({ row, col }));
+};
+
+/** 当前选区（用户正在编辑的格）作为坐标回退 */
+const activeRange = (univerAPI) => univerAPI?.getActiveWorkbook?.()?.getActiveRange?.() || null;
+
+const activeCells = (range) => {
+  if (!range || typeof range.getRow !== 'function') return [];
+  return expandRange({
+    startRow: range.getRow(),
+    endRow: range.getLastRow(),
+    startColumn: range.getColumn(),
+    endColumn: range.getLastColumn(),
+  });
+};
+
+/** 命令作用于哪张表：快照 id→name → facade 查 id → 当前选区所在表 */
+const sheetNameOf = (params, univerAPI, editable, sheetIdToName) => {
+  const subUnitId = params?.subUnitId;
+  if (subUnitId) {
+    if (editable?.[subUnitId]) return subUnitId;
+    const bySnapshot = sheetIdToName?.get(subUnitId);
+    if (bySnapshot) return bySnapshot;
+    const byFacade = univerAPI?.getActiveWorkbook?.()?.getSheetBySheetId?.(subUnitId)?.getSheetName?.();
+    if (byFacade) return byFacade;
+  }
+  return activeRange(univerAPI)?.getSheetName?.() || null;
+};
+
+/** 白名单判定：editable[sheet][行号(1 基, 字符串)] = 可编辑列字母数组 */
+const isEditable = (editable, sheetName, row, col) => {
+  const cols = editable?.[sheetName]?.[String(row + 1)];
+  return Array.isArray(cols) && cols.includes(colLetter(col));
+};
+
+/**
+ * 矩阵外的只读底纹。
+ *
+ * 只涂「数据行带 × 非白名单列」：不碰表头/模板区/合并/列宽/行高/字体/公式，
+ * 也不覆盖已有底色的格（避免盖掉模板填充）。Univer OSS 的范围保护
+ * （f-range.d.ts:1700 getRangePermission）挂在 authz/协作权限链上，这里没有可靠的
+ * 强制力，故按 plan D5 用视觉提示 + 服务端校验兜底。
+ */
+const applyReadOnlyHints = (univerAPI, snapshot, editable, coordMap) => {
+  const wb = univerAPI?.getActiveWorkbook?.();
+  if (!wb || !editable) return;
+  const sheetList = Object.values(snapshot?.sheets || {});
+  // 快照里单元格的 s 是样式表 id（如 's261'），底色要去 snapshot.styles 里查；也兼容内联样式
+  const styles = snapshot?.styles || {};
+  const bgOf = (cell) => (typeof cell?.s === 'string' ? styles[cell.s]?.bg : cell?.s?.bg);
+
+  for (const [sheetName, whitelist] of Object.entries(editable)) {
+    const sheet = sheetList.find((s) => s?.name === sheetName);
+    const fSheet = wb.getSheetByName?.(sheetName);
+    if (!sheet || !fSheet) continue;
+
+    const rowsFromEditable = Object.keys(whitelist || {}).map(Number).filter(Number.isInteger);
+    const rowsFromCoord = Object.keys(coordMap?.[sheetName] || {}).map(Number).filter(Number.isInteger);
+    const bandRows = rowsFromCoord.length ? rowsFromCoord : rowsFromEditable;
+    if (!bandRows.length) continue;
+
+    const r0 = Math.min(...bandRows) - 1;
+    const r1 = Math.max(...bandRows) - 1;
+    const cellData = sheet.cellData || {};
+    const inBand = Object.entries(cellData).filter(([rowKey]) => {
+      const r = Number(rowKey);
+      return Number.isInteger(r) && r >= r0 && r <= r1;
+    });
+    const usedCols = new Set();
+    for (const [, cols] of inBand) {
+      for (const colKey of Object.keys(cols || {})) {
+        const c = Number(colKey);
+        if (Number.isInteger(c)) usedCols.add(c);
+      }
+    }
+
+    for (const col of [...usedCols].sort((a, b) => a - b)) {
+      if (bandRows.some((row) => isEditable(editable, sheetName, row - 1, col))) continue;
+      const hasBg = inBand.some(([, cols]) => Boolean(bgOf(cols?.[col])));
+      if (hasBg) continue;
+      fSheet.getRange?.(r0, col, r1 - r0 + 1, 1)?.setBackgroundColor?.(READONLY_BG);
+    }
+  }
+};
 
 const BudgetWorkbook = ({ sessionId }) => {
   const containerRef = useRef(null);
   const univerRef = useRef(null);
+  const savingRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [snapshot, setSnapshot] = useState(null);
+  const [editable, setEditable] = useState(null);
+  const [coordMap, setCoordMap] = useState(null);
+  /** 脏数据：key = `sheet!0基行:0基列` → { sheet, row(1 基), col(列字母), value(单元格值) } */
+  const [dirty, setDirty] = useState(() => new Map());
+  const [saving, setSaving] = useState(false);
+  /** 递增即重建 Univer 实例（放弃修改时用它把画面还原回当前快照） */
+  const [renderKey, setRenderKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -26,6 +204,9 @@ const BudgetWorkbook = ({ sessionId }) => {
       .then((data) => {
         if (cancelled) return;
         setSnapshot(data.snapshot);
+        setEditable(data.editable || {});
+        setCoordMap(data.coord_map || {});
+        setDirty(new Map());
       })
       .catch((e) => {
         if (cancelled) return;
@@ -37,18 +218,101 @@ const BudgetWorkbook = ({ sessionId }) => {
     return () => { cancelled = true; };
   }, [sessionId]);
 
+  // 有脏数据时的离开确认。本应用用的是 <BrowserRouter>（src/App.jsx:29），不是 data router，
+  // useBlocker 在非 data router 下会抛错，故用 beforeunload + history.pushState 拦截等价实现。
+  useEffect(() => {
+    if (dirty.size === 0) return undefined;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    const originalPush = window.history.pushState;
+    window.history.pushState = function guarded(...args) {
+      if (window.confirm('有未保存的修改，确定离开吗？')) return originalPush.apply(this, args);
+      return undefined;
+    };
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.history.pushState = originalPush;
+    };
+  }, [dirty.size]);
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el || !snapshot) return undefined;
 
     let cancelled = false;
+    let disposables = [];
     try {
-      const { univer } = createUniverInstance(el, snapshot);
+      const { univer, univerAPI } = createUniverInstance(el, snapshot);
       if (cancelled) {
         disposeUniver(univer);
         return undefined;
       }
       univerRef.current = univer;
+      applyReadOnlyHints(univerAPI, snapshot, editable, coordMap);
+
+      const sheetIdToName = new Map(
+        Object.entries(snapshot.sheets || {}).map(([id, s]) => [id, s?.name])
+      );
+
+      const handler = (record) => (event) => {
+        const isMutation = event.id === MUT_SET_RANGE_VALUES;
+        if (!record) {
+          if (event.id !== CMD_SET_RANGE_VALUES && event.id !== CMD_CLEAR_CONTENT) return;
+        } else if (!isMutation && event.id !== CMD_SET_RANGE_VALUES && event.id !== CMD_CLEAR_CONTENT) {
+          return;
+        }
+
+        const sheetName = sheetNameOf(event.params, univerAPI, editable, sheetIdToName);
+        // mutation 的 cellValue 直接带坐标与值；命令参数可能只有 range，再退到当前选区
+        let cells = matrixCells(event.params?.cellValue);
+        if (!cells.length) cells = cellsOfCommand(event.params);
+        if (!cells.length) cells = activeCells(activeRange(univerAPI));
+        if (!sheetName || !cells.length) return;
+
+        if (!record) {
+          // 保存期间禁用编辑
+          if (savingRef.current) {
+            event.cancel = true;
+            return;
+          }
+          const bad = cells.find((c) => !isEditable(editable, sheetName, c.row, c.col));
+          if (!bad) return;
+          event.cancel = true;
+          message.warning(`「${sheetName}」第 ${bad.row + 1} 行 ${colLetter(bad.col)} 列是只读区域，不可编辑`);
+          return;
+        }
+
+        // 只记白名单内的格；值取单元格的值（mutation 的 v / getValue），不是显示串
+        const fSheet = univerAPI.getActiveWorkbook?.()?.getSheetByName?.(sheetName);
+        const entries = [];
+        for (const c of cells) {
+          if (!isEditable(editable, sheetName, c.row, c.col)) continue;
+          let value = c.value;
+          if (!c.hasValue) {
+            const cellRange = fSheet?.getRange?.(c.row, c.col);
+            if (!cellRange || typeof cellRange.getValue !== 'function') continue;
+            value = cellRange.getValue();
+          }
+          entries.push([
+            `${sheetName}!${c.row}:${c.col}`,
+            { sheet: sheetName, row: c.row + 1, col: colLetter(c.col), value },
+          ]);
+        }
+        if (!entries.length) return;
+        setDirty((prev) => {
+          const next = new Map(prev);
+          for (const [key, change] of entries) next.set(key, change);
+          return next;
+        });
+      };
+
+      disposables = [
+        univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, handler(false)),
+        univerAPI.addEvent(univerAPI.Event.CommandExecuted, handler(true)),
+      ];
     } catch (e) {
       console.error('[BudgetWorkbook] Univer 初始化失败:', e);
       // createUniverInstance 同步抛错，需同步把失败反映到 UI
@@ -58,30 +322,87 @@ const BudgetWorkbook = ({ sessionId }) => {
 
     return () => {
       cancelled = true;
+      for (const d of disposables) d?.dispose?.();
       disposeUniver(univerRef.current);
       univerRef.current = null;
     };
-  }, [snapshot]);
+  }, [snapshot, editable, coordMap, renderKey]);
+
+  const dirtyCount = dirty.size;
+
+  const handleSave = async () => {
+    if (!dirtyCount || savingRef.current) return;
+    const changes = [...dirty.values()];
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const data = await savePreview(sessionId, changes);
+      setDirty(new Map());
+      // 用响应里的新快照整体替换（不做局部合并，避免与重建结果不一致）
+      if (data.snapshot) setSnapshot(data.snapshot);
+      setEditable(data.editable || {});
+      setCoordMap(data.coord_map || {});
+      const applied = Number.isInteger(data.applied) ? data.applied : changes.length;
+      message.success(`已保存 ${applied} 处修改`);
+    } catch (e) {
+      const rejected = e?.response?.data?.rejected;
+      if (Array.isArray(rejected) && rejected.length) {
+        const first = rejected.slice(0, 3).map((r) => `${r.sheet} ${r.col}${r.row}：${r.reason}`).join('；');
+        message.error(`保存被拒绝（${rejected.length} 处）：${first}`);
+      } else {
+        message.error(e?.response?.data?.detail || e.message || '保存失败');
+      }
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleDiscard = () => {
+    setDirty(new Map());
+    setRenderKey((k) => k + 1);
+  };
 
   if (error) {
     return <Alert type="error" showIcon message={error} />;
   }
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
-      {loading && (
-        <div style={{
-          position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
-          alignItems: 'center', justifyContent: 'center', zIndex: 10, background: 'rgba(255,255,255,.7)',
-        }}>
-          <Spin size="large" />
-          <div style={{ marginTop: 12, color: '#666' }}>正在生成预算表快照...</div>
-        </div>
-      )}
-      <div
-        ref={containerRef}
-        style={{ width: '100%', height: '100%', minHeight: 400, background: '#fff' }}
-      />
+    <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingBottom: 8 }}>
+        <Button
+          type="primary"
+          size="small"
+          loading={saving}
+          disabled={saving || dirtyCount === 0}
+          onClick={handleSave}
+        >
+          保存修改（{dirtyCount}）
+        </Button>
+        <Button size="small" disabled={saving || dirtyCount === 0} onClick={handleDiscard}>
+          放弃修改
+        </Button>
+        <Space size={4}>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            灰色底纹为只读区域（公式列 / 序号列等），不可编辑
+          </Text>
+        </Space>
+      </div>
+      <div style={{ position: 'relative', flex: 1, minHeight: 400 }}>
+        {loading && (
+          <div style={{
+            position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
+            alignItems: 'center', justifyContent: 'center', zIndex: 10, background: 'rgba(255,255,255,.7)',
+          }}>
+            <Spin size="large" />
+            <div style={{ marginTop: 12, color: '#666' }}>正在生成预算表快照...</div>
+          </div>
+        )}
+        <div
+          ref={containerRef}
+          style={{ width: '100%', height: '100%', minHeight: 400, background: '#fff' }}
+        />
+      </div>
     </div>
   );
 };
