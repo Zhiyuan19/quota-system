@@ -753,8 +753,12 @@ Expected: `180 passed`
 
 ```bash
 cd /home/clawhelper/telechat-latest
-git add quota/backend/app/api/budget_entries.py quota/backend/app/api/budget_materials.py quota/backend/app/api/budget_equipment.py quota/backend/app/api/integration_workload.py quota/backend/tests/test_budget_entry_sort_order.py
-git commit -m "fix(api): bulk-upsert 显式落 sort_order 并修复 0 值被当作未提供 (D2)"
+git add quota/backend/app/api/budget_entries.py quota/backend/app/api/budget_materials.py quota/backend/app/api/budget_equipment.py quota/backend/app/api/integration_workload.py quota/backend/app/models/__init__.py quota/backend/tests/test_budget_entry_sort_order.py quota/docs/superpowers/plans/2026-09-15-preview-row-editing-backend.md
+git commit -m "fix(api): 写入侧落 sort_order (bulk-upsert + create_entry) 并修复 0 值被当作未提供 (D2)"
+```
+
+> ⚠️ **实际提交是 7 个文件**（`models/__init__.py` 来自 Step 0a、计划文件本身来自 Step 0c）。
+> 上面这行曾写成 5 个文件、message 也未提 `create_entry`/I4 —— **代码质量审查指出这会扩散**：后续 Task 照计划提交会漏文件。已于 2026-09-15 订正为实际内容（提交 `c517e65`）。
 ```
 
 ---
