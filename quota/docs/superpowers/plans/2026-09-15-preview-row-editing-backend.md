@@ -472,6 +472,85 @@ git commit -m "feat(workbook): budget_entries 读序改为 (agent_session_id, bu
 
 > `:318` 是 Step 5（审查 I4）的 `create_entry` 追加序号。**Task 2 与 Task 3 必须同批上线**（理由见 Step 5）。
 
+## Step 0: 收口 Task 2 的两条遗留（代码质量审查提出）
+
+Task 2 的代码质量审查（Approve 但有条件）指出两条须在本 Task 落地时一并解决。**先做这两步，再做 Step 1。**
+
+### 0a. 修正已被 Task 2 改动作废的注释（Important）
+
+`backend/app/models/__init__.py:279` 附近现写「读序是 `(budget_type, sort_order, id)`」—— Task 2 之后真实读序是**四元组** `(agent_session_id, budget_type, sort_order, id)`。
+
+这条注释正是用来解释「为什么 `sort_order` 不加索引」，读序描述错了会误导后来者判断索引需求。**改成四元组**（与 `budget_workbook.py:59`、`budget_entries.py:249`、`agent.py:710` 一致）。
+
+### 0b. 给 `_preview_rows_by_sheet` 补一条顺序断言（Important）
+
+`backend/app/api/agent.py:710` 的读序修复**目前没有任何测试保护** —— 它是三个 reader 里唯一只靠 code review 兜底的：
+- 它的 docstring 自述「插入顺序＝查询顺序，且与 `build_budget_workbook` 的读取顺序一致 —— bulk-upsert 是『整表删光重插』，重插顺序决定重建后的落行，**顺序必须对齐，否则坐标漂移**」
+- 一旦有人把它改回 `order_by(BudgetEntry.id)`，**全量测试不会变红**，而 `/preview/save` 的写回顺序会与坐标台账漂移（真实功能损坏）
+
+在 `test_budget_entry_sort_order.py` 追加（**新增 1 个测试，计数 +1**）：
+
+```python
+def test_preview_rows_by_sheet_follows_sort_order():
+    """_preview_rows_by_sheet 的插入顺序＝查询顺序，必须与 build_budget_workbook 同序。
+
+    该函数是 /preview/save 的读路径：它返回的 dict 顺序决定 bulk-upsert 的载荷顺序，
+    而载荷顺序决定重插后的落行 —— 与工作簿读序不一致就会坐标漂移。
+    """
+    asyncio.run(_preview_rows_order())
+
+
+async def _preview_rows_order():
+    from app.agent.models import AgentSession
+    from app.api.agent import _preview_rows_by_sheet
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="rows_by_sheet 顺序",
+                            file_path="", equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="A", quota_name="第一条", unit="项",
+                        quantity=1, sort_order=2),
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="B", quota_name="第二条", unit="项",
+                        quantity=1, sort_order=1),
+        ])
+        await db.commit()
+
+        grouped = await _preview_rows_by_sheet(db, sess.id)
+        order = [r.quota_name for r in grouped["表三甲"].values()]
+        assert order == ["第二条", "第一条"], \
+            "_preview_rows_by_sheet 的顺序必须跟 sort_order 走"
+```
+
+**必须自证**（这是该测试唯一的价值）：临时把 `agent.py` 的读序改回 `order_by(BudgetEntry.budget_type, BudgetEntry.id)`，跑单文件测试 → **必须失败**（失败者是这个新测试）→ 还原并贴 `git diff` 为空作为证据。
+
+### 0c. 订正计划里的期望计数
+
+本 Step 新增 1 个测试，故：
+
+| Task | 全量期望（原 → 新） |
+|---|---|
+| Task 3 | 179 → **180** |
+| Task 4 | 180 → **181** |
+| Task 5 | 197 → **198** |
+| Task 6 | 198 → **199** |
+| Task 7 | 200 → **201** |
+| Task 8 | 203 → **204** |
+| Task 9 | 206 → **207** |
+| Task 10 | 210 → **211** |
+
+Task 3 的**单文件**期望同步 `8 → 9`。**请把这 9 个数字在计划里改掉**（不改就会误导后续 Task 的验收）。
+
+> 说明：`create_entry`（审查 I1）的 `max+1` 修复**已在本 Task Step 5 的清单里**，无需另加。
+
 - [ ] **Step 1: 写失败测试**
 
 在 `test_budget_entry_sort_order.py` 末尾追加：
