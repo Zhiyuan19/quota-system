@@ -1741,13 +1741,22 @@ def test_unknown_quota_no_is_400():
 async def _unknown_quota_400():
     import app.models  # noqa: F401
     from fastapi import HTTPException
+    from sqlalchemy import select
 
     from app.api.agent import PreviewRowRequest, preview_row_op
     from app.database import async_session, init_db
+    from app.models import BudgetEntry
 
     await init_db()
     async with async_session() as db:
         sess = await _seed_session(db, "无定额")
+        # 种一行 ⇒ "DB 未动"才不是 `[] == []` 的恒真断言。
+        db.add(BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                           quota_no="UQ-1", quota_name="甲", unit="项",
+                           quantity=1, sort_order=1))
+        await db.commit()
+        before = await _sheet_snapshot(db, BudgetEntry, BE_COLS, sess.id)
+
         with pytest.raises(HTTPException) as e:
             await preview_row_op(
                 session_id=sess.id,
@@ -1756,7 +1765,13 @@ async def _unknown_quota_400():
                 user=type("U", (), {"id": 1})(), db=db,
             )
         assert e.value.status_code == 400
-        assert e.value.detail["rejected"][0]["code"] == "quota_not_found"
+        rejected = e.value.detail["rejected"][0]
+        assert rejected["code"] == "quota_not_found"
+        assert rejected["quota_no"] == "NOPE-999", "端点级拒绝应带定位用业务键"
+        assert await _sheet_snapshot(db, BudgetEntry, BE_COLS, sess.id) == before, \
+            "被 400 拒绝的 insert 却改了 DB"
+        assert (await db.execute(select(BudgetEntry).where(
+            BudgetEntry.agent_session_id == sess.id))).scalars().all() != []
 
 
 def test_unknown_sheet_is_400():
@@ -1770,10 +1785,17 @@ async def _unknown_sheet_400():
 
     from app.api.agent import PreviewRowRequest, preview_row_op
     from app.database import async_session, init_db
+    from app.models import BudgetEntry
 
     await init_db()
     async with async_session() as db:
         sess = await _seed_session(db, "无此表")
+        db.add(BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                           quota_no="US-1", quota_name="甲", unit="项",
+                           quantity=1, sort_order=1))
+        await db.commit()
+        before = await _sheet_snapshot(db, BudgetEntry, BE_COLS, sess.id)
+
         with pytest.raises(HTTPException) as e:
             await preview_row_op(
                 session_id=sess.id,
@@ -1781,7 +1803,109 @@ async def _unknown_sheet_400():
                 user=type("U", (), {"id": 1})(), db=db,
             )
         assert e.value.status_code == 400
-        assert e.value.detail["rejected"][0]["code"] == "unknown_sheet"
+        rejected = e.value.detail["rejected"][0]
+        assert rejected["code"] == "unknown_sheet"
+        assert rejected["sheet"] == "表五"
+        assert await _sheet_snapshot(db, BudgetEntry, BE_COLS, sess.id) == before, \
+            "被 400 拒绝的 delete 却改了 DB"
+
+
+def test_missing_work_item_is_400():
+    """细表 `insert` 缺 `work_item` → 400 `missing_work_item`。
+
+    ⚠️ Task 10 **新增的 code 之一**，交付时**零测试覆盖**（代码质量审查 I-2 指出：
+    该 Task 挑的三条拒绝用例里唯一重复的恰好是 `unknown_record`，而两个**新 code** 反而没测）。
+    """
+    asyncio.run(_missing_work_item_400())
+
+
+async def _missing_work_item_400():
+    import app.models  # noqa: F401
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "细表缺工项")
+        db.add(BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                           quota_no="MW-1", quota_name="甲", unit="项",
+                           quantity=1, sort_order=1))
+        await db.commit()
+        before = await _sheet_snapshot(db, BudgetEntry, BE_COLS, sess.id)
+
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="insert", sheet="集成工作量细表",
+                                      after_record_id=None),   # 刻意不给 work_item
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        rejected = e.value.detail["rejected"][0]
+        assert rejected["code"] == "missing_work_item"
+        assert rejected["sheet"] == "集成工作量细表"
+        assert await _sheet_snapshot(db, BudgetEntry, BE_COLS, sess.id) == before, \
+            "被 400 拒绝的 insert 却改了 DB"
+
+
+def test_workload_unresolved_multihit_passes_cause_message():
+    """细表 `insert` 的 `work_item` **多命中**（同名跨 item_name）→ 400 `workload_unresolved`，
+    且 `detail` 必须是**解析层透传的成因**，不是那句会误导的固定文案。
+
+    ⚠️ 这条**同时钉住两件事**：
+    ① Task 10 的**第二个新 code**（`workload_unresolved`）此前零覆盖（审查 I-2）；
+    ② 审查 I-1 的修复 —— 修前 `_resolve_workload_or_400` 丢弃 `hit.message`、用固定文案
+       "…解析不出单位工日"，把"需要消歧"说成了"参照库缺数据"。**本用例在修前会红**
+       （断言 `"消歧" in detail` 不成立），这正是它的判别力所在。
+    """
+    asyncio.run(_workload_unresolved_multihit())
+
+
+async def _workload_unresolved_multihit():
+    import app.models  # noqa: F401
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry, IntegrationWorkQuota
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "细表多命中")
+        db.add(BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                           quota_no="WU-1", quota_name="甲", unit="项",
+                           quantity=1, sort_order=1))
+        # 同名 work_item 跨两个 item_name ⇒ 解析层 `ok=False`（它**不猜**）
+        common = dict(stage="实施", category="硬件", work_item="歧义集成项",
+                      grade="", unit="台", base_days=1.0, attr_new=1.0,
+                      attr_reloc=0.5, attr_expand=None, attr_online=None,
+                      rule_notes="", source_doc="")
+        db.add_all([
+            IntegrationWorkQuota(item_name="歧义A", **common),
+            IntegrationWorkQuota(item_name="歧义B", **common),
+        ])
+        await db.commit()
+        before = await _sheet_snapshot(db, BudgetEntry, BE_COLS, sess.id)
+
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="insert", sheet="集成工作量细表",
+                                      after_record_id=None,
+                                      work_item="歧义集成项", attr="新增"),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        rejected = e.value.detail["rejected"][0]
+        assert rejected["code"] == "workload_unresolved"
+        assert rejected["work_item"] == "歧义集成项"
+        assert "消歧" in rejected["detail"], \
+            "必须透传解析层的成因（'多命中需消歧'），否则用户会被引向'参照库缺数据'的错误方向"
+        assert await _sheet_snapshot(db, BudgetEntry, BE_COLS, sess.id) == before, \
+            "被 400 拒绝的 insert 却改了 DB"
 
 
 # ── 跨 Task 待办核销（Task 6 登记 / Task 8 复核）：`list_workload` 预填分支 0 基序号 ──

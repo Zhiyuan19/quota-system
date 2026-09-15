@@ -1091,9 +1091,13 @@ async def _resolve_workload_or_400(db: AsyncSession, work_item: str,
 
     hit = await resolve_workload_entry(db, work_item, attr)
     if not hit.ok:
+        # **透传解析层的 message**：它区分了"无匹配"与"**多命中需消歧**"两种成因。
+        # 后者时用固定文案（"解析不出单位工日"）会把用户引向错误方向 —— 看起来像参照库缺数据，
+        # 实际是"同名 work_item 跨多个 item_name"。而 `PreviewRowRequest` 没有 `item_name`
+        # 可消歧，所以这条 message 是用户唯一能拿到的成因线索。
         raise HTTPException(400, detail={"rejected": [
             {"code": "workload_unresolved", "work_item": work_item,
-             "detail": f"{work_item}/{attr} 解析不出单位工日"}]})
+             "detail": hit.message or f"{work_item}/{attr} 解析不出单位工日"}]})
     return hit.unit or "", hit.unit_days or 0
 
 

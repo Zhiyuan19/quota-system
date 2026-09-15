@@ -2638,6 +2638,14 @@ git commit -m "feat(api): /preview/rows 支持集成工作量细表 + 拒绝路�
 3. ✅ **新 code 入册**：I3 表补入端点级 `missing_work_item`（带 `sheet`）与 `workload_unresolved`（带 `work_item`）。按 **code（去重）口径**更新：端点级 **9 → 11**、按 code 去重 **12 → 14**（纯函数层仍 4）。§9 追踪行同步。
 4. ✅ **`insert_not_supported_yet` 现彻底不可达**（五张表全部支持 insert；`unknown_sheet` 守卫已挡掉其它值）。**判断：保留，不删**。理由：它是**防御性分支** —— 将来 `_preview_rows_by_sheet` 新增一张表却忘了在 `_resolve_new_fields` / `_make_new_row` 配分支时，它仍是一处**显式 400**，而不是静默走空 `new_fields` 落一行空数据。I3 表描述已更新为"防御性分支、不可达"。
 
+**代码质量审查补记（Task 10，控制器落地；结论：Approve）**：
+
+- **I-1（已修）｜`workload_unresolved` 丢弃成因文案 ⇒ 报错方向相反**：`_resolve_workload_or_400` 原先丢掉 `hit.message`、固定写"…解析不出单位工日"。而真实成因之一是**同名 `work_item` 跨多个 `item_name`（需消歧）**，用固定文案会把用户引向"参照库缺数据"的错误方向，且 `PreviewRowRequest` 无 `item_name` 可自救。**已改为透传 `hit.message`（带兜底）**。
+- **I-2（已补）｜本 Task 新增的两个 code 此前零覆盖**：`missing_work_item` / `workload_unresolved` 在交付时**没有任何测试**；而 Task 10 挑的三条拒绝用例里，唯一**重复**的恰好是 `unknown_record`（Task 8 已覆盖 5 条）。**已补 2 条**，其中 `test_workload_unresolved_multihit_passes_cause_message` 用**多命中**场景，**同时钉住 I-1**（把成因改回固定文案 → 该用例实测 **FAILED**，已反证）。
+- **M-3（已加固）**：`test_unknown_quota_no_is_400` / `test_unknown_sheet_is_400` 原先只断言 `code`，已补"**带定位业务键**（`quota_no` / `sheet`）"与"**DB 一字未动**"（先种一行 ⇒ 断言非恒真）。
+- **M-4（已扩范围）｜前端待办不止细表一张**：同样的 0 基 `sort_order: prev.length` 写法还在 `EditableEquipmentTable.jsx` 与 `EditableMaterialTable.jsx`（它们读 DB 的 1 基序号）⇒ **撞号问题同源**。前端待办应**统一覆盖三张表**。
+- **仍待办（未做）**：**I-3**（把 `/tmp` 的 E2E 收敛成一条默认 skip 的真实数据 pytest —— 这是"五张表真实坐标正确性"唯一的自动化护栏，`表四设备`分块落行是单元测试盲区）；**M4**（`asyncio.run` 样板收敛，现 1823 行/39 用例）；**M-5**（`agent.py` ≈1417 行，`/preview/*` 区段 ≈714 行，建议抽 `app/api/preview.py`，需单独一笔纯重构）；M-1（`ResolveOut.unit` 不外泄）/ M-2（死分支收敛）。
+
 **Step 6 真实数据端到端（已做）** —— 采用**更安全**的等价变体（原库零写入）：
 
 - **做法**：把真实 `quota/data/quota.db` 整文件**复制**到临时 `DATA_DIR`（原库仅被读一次用于复制），在**副本**里用裸 SQL 逐行克隆 session 13（`agent_sessions` + 四张子表）为临时会话，只在临时会话上对五张表各 `insert` 一行，最后删除临时会话。
