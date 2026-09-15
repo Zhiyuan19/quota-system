@@ -230,3 +230,105 @@ async def _empty_rows_clears():
             .where(M.agent_session_id == sess.id)
         )).scalar()
         assert left == 0, "空载荷应把该表清空（既不抛异常，也不保留旧行）"
+
+
+def test_insert_construction_row_fills_from_quota():
+    """表三甲插入：新行落在锚点之后，字段由参照库带出，序号重排为 1 起始。"""
+    asyncio.run(_insert_construction_row_fills_from_quota())
+
+
+async def _insert_construction_row_fills_from_quota():
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry, QuotaEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "行操作")
+
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="A", quota_name="甲项", unit="项",
+                        quantity=1, sort_order=1),
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="B", quota_name="乙项", unit="项",
+                        quantity=1, sort_order=2),
+            QuotaEntry(book="TSY", quota_no="TSY9-001", name="安装低端交换机",
+                       unit="台", skilled_labor_days=3.5, unskilled_labor_days=1.25,
+                       index=""),
+        ])
+        await db.commit()
+
+        # 必须按 session 限定：本文件其余用例也插了 quota_no="A"（同一个临时
+        # DATA_DIR，库不隔离），只按 quota_no 查会 MultipleResultsFound。
+        anchor = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id,
+                                      BudgetEntry.quota_no == "A")
+        )).scalars().one()
+
+        user = type("U", (), {"id": 1})()
+        out = await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="insert", sheet="表三甲",
+                                  after_record_id=anchor.id, quota_no="TSY9-001"),
+            user=user, db=db,
+        )
+        assert out["applied"] is True
+        assert out["snapshot"]["sheetOrder"], "响应必须带完整 snapshot"
+        assert "表三甲" in out["coord_map"]
+
+        rows = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.sort_order)
+        )).scalars().all()
+        assert [r.quota_no for r in rows] == ["A", "TSY9-001", "B"]
+        assert [r.sort_order for r in rows] == [1, 2, 3]
+        assert rows[1].unit == "台"
+        assert rows[1].skilled_days == 3.5
+        assert rows[1].unskilled_days == 1.25
+
+
+def test_insert_at_head_uses_null_anchor():
+    """``after_record_id=None`` = 插到最前（非分段表），原首行被顶到第 2 位。"""
+    asyncio.run(_insert_at_head())
+
+
+async def _insert_at_head():
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry, QuotaEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "插到最前")
+
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="A", quota_name="甲项", unit="项",
+                        quantity=1, sort_order=1),
+            # quota_entries 在整个测试进程里共享（同一个临时 DATA_DIR，库不隔离），
+            # 所以编号必须**全局唯一**：同名会让 `_quota_fields_or_400` 取到哪一行成为
+            # 偶然，也会让 test_quota_search_by_no 的"只命中一条"断言凭空多出一条。
+            QuotaEntry(book="TSY", quota_no="TSY9-002", name="新项",
+                       unit="台", skilled_labor_days=1.0, unskilled_labor_days=0.5,
+                       index=""),
+        ])
+        await db.commit()
+
+        await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="insert", sheet="表三甲",
+                                  after_record_id=None, quota_no="TSY9-002"),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        rows = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.sort_order)
+        )).scalars().all()
+        assert [r.quota_no for r in rows] == ["TSY9-002", "A"]

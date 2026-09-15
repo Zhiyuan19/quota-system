@@ -7,6 +7,7 @@ import json
 import logging
 import traceback
 from pathlib import Path
+from typing import Optional
 from pydantic import BaseModel
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
@@ -857,9 +858,14 @@ def _detach(db: AsyncSession, rows: list) -> None:
     rowid → 缓存里那批持有旧主键的对象会被后续 SELECT 当成新行返回（脏读，且读过时值）。
     载荷已构建完毕，这些对象不再需要，先 expunge 掉。顺带省掉一次对将删行的 UPDATE
     （dirty 对象会在 DELETE 前被 autoflush）。
+
+    先判 `r in db`：行级操作会往载荷里放一个**尚未落库**的新行（它压根不在 identity
+    map 里），而 ``expunge`` 对不在本 session 的实例抛 InvalidRequestError —— 那会让
+    "插入一行"必然 500。已 detach 的对象同理，这个判断使本函数幂等。
     """
     for r in rows:
-        db.expunge(r)
+        if r in db:
+            db.expunge(r)
 
 
 async def _materialize_workload_prefill(db: AsyncSession, session_id: int, user: User) -> int:
@@ -952,6 +958,170 @@ async def preview_budget(
         # coord_out 里根本没有 "coord_map" 键（坑 #4），预览绝不能因此 500。
         "editable": coord_out.get("editable") or {},
         "coord_map": coord_out.get("coord_map") or {},
+        "generated_at": _to_iso(datetime.datetime.now(datetime.timezone.utc)),
+    }
+
+
+# 新行在 plan_row_op 返回列表里的临时 id —— 落库前还没有真实主键，用它占位。
+# 不在 preview_rows.py 里定义：占位值是**调用方**的约定（那一层不写库，
+# 只要求「新行的 id 与既有 record_id 不冲突」），由调用方持有唯一真相。
+_NEW_ROW_KEY = "__new__"
+
+
+def _make_new_budget_entry(session_id: int, budget_type: str, fields: dict):
+    """构造一个**未保存**的 BudgetEntry，供 _bulk_upsert_sheet 读取属性。
+
+    只填参照库带出的字段；其余走模型默认值（数量为 0，用户随后在格子里填）。
+    """
+    from app.models import BudgetEntry
+
+    return BudgetEntry(
+        agent_session_id=session_id,
+        budget_type=budget_type,
+        quota_no=fields.get("quota_no", ""),
+        quota_name=fields.get("quota_name", ""),
+        unit=fields.get("unit", ""),
+        quantity=0,
+        skilled_days=fields.get("skilled_days", 0),
+        unskilled_days=fields.get("unskilled_days", 0),
+        machine_name="",
+        machine_qty_per_unit=0,
+        machine_unit_price=0,
+    )
+
+
+class PreviewRowRequest(BaseModel):
+    """行操作入参。三种 op 共用，各取所需字段（spec §6.1）。"""
+    op: str                                   # insert / delete / move
+    sheet: str
+    after_record_id: Optional[int] = None     # insert 用；None = 插到最前
+    record_id: Optional[int] = None           # delete / move 用
+    direction: Optional[str] = None           # move 用：up / down
+    quota_no: Optional[str] = None            # 表三甲/三丙 insert：参照库键
+    supply_type: Optional[str] = None         # 表四主材 insert
+    work_item: Optional[str] = None           # 集成细表 insert
+    attr: Optional[str] = None                # 集成细表 insert
+
+
+async def _quota_fields_or_400(db: AsyncSession, quota_no: str) -> dict:
+    """按定额编号取"自动带出"的字段；找不到 → 400 quota_not_found。"""
+    from app.models import QuotaEntry
+
+    row = (await db.execute(
+        select(QuotaEntry).where(QuotaEntry.quota_no == quota_no).limit(1)
+    )).scalars().first()
+    if row is None:
+        raise HTTPException(400, detail={"rejected": [
+            {"code": "quota_not_found", "quota_no": quota_no}]})
+    return {
+        "quota_no": row.quota_no,
+        "quota_name": row.name,
+        "unit": row.unit or "",
+        "skilled_days": row.skilled_labor_days or 0,
+        "unskilled_days": row.unskilled_labor_days or 0,
+    }
+
+
+@router.post("/sessions/{session_id}/preview/rows")
+async def preview_row_op(
+    session_id: int,
+    req: PreviewRowRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """对某张表做行级操作（插入 / 删除 / 调序），返回**重建后的完整快照**。
+
+    为什么不做增量返回：行插入会改变后续行的落行行号（生成器是紧凑落行），
+    增量更新必然要求客户端自己算坐标漂移 —— 那正是最容易静默写错行的地方。
+    整体替换让坐标漂移对前端完全透明（spec §12 D2）。
+
+    为什么用 record_id 而不是行号定位：行号随重建漂移，而每次保存都会换主键；
+    record_id 在当前快照内唯一且明确，且客户端已经持有 coord_map（spec §12 D3）。
+
+    写库一律走 _bulk_upsert_sheet —— 它是显式声明的唯一写入路径（spec §12 D5）。
+    """
+    from app.services.budget_workbook import build_budget_workbook
+    from app.services.preview_edit import BUDGET_TYPE_BY_SHEET
+    from app.services.preview_rows import (
+        RowOpError, SEGMENT_FIELD_BY_SHEET, plan_row_op,
+    )
+    from app.services.xlsx_to_univer import workbook_to_univer_snapshot
+
+    # ── 校验 session 归属（与 preview_budget 同一写法）──
+    sess_result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id, AgentSession.user_id == user.id)
+    )
+    session = sess_result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+
+    grouped = await _preview_rows_by_sheet(db, session_id)
+    if req.sheet not in grouped:
+        raise HTTPException(400, detail={"rejected": [
+            {"code": "unknown_sheet", "sheet": req.sheet}]})
+
+    current = list(grouped[req.sheet].values())
+
+    # ── 构造 plan_row_op 需要的行视图（含分段字段；分段表靠它划定"同段"）──
+    plain = [
+        {"id": r.id, "sort_order": r.sort_order or 0,
+         "supply_type": getattr(r, "supply_type", None),
+         "equipment_category": getattr(r, "equipment_category", None)}
+        for r in current
+    ]
+
+    # ── 新行字段：按 sheet 决定（本任务只做表三甲/三丙）──
+    new_fields: dict = {}
+    if req.op == "insert":
+        if req.sheet in ("表三甲", "表三丙"):
+            if not req.quota_no:
+                raise HTTPException(400, detail={"rejected": [
+                    {"code": "missing_quota_no"}]})
+            new_fields = await _quota_fields_or_400(db, req.quota_no)
+        else:
+            raise HTTPException(400, detail={"rejected": [
+                {"code": "insert_not_supported_yet", "sheet": req.sheet}]})
+
+    try:
+        planned = plan_row_op(
+            plain, req.model_dump(exclude_none=False),
+            new_fields=new_fields, new_key=_NEW_ROW_KEY,
+            segment_field=SEGMENT_FIELD_BY_SHEET.get(req.sheet),
+        )
+    except RowOpError as e:
+        raise HTTPException(400, detail={"rejected": [
+            {"code": e.code, "detail": e.detail}]})
+
+    # ── 把计划后的顺序映射回「要交给 bulk-upsert 的对象列表」──
+    # 顺序即落行：_bulk_upsert_sheet 按列表位置重写 sort_order，不读 r.sort_order。
+    by_id = {r.id: r for r in current}
+    budget_type = BUDGET_TYPE_BY_SHEET.get(req.sheet)
+    ordered: list = []
+    for item in planned:
+        if item["id"] == _NEW_ROW_KEY:
+            # 构造**未保存的 ORM 实例**（不是 SimpleNamespace）：_detach 要把它移出
+            # identity map，而 expunge 要求参数是映射实例、否则抛 UnmappedInstanceError。
+            row = _make_new_budget_entry(session.id, budget_type, new_fields)
+        else:
+            row = by_id[item["id"]]
+        ordered.append(row)
+
+    await _bulk_upsert_sheet(db, session_id, user, req.sheet, ordered)
+
+    # ── 重建并返回与 GET /preview 同形的响应 ──
+    coord_out: dict = {}
+    wb = await build_budget_workbook(db, session, coord_out=coord_out)
+    snapshot = workbook_to_univer_snapshot(
+        wb,
+        workbook_id=f"quota-budget-{session_id}",
+        name=f"{session.project_name or '预算表'}.xlsx",
+    )
+    return {
+        "snapshot": snapshot,
+        "editable": coord_out.get("editable") or {},
+        "coord_map": coord_out.get("coord_map") or {},
+        "applied": True,
         "generated_at": _to_iso(datetime.datetime.now(datetime.timezone.utc)),
     }
 
