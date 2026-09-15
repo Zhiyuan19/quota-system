@@ -189,15 +189,15 @@ def test_insert_without_segment_field_raises():
     assert e.value.code == "missing_segment"
 
 
-def test_move_across_segment_boundary_swaps_rows():
-    """characterization：分段表上跨段 `move` **不是** no-op、也不报错，而是把行换到另一段。
+def test_move_across_segment_boundary_is_noop():
+    """契约（Task 9 定）：分段表上**跨段 `move` = 原地不动**，且不报错。
 
-    `segment_field` 只参与 `insert`（`preview_rows.py`），`move` 只按下标交换 ⇒
-    `supply_type` 跟着行走，段的连续性被破坏。
+    给了 `segment_field` 时，`move` 只在**同一段内**调序 —— 若交换对象的相邻行与本行
+    不同段，则不打乱。这与 `insert` 同段定位、以及越界 move「原地不动、不算错误」的
+    约定一致。理由：跨段换位会把行换到另一段、静默改变其业务归属（甲供↔乙供），
+    而"上移/下移"的语义本就是**段内调序**。
 
-    ⚠️ 这条钉的是**现状**（Task 9 才决定要不要改），并且**不是纯层现象**：
-    该行为**经 `/preview/rows` 可达**（实测端点返回 `applied=True`，行序被打散成
-    `m1甲, m3乙, m2甲, m4乙`），所以紧迫度按端点级缺陷看，不要当纯函数层的小事。
+    改前（Task 8）此处的行为是"把行换到另一段"（段被打散）——本 Task 起改为 no-op。
     """
     rows = _rows(
         (1, 1, {"supply_type": "甲供材料"}),
@@ -205,9 +205,27 @@ def test_move_across_segment_boundary_swaps_rows():
         (3, 3, {"supply_type": "乙供材料"}),
         (4, 4, {"supply_type": "乙供材料"}),
     )
-    out = plan_row_op(rows, {"op": "move", "record_id": 3, "direction": "up"})
+    # 乙段首行上移、甲段末行下移 —— 两者都以跨段边界为目标 ⇒ 均原地不动
+    for record_id, direction in ((3, "up"), (2, "down")):
+        out = plan_row_op(
+            rows, {"op": "move", "record_id": record_id, "direction": direction},
+            segment_field="supply_type")
+        assert [(r["id"], r["supply_type"]) for r in out] == [
+            (1, "甲供材料"), (2, "甲供材料"), (3, "乙供材料"), (4, "乙供材料")], \
+            f"{record_id} {direction} 跨段移动应原地不动"
+
+
+def test_move_within_segment_still_swaps():
+    """分段表上**同段内** `move` 仍正常交换（守住上一条的 no-op 不吞掉同段调序）。"""
+    rows = _rows(
+        (1, 1, {"supply_type": "甲供材料"}),
+        (2, 2, {"supply_type": "甲供材料"}),
+        (3, 3, {"supply_type": "乙供材料"}),
+    )
+    out = plan_row_op(rows, {"op": "move", "record_id": 2, "direction": "up"},
+                      segment_field="supply_type")
     assert [(r["id"], r["supply_type"]) for r in out] == [
-        (1, "甲供材料"), (3, "乙供材料"), (2, "甲供材料"), (4, "乙供材料")]
+        (2, "甲供材料"), (1, "甲供材料"), (3, "乙供材料")]
 
 
 def test_unknown_op_raises():

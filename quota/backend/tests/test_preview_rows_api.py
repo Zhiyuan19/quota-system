@@ -1282,3 +1282,166 @@ async def _empty_bulk_upsert_without_budget_type():
         assert e.value.detail["rejected"][0]["code"] == "missing_budget_type"
         assert await _budget_fingerprint(db, sess.id) == before, \
             "被 400 拒绝的空载荷却改了 DB"
+
+
+# ── Task 9：表四主材（分段）/ 表四设备（继承大类）的 insert ─────────────────────
+# 三张表此前都走 `insert_not_supported_yet`（400）。本 Task 补上主材/设备两条分支；
+# 细表的 insert 留 Task 10。业务键取全局唯一（模块 docstring），查行带 session 限定。
+
+
+def test_insert_material_row_honours_supply_type():
+    """锚点在甲供段、选乙供 → 落到乙供段末尾（spec §7.1）。"""
+    asyncio.run(_insert_material_cross_segment())
+
+
+async def _insert_material_cross_segment():
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetMaterialEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "主材插行")
+        db.add_all([
+            BudgetMaterialEntry(agent_session_id=sess.id, material_name="MAT-甲1",
+                                material_spec="", unit="条", supply_type="甲供材料",
+                                material_category="光缆", sort_order=1),
+            BudgetMaterialEntry(agent_session_id=sess.id, material_name="MAT-甲2",
+                                material_spec="", unit="条", supply_type="甲供材料",
+                                material_category="光缆", sort_order=2),
+            BudgetMaterialEntry(agent_session_id=sess.id, material_name="MAT-乙1",
+                                material_spec="", unit="条", supply_type="乙供材料",
+                                material_category="电缆", sort_order=3),
+        ])
+        await db.commit()
+        # 按业务键查行必须带 agent_session_id 限定（见模块 docstring）。
+        anchor = (await db.execute(
+            select(BudgetMaterialEntry)
+            .where(BudgetMaterialEntry.agent_session_id == sess.id,
+                   BudgetMaterialEntry.material_name == "MAT-甲1")
+        )).scalars().one()
+
+        out = await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="insert", sheet="表四主材",
+                                  after_record_id=anchor.id,
+                                  supply_type="乙供材料"),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        assert out["applied"] is True
+        assert out["snapshot"]["sheetOrder"], "响应必须带完整 snapshot"
+        assert "表四主材" in out["coord_map"]
+
+        rows = (await db.execute(
+            select(BudgetMaterialEntry)
+            .where(BudgetMaterialEntry.agent_session_id == sess.id)
+            .order_by(BudgetMaterialEntry.sort_order)
+        )).scalars().all()
+        # ↓ 判别断言：新行（`material_name=""`）落到**乙供段末尾**，而不是锚点之后。
+        assert [r.material_name for r in rows] == \
+            ["MAT-甲1", "MAT-甲2", "MAT-乙1", ""]
+        # ↓ 新行是"空的、等用户填"，分段取自请求；既有行一字未动。
+        assert rows[3].supply_type == "乙供材料"
+        assert rows[3].quantity == 0
+        assert [r.supply_type for r in rows[:3]] == \
+            ["甲供材料", "甲供材料", "乙供材料"]
+
+
+def test_insert_equipment_inherits_anchor_category():
+    """新行必须继承锚点行的大类。"""
+    asyncio.run(_insert_equipment_inherits())
+
+
+async def _insert_equipment_inherits():
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEquipmentEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "设备插行")
+        db.add_all([
+            BudgetEquipmentEntry(agent_session_id=sess.id, equipment_name="EQ-二1",
+                                 equipment_spec="", unit="台", equipment_category="二",
+                                 needs_installation=True, sort_order=1),
+            BudgetEquipmentEntry(agent_session_id=sess.id, equipment_name="EQ-三1",
+                                 equipment_spec="", unit="台", equipment_category="三",
+                                 needs_installation=True, sort_order=2),
+        ])
+        await db.commit()
+        anchor = (await db.execute(
+            select(BudgetEquipmentEntry)
+            .where(BudgetEquipmentEntry.agent_session_id == sess.id,
+                   BudgetEquipmentEntry.equipment_name == "EQ-二1")
+        )).scalars().one()
+
+        out = await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="insert", sheet="表四设备",
+                                  after_record_id=anchor.id),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        assert out["applied"] is True
+        assert "表四设备" in out["coord_map"]
+
+        rows = (await db.execute(
+            select(BudgetEquipmentEntry)
+            .where(BudgetEquipmentEntry.agent_session_id == sess.id)
+            .order_by(BudgetEquipmentEntry.sort_order)
+        )).scalars().all()
+        assert [r.equipment_name for r in rows] == ["EQ-二1", "", "EQ-三1"]
+        assert rows[1].equipment_category == "二", "新行必须继承锚点行的大类"
+
+
+def test_insert_equipment_without_category_anchor_is_400():
+    """锚点无大类 → 400（不猜）。"""
+    asyncio.run(_insert_equipment_400())
+
+
+async def _insert_equipment_400():
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEquipmentEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "设备无大类")
+        db.add(BudgetEquipmentEntry(agent_session_id=sess.id,
+                                    equipment_name="EQ-裸行",
+                                    equipment_spec="", unit="台",
+                                    equipment_category="", needs_installation=True,
+                                    sort_order=1))
+        await db.commit()
+        anchor = (await db.execute(
+            select(BudgetEquipmentEntry)
+            .where(BudgetEquipmentEntry.agent_session_id == sess.id,
+                   BudgetEquipmentEntry.equipment_name == "EQ-裸行")
+        )).scalars().one()
+
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="insert", sheet="表四设备",
+                                      after_record_id=anchor.id),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "unknown_category"
+        # 拒绝路径绝不能写库（只有种子那一行）。
+        left = (await db.execute(
+            select(BudgetEquipmentEntry)
+            .where(BudgetEquipmentEntry.agent_session_id == sess.id)
+        )).scalars().all()
+        assert [r.equipment_name for r in left] == ["EQ-裸行"], \
+            "被 400 拒绝的 insert 却改了 DB"

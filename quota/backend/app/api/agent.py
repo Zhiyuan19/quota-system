@@ -972,26 +972,64 @@ async def preview_budget(
 _NEW_ROW_KEY = "__new__"
 
 
-def _make_new_budget_entry(session_id: int, budget_type: str, fields: dict):
-    """构造一个**未保存**的 BudgetEntry，供 _bulk_upsert_sheet 读取属性。
+def _make_new_row(session_id: int, sheet: str, fields: dict):
+    """按 sheet 构造一个**未保存**的 ORM 实例，供 _bulk_upsert_sheet 读取属性。
 
-    只填参照库带出的字段；其余走模型默认值（数量为 0，用户随后在格子里填）。
+    只填"自动带出 / 继承"的字段；其余走模型默认值（数量为 0，用户随后在格子里填）。
+
+    为什么必须是 ORM 实例而不是 SimpleNamespace：_bulk_upsert_sheet 会
+    _detach(rows) → db.expunge(r)，而 expunge 只接受**映射实例** —— 传非映射对象会抛
+    UnmappedInstanceError。未落库的新实例不在 identity map 里，expunge 对它本会抛
+    InvalidRequestError（SQLAlchemy 2.0 的 expunge 对"不在本 session 的实例"即报此错，
+    并非 no-op），是 _detach 里的 `if r in db` 守卫把它挡掉（见 _detach docstring）。
     """
-    from app.models import BudgetEntry
-
-    return BudgetEntry(
-        agent_session_id=session_id,
-        budget_type=budget_type,
-        quota_no=fields.get("quota_no", ""),
-        quota_name=fields.get("quota_name", ""),
-        unit=fields.get("unit", ""),
-        quantity=0,
-        skilled_days=fields.get("skilled_days", 0),
-        unskilled_days=fields.get("unskilled_days", 0),
-        machine_name="",
-        machine_qty_per_unit=0,
-        machine_unit_price=0,
+    from app.models import (
+        BudgetEntry, BudgetEquipmentEntry, BudgetMaterialEntry,
     )
+    from app.services.preview_edit import BUDGET_TYPE_BY_SHEET
+
+    if sheet in ("表三甲", "表三丙"):
+        return BudgetEntry(
+            agent_session_id=session_id,
+            budget_type=BUDGET_TYPE_BY_SHEET[sheet],
+            quota_no=fields.get("quota_no", ""),
+            quota_name=fields.get("quota_name", ""),
+            unit=fields.get("unit", ""),
+            quantity=0,
+            skilled_days=fields.get("skilled_days", 0),
+            unskilled_days=fields.get("unskilled_days", 0),
+            machine_name="",
+            machine_qty_per_unit=0,
+            machine_unit_price=0,
+        )
+    if sheet == "表四主材":
+        return BudgetMaterialEntry(
+            agent_session_id=session_id,
+            material_name=fields.get("material_name", ""),
+            material_spec=fields.get("material_spec", ""),
+            unit=fields.get("unit", ""),
+            quantity=0,
+            unit_price=0,
+            supply_type=fields.get("supply_type", "甲供材料"),
+            material_category=fields.get("material_category", "其他"),
+            remark=fields.get("remark", ""),
+        )
+    if sheet == "表四设备":
+        return BudgetEquipmentEntry(
+            agent_session_id=session_id,
+            equipment_name=fields.get("equipment_name", ""),
+            equipment_spec=fields.get("equipment_spec", ""),
+            unit=fields.get("unit", ""),
+            quantity=0,
+            unit_price=0,
+            material_code=fields.get("material_code", ""),
+            needs_installation=fields.get("needs_installation", True),
+            category_group=fields.get("category_group", ""),
+            equipment_category=fields.get("equipment_category", ""),
+            remark=fields.get("remark", ""),
+        )
+    raise HTTPException(400, detail={"rejected": [
+        {"code": "insert_not_supported_yet", "sheet": sheet}]})
 
 
 class PreviewRowRequest(BaseModel):
@@ -1045,7 +1083,6 @@ async def preview_row_op(
     写库一律走 _bulk_upsert_sheet —— 它是显式声明的唯一写入路径（spec §12 D5）。
     """
     from app.services.budget_workbook import build_budget_workbook
-    from app.services.preview_edit import BUDGET_TYPE_BY_SHEET
     from app.services.preview_rows import (
         RowOpError, SEGMENT_FIELD_BY_SHEET, plan_row_op,
     )
@@ -1075,7 +1112,10 @@ async def preview_row_op(
         for r in current
     ]
 
-    # ── 新行字段：按 sheet 决定（本任务只做表三甲/三丙）──
+    # ── 新行字段：按 sheet 决定 ──
+    # 表三甲/三丙 靠参照库带出；表四主材 靠请求的分段；表四设备 靠**继承锚点行**。
+    # 集成工作量细表的 insert 不在这里 —— 它需要复用自己的 /resolve 解析"单位工日"，
+    # 机制与前三张表不同，留给后续任务（此处落到 `insert_not_supported_yet`）。
     new_fields: dict = {}
     if req.op == "insert":
         if req.sheet in ("表三甲", "表三丙"):
@@ -1083,6 +1123,38 @@ async def preview_row_op(
                 raise HTTPException(400, detail={"rejected": [
                     {"code": "missing_quota_no", "sheet": req.sheet}]})
             new_fields = await _quota_fields_or_400(db, req.quota_no)
+
+        elif req.sheet == "表四主材":
+            if not req.supply_type:
+                raise HTTPException(400, detail={"rejected": [
+                    {"code": "missing_supply_type", "sheet": req.sheet}]})
+            new_fields = {
+                "material_name": "", "material_spec": "", "unit": "",
+                "supply_type": req.supply_type,
+                # 与编辑器新建行一致的默认值（分类默认"其他"）
+                "material_category": "其他", "remark": "",
+            }
+
+        elif req.sheet == "表四设备":
+            # 新行必须继承锚点行的大类（spec §7.2）。锚点不存在 → unknown_record；
+            # 锚点存在但没大类 → unknown_category（**不猜**，宁可 400）。
+            anchor = (grouped[req.sheet].get(req.after_record_id)
+                      if req.after_record_id is not None else None)
+            if anchor is None and req.after_record_id is not None:
+                raise HTTPException(400, detail={"rejected": [
+                    {"code": "unknown_record", "sheet": req.sheet}]})
+            cat = (getattr(anchor, "equipment_category", "") or "") if anchor else ""
+            if not cat:
+                raise HTTPException(400, detail={"rejected": [
+                    {"code": "unknown_category", "sheet": req.sheet,
+                     "detail": "锚点行没有大类，无法继承"}]})
+            new_fields = {
+                "equipment_name": "", "equipment_spec": "", "unit": "",
+                "material_code": "", "needs_installation": True,
+                "category_group": getattr(anchor, "category_group", "") or "",
+                "equipment_category": cat, "remark": "",
+            }
+
         else:
             raise HTTPException(400, detail={"rejected": [
                 {"code": "insert_not_supported_yet", "sheet": req.sheet}]})
@@ -1109,15 +1181,9 @@ async def preview_row_op(
     ordered: list = []
     for item in planned:
         if item["id"] == _NEW_ROW_KEY:
-            # 必须是**未保存的 ORM 实例**（不能用 SimpleNamespace）：_detach 会对它调
-            # db.expunge()，那要求参数是映射实例；而 expunge 对"未落库 / 已 detach"
-            # 的实例会抛 InvalidRequestError —— 由 _detach 里的 `if r in db` 守卫挡掉。
-            #
-            # budget_type 就地求值：只有新行需要它（既有行自带 DB 原值），且非表三的
-            # sheet 在上面已经 400 早退 —— 提到循环外无条件求值会得到 None，只靠上游
-            # 早退兜着，属隐式耦合。
-            row = _make_new_budget_entry(
-                session.id, BUDGET_TYPE_BY_SHEET.get(req.sheet), new_fields)
+            # 新行由 _make_new_row 按 sheet 造**未保存的 ORM 实例**（不能用
+            # SimpleNamespace）：_detach 会对它调 db.expunge()，那要求参数是映射实例。
+            row = _make_new_row(session.id, req.sheet, new_fields)
         else:
             row = by_id[item["id"]]
         ordered.append(row)

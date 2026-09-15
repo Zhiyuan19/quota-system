@@ -78,10 +78,15 @@ def plan_row_op(
         new_key: 新行的 ``id`` 占位值 —— 调用方落库后会被真实主键替换，
                  这里只为在返回列表里可定位（测试用）。
         segment_field: 分段字段名（表四主材传 ``"supply_type"``）。给了它，
-                       insert 只在**同段内**按锚点定位；跨段时落到目标段末尾。
-                       ⚠️ 注意 ``after_record_id=None`` 在分段表下表示
-                       **追加到该段末尾**，而不是整表最前 ——
-                       ``anchor_index`` 返回的 -1 的最终解释权在调用方。
+                      insert 只在**同段内**按锚点定位；跨段时落到目标段末尾。
+                      move 同样**只在同段内调序**：若交换对象的相邻行与本行不同段，
+                      则原地不动（no-op，不报错）—— 跨段换位会静默改变行的业务归属
+                      （甲供↔乙供），而"上移/下移"的语义本就是段内调序；这也与
+                      "越界 move 原地不动"的边界约定一致。``segment_field`` 为
+                      ``None``（非分段表）时 move 行为完全不变。
+                      ⚠️ 注意 ``after_record_id=None`` 在分段表下表示
+                      **追加到该段末尾**，而不是整表最前 ——
+                      ``anchor_index`` 返回的 -1 的最终解释权在调用方。
 
     Raises:
         RowOpError: ``op`` 未知、锚点/目标记录不存在、move 方向非法、
@@ -123,7 +128,14 @@ def plan_row_op(
         i = _find_index(work, op["record_id"])
         j = i - 1 if direction == "up" else i + 1
         if 0 <= j < len(work):                          # 边界：原地不动，不算错误
-            work[i], work[j] = work[j], work[i]
+            # 分段表：只在同段内调序。相邻行与本行不同段 ⇒ 不动（no-op，不报错）——
+            # 跨段换位会静默改变行的业务归属（见 segment_field 的说明）。
+            same_segment = (
+                segment_field is None
+                or work[i].get(segment_field) == work[j].get(segment_field)
+            )
+            if same_segment:
+                work[i], work[j] = work[j], work[i]
         resequence(work)
         return work
 
