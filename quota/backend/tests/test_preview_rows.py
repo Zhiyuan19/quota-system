@@ -189,6 +189,27 @@ def test_insert_without_segment_field_raises():
     assert e.value.code == "missing_segment"
 
 
+def test_move_across_segment_boundary_swaps_rows():
+    """characterization：分段表上跨段 `move` **不是** no-op、也不报错，而是把行换到另一段。
+
+    `segment_field` 只参与 `insert`（`preview_rows.py`），`move` 只按下标交换 ⇒
+    `supply_type` 跟着行走，段的连续性被破坏。
+
+    ⚠️ 这条钉的是**现状**（Task 9 才决定要不要改），并且**不是纯层现象**：
+    该行为**经 `/preview/rows` 可达**（实测端点返回 `applied=True`，行序被打散成
+    `m1甲, m3乙, m2甲, m4乙`），所以紧迫度按端点级缺陷看，不要当纯函数层的小事。
+    """
+    rows = _rows(
+        (1, 1, {"supply_type": "甲供材料"}),
+        (2, 2, {"supply_type": "甲供材料"}),
+        (3, 3, {"supply_type": "乙供材料"}),
+        (4, 4, {"supply_type": "乙供材料"}),
+    )
+    out = plan_row_op(rows, {"op": "move", "record_id": 3, "direction": "up"})
+    assert [(r["id"], r["supply_type"]) for r in out] == [
+        (1, "甲供材料"), (3, "乙供材料"), (2, "甲供材料"), (4, "乙供材料")]
+
+
 def test_unknown_op_raises():
     with pytest.raises(RowOpError) as e:
         plan_row_op([], {"op": "swap"})
