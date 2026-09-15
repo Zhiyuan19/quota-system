@@ -35,7 +35,11 @@
 2. **行号全是 0 基**：`getRange('A20').getRow() === 19`
 3. 🔴 **`onSelectionChange` 挂在 `FWorkbook` 上**（不在 `FWorksheet`），回调参数是**裸 `IRange`**（`constructor.name === 'Object'`，**没有 `getRow()`**），且**不带 sheet 维度**
 4. 🔴 `getRange` 多参签名是 **`(row, column, numRows, numColumns)`**，不是 end 语义
-5. 订阅在程序化 `activate()` / 鼠标点击 / 方向键 / **同格重复点击**下都会触发
+5. **触发条件（Task 3 已用对照实验修正 T0 的误判）**：只有**真实用户交互**（鼠标点击、方向键）与**订阅注册时的初始补发**会触发；**程序化 `activate()` 不触发**。
+   - T0 当时把 `P4a_afterActivate: 1` 读成"程序化 activate 会触发"，实际那次是**订阅自身在注册后补发的一次**。Task 3 的对照实验：订阅后**静置无交互** → `after=1`（补发）；随后 `getRange('B33').activate()` → `count=0`（**不触发**）。
+   - ⚠️ **但这不影响 E2E（Task 3 已解决）**：程序化 `FRange.activate()` 虽然不派发 `selectionMoveEnd$`，**却会派发命令事件 `sheet.operation.set-selections`**（Task 3 实测；并用"**注释掉监听 → `probe.row` 停在旧值 5、而 facade 已是 20** → 恢复后变 20"的因果对照证实）。组件已订阅该命令 ⇒ **Task 7/8 的 `helpers.activate_row()` 直接用 facade 程序化设选区即可，不需要任何键盘微动**。
+   - 附带实测：该命令在**鼠标点击 / 方向键 / 拖拽 / 切表 / 程序化 activate** 下**都会派发**（拖拽时甚至每步 move 一次）⇒ 订阅它之后，选区状态在"所有设置选区的路径"下都准确，不再只对用户手势准确。
+6. 🔴 **切表/首次挂载时，同步读选区会拿到 `null`**（Task 3 实测）：`ActiveSheetChanged` 派发期间 `getSelection().getCurrentCell()` 与 `getActiveRange()` **都是 null**（用 `params.activeSheet` 直读也一样），下一拍才有值（新表默认是 A1）。⇒ 这两处的读选区必须**延后一拍**（`setTimeout(…, 0)` + 复用 effect 里已有的 `cancelled` 守卫）。
 6. **初始 active sheet 是「参数表」，不是表三甲**（工作簿共 15 张表）
 
 ⇒ 两条由此确定的实现约束：**行号必须在回调里用 facade 现读**（不能信回调参数）、**操作条必须按当前激活表名开关**。
@@ -2228,4 +2232,55 @@ spec 审查者认为 `rowEntryOf` "只认字符串键，Python 侧构造的字�
 - 纯函数层用**裸 node + `assert`** 做 TDD 与回归（本项目前端无测试框架、且 spec 禁止引入新 Node 依赖）：`node --input-type=module -e "…"` 或落 `/tmp/*.mjs`。
 - 审查者用"**加一行临时 import 看 lint 是否报错 → 还原 → 再跑一次确认 exit=0**"的两向对照来证明护栏有效 —— 这是验证"某种保护真的在起作用"的通用范式。
 - 4 处后端源码行号引用（`agent.py:731-737`、`budget_workbook.py:280`、`preview_rows.py:36-46`、`EditableMaterialTable.jsx:8`）经审查者抽查**全部属实**。
+
+## 落地记录 · Task 3（`4620bb9` → `5325602` → `502ec50`）
+
+**状态**：DONE_WITH_CONCERNS → 两轮修复后收口。执行者用**真实浏览器 + 真实 Univer + 隔离副本库**（自建 `/tmp/t5_probe.py`）采集数据，并用"注释掉监听"的**因果对照**证伪/证实结论。
+
+**改动**：只改 `quota/frontend/src/components/BudgetWorkbook.jsx`。
+
+### 🔴 最重要的发现：T0 的一条结论是错的（已在 §0.2 订正）
+
+| | 内容 |
+|---|---|
+**T0 原结论** | "订阅在程序化 `activate()` / 鼠标点击 / 方向键 / 同格重复点击下都会触发" |
+**实测真相** | `onSelectionChange`（底层 `selectionMoveEnd$`）**不响应程序化 `activate()`**。T0 的 `P4a_afterActivate: 1` 其实是**订阅注册时自身补发的那一次**。对照实验：订阅后**静置无交互** → `after=1`；随后 `getRange('B33').activate()` → `count=0` |
+**影响** | 若不处理，E2E 用 facade 设选区时操作条不会刷新 |
+
+**解法（比"键盘微动"更根本）**：程序化 `activate()` **会**派发命令事件 **`sheet.operation.set-selections`** ⇒ 在 `disposables` 里追加订阅它、命中即刷选区。因果对照（注释掉该监听重跑同一路径）：
+
+```
+[BEFORE_after_programmatic_activate_A20]  probe.row = 5（旧值）  facade.row = 20  ❌ 不一致
+加回监听后                                probe.row = 20        facade.row = 20  ✅ 一致
+```
+
+⇒ **选区状态现在在"所有设置选区的路径"下都准确**，不再只对用户手势准确。附带实测：该命令在 **鼠标点击 / 方向键 / 拖拽（每步 move 一次）/ 切表 / 程序化 activate** 下都会派发；`doc.operation.set-selections` 与它并存，只订阅 `sheet.` 那条已足够。
+
+### 次重要的发现：切表/首次挂载时同步读选区恒为 `null`
+
+`ActiveSheetChanged` 派发期间 `getSelection().getCurrentCell()` 与 `getActiveRange()` **都是 null**（用 `params.activeSheet` 直读也一样），下一拍才恢复（新表默认 A1）。⇒ 这两处的读选区必须**延后一拍**：新增 `readSelectionDeferred()`（`setTimeout(…, 0)` + **复用 effect 里已有的 `cancelled` 守卫，不新增状态**），用在首次读取与 `ActiveSheetChanged` 里；`onSelectionChange` 那处仍用同步读。
+
+实测修复前后：首次挂载/切表 `row` 由 `null` → `1`；**连续快速切两次表**最终仍是最后点的那张（无"晚到定时器改回旧值"）。
+
+### 计划代码与实现的三处差异（以文件为准）
+
+1. **`selection` 在本 Task 里必然"赋值未使用"**（Task 4 才消费）⇒ 在 state 那行加了 `// eslint-disable-next-line no-unused-vars`。**Task 4 落地时要删掉它**（那时 `selection` 已被消费）。
+2. **计划里那句 `// eslint-disable-next-line react-hooks/set-state-in-effect` 是多余的**：本仓库 `eslint-plugin-react-hooks@7.1.1` 对"经函数间接调用 setState"不报该规则；加上反而被报 `Unused eslint-disable directive` ⇒ 已删掉该指令（保留了说明注释）。
+3. 新增了 `readSelectionDeferred` 与第六个订阅（见上）。
+
+### 验收数据（覆盖矩阵，probe＝React 侧算值 / facade＝直读）
+
+| 路径 | 一致 |
+|---|---|
+初次挂载 / 切表（表三甲、表三丙） | ✅ `row=1`（非 null） |
+**程序化 `getRange('A20').activate()`** | ✅ `20` |
+真实鼠标点击 / `ArrowDown` / `ArrowRight` | ✅ |
+连续快速切两次表 | ✅ 最终为最后点的那张 |
+脏数据采集无回归 | ✅ 输入后 `保存修改（1）`、放弃后 `保存修改（0）`、`pageerror_count=0` |
+
+### 📌 遗留
+
+- **本 Task 无仓库内回归保护**：上述验证全在 `/tmp` 一次性探针里（`quota/e2e/` 属 Task 7）。**Task 7 应把"覆盖矩阵"至少固化成 2 条用例**（程序化 activate → 操作条可用；切表 → 选区跟随），否则这轮踩到的坑没有护栏。
+- `doc.operation.set-selections` 是否需要一并订阅**未探明**（当前只订阅 `sheet.` 那条，已满足需求）。
+- 提醒后续 Task：删 TEMP 钩子时**不要用 `grep -c "__wb"` 判净** —— 文件里本就有既存的 `__wbSentinel`（离开拦截的正式代码）会误报；用临时钩子专名。
 
