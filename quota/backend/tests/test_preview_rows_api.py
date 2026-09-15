@@ -50,6 +50,28 @@ async def _budget_fingerprint(db, session_id):
              r.skilled_days, r.unskilled_days, r.sort_order) for r in rows]
 
 
+async def _sheet_snapshot(db, model, cols, session_id):
+    """按**被操作的那张表**取全字段快照 —— 用于"DB 未动"断言。
+
+    为什么不能一律用 `_budget_fingerprint`：它只查 `BudgetEntry`，而在只有主材/设备行
+    的 session 上会得到 `[]`，与 `before` 比较**恒真**、零判别力（Task 9 审查 I-1）。
+    """
+    from sqlalchemy import select
+
+    rows = (await db.execute(
+        select(model).where(model.agent_session_id == session_id)
+        .order_by(model.sort_order, model.id)
+    )).scalars().all()
+    return [tuple(getattr(r, c) for c in cols) for r in rows]
+
+
+# 主材/设备全字段列清单（供 `_sheet_snapshot` 用）
+MAT_COLS = ("material_name", "unit", "quantity", "supply_type",
+            "material_category", "remark", "sort_order")
+EQ_COLS = ("equipment_name", "unit", "quantity", "equipment_category",
+           "category_group", "sort_order")
+
+
 async def _save_and_read_back(model, name_attr, sheet, build_rows, project):
     """建 legacy 行 → 走 `_bulk_upsert_sheet` 保存 → 读回。
 
@@ -1484,16 +1506,7 @@ async def _insert_material_without_supply_type():
 
         # ⚠️ 必须按**被操作的那张表**取快照：`_budget_fingerprint` 只查 `BudgetEntry`，
         # 而本 session 里全是主材行 ⇒ 用它比对会 `[] == []` **恒真**、零判别力（审查 I-1）。
-        async def _snapshot():
-            rows = (await db.execute(
-                select(BudgetMaterialEntry)
-                .where(BudgetMaterialEntry.agent_session_id == sess.id)
-                .order_by(BudgetMaterialEntry.sort_order, BudgetMaterialEntry.id)
-            )).scalars().all()
-            return [(r.material_name, r.unit, r.quantity, r.supply_type,
-                     r.material_category, r.remark, r.sort_order) for r in rows]
-
-        before = await _snapshot()
+        before = await _sheet_snapshot(db, BudgetMaterialEntry, MAT_COLS, sess.id)
         with pytest.raises(HTTPException) as e:
             await preview_row_op(
                 session_id=sess.id,
@@ -1505,7 +1518,7 @@ async def _insert_material_without_supply_type():
         assert e.value.detail["rejected"][0]["code"] == "missing_supply_type"
         assert e.value.detail["rejected"][0]["sheet"] == "表四主材"
         # 下面这条**不是**恒真：右侧写死了种子行，被写坏/被多插一行都会红。
-        assert await _snapshot() == before == [
+        assert await _sheet_snapshot(db, BudgetMaterialEntry, MAT_COLS, sess.id) == before == [
             ("MAT-甲", "条", 1, "甲供材料", "光缆", "", 1)], \
             "被 400 拒绝的 insert 却改了 DB（或种子行被写坏）"
 
@@ -1525,7 +1538,6 @@ def test_insert_equipment_at_head_without_anchor_is_400():
 
 async def _insert_equipment_at_head():
     from fastapi import HTTPException
-    from sqlalchemy import select
 
     import app.models  # noqa: F401
     from app.api.agent import PreviewRowRequest, preview_row_op
@@ -1544,16 +1556,7 @@ async def _insert_equipment_at_head():
 
         # ⚠️ 同主材那条：必须按被操作的表取快照。`_budget_fingerprint` 只查
         # `BudgetEntry`，在只有设备行的 session 上会 `[] == []` 恒真（审查 I-1）。
-        async def _snapshot():
-            rows = (await db.execute(
-                select(BudgetEquipmentEntry)
-                .where(BudgetEquipmentEntry.agent_session_id == sess.id)
-                .order_by(BudgetEquipmentEntry.sort_order, BudgetEquipmentEntry.id)
-            )).scalars().all()
-            return [(r.equipment_name, r.unit, r.quantity, r.equipment_category,
-                     r.category_group, r.sort_order) for r in rows]
-
-        before = await _snapshot()
+        before = await _sheet_snapshot(db, BudgetEquipmentEntry, EQ_COLS, sess.id)
         with pytest.raises(HTTPException) as e:
             await preview_row_op(
                 session_id=sess.id,
@@ -1564,7 +1567,8 @@ async def _insert_equipment_at_head():
         assert e.value.status_code == 400
         assert e.value.detail["rejected"][0]["code"] == "unknown_category"
         # 右侧写死了种子行 ⇒ 非恒真（被多插一行或被写坏都会红）。
-        assert await _snapshot() == before == [("EQ-二1", "台", 1, "二", "", 1)], \
+        assert await _sheet_snapshot(db, BudgetEquipmentEntry, EQ_COLS, sess.id) == before == [
+            ("EQ-二1", "台", 1, "二", "", 1)], \
             "被 400 拒绝的 insert 却改了 DB（或种子行被写坏）"
 
 
@@ -1580,7 +1584,6 @@ def test_insert_equipment_unknown_anchor_400_and_db_untouched():
 
 async def _insert_equipment_unknown_anchor():
     from fastapi import HTTPException
-    from sqlalchemy import select
 
     import app.models  # noqa: F401
     from app.api.agent import PreviewRowRequest, preview_row_op
@@ -1605,11 +1608,14 @@ async def _insert_equipment_unknown_anchor():
                 user=type("U", (), {"id": 1})(), db=db,
             )
         assert e.value.status_code == 400
-        assert e.value.detail["rejected"][0]["code"] == "unknown_record"
+        rejected = e.value.detail["rejected"][0]
+        assert rejected["code"] == "unknown_record"
+        # ⚠️ 钉住"这是**端点直抛**的分支"：纯函数层透传的 `unknown_record` 带 `detail`、
+        # **不带** `sheet`；端点直抛的带 `sheet`、**不带** `detail`。只断言 code 无法区分两层
+        #（若两条守卫同时被删，纯函数层会抛出**同名** code，用例仍绿）—— 审查 I-2 加固。
+        assert rejected["sheet"] == "表四设备"
+        assert "detail" not in rejected
 
-        after = (await db.execute(
-            select(BudgetEquipmentEntry)
-            .where(BudgetEquipmentEntry.agent_session_id == sess.id)
-        )).scalars().all()
-        assert [r.equipment_name for r in after] == ["EQ-唯一"], \
-            "被 400 拒绝的 insert 却改了 DB"
+        assert await _sheet_snapshot(db, BudgetEquipmentEntry, EQ_COLS, sess.id) == [
+            ("EQ-唯一", "台", 1, "一", "", 1)], \
+            "被 400 拒绝的 insert 却改了 DB（或种子行被写坏）"
