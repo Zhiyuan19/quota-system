@@ -1,0 +1,2091 @@
+# 在线预览行级编辑（前端）实施计划
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 在 `/agent/:id/workbook` 预览页的网格外加上行级操作（插入 / 删除 / 上移 / 下移），插入时由服务端自动带出参照库字段，并把前端 E2E 场景入库。
+
+**Architecture:** 交互全部在网格外（操作条 + 选择对话框）；写库、顺序重排、整体重建**全部由服务端完成**（`POST /sessions/{id}/preview/rows`，已在计划 1 交付）。前端只做三件事：读当前选区定位"选中行"、构造请求、拿响应里的新快照**整体替换**（复用现有 `renderKey` 重建机制）。坐标漂移因此对前端完全透明。
+
+**Tech Stack:** React 19 + antd 6 + Univer 0.25.1（facade）+ axios；E2E 用系统 `python3` 的 pytest 9 + Playwright 1.59（**不引入任何新的 Node 依赖**）。
+
+**设计文档：** `quota/docs/superpowers/specs/2026-09-15-preview-row-editing-design.md`（已确认）
+**计划 1（后端）：** `quota/docs/superpowers/plans/2026-09-15-preview-row-editing-backend.md`（✅ 10 个 Task 全交付，243 passed）
+
+---
+
+## 0. 开工前必读（本计划的硬约束）
+
+### 0.1 环境与命令
+
+| 用途 | 命令 | 说明 |
+|---|---|---|
+| 后端测试 | `cd quota/backend && ./.venv/bin/python -m pytest tests/ -q` | 必须用 venv，系统 `python3` 缺依赖 |
+| 前端静态检查 | `cd quota/frontend && npx eslint <文件…>` | **禁止跑 `vite build` 做验收**（带 Univer，慢且易超时） |
+| E2E | `cd quota/e2e && python3 -m pytest -q` | 系统 `python3`（3.10.12）才有 playwright 1.59 |
+| git | `cd /home/clawhelper/telechat-latest`（**git 根在 quota/ 上一级**） | 提交路径一律带 `quota/` 前缀 |
+
+🔴 **绝不 `git add -A` / `git add .`**：`quota/data/quota.db` 被 git 跟踪，后端一启动就写它。**每次提交都显式列文件**。
+🔴 **绝不 `git checkout -- quota/data/quota.db`**：HEAD 的 blob 是很旧的快照，checkout 会丢掉 session 12/13 的真实数据。
+
+### 0.2 T0 已完成的实测结论（不要再猜、也不要重测）
+
+探针脚本：`/tmp/t0_probe.py`；结论（真浏览器实测）：
+
+1. **能读选区**：`FWorksheet.getSelection() → FSelection | null`（真实实现，非 mock）；`FSelection.getActiveRange()` / `getCurrentCell()` 可用
+2. **行号全是 0 基**：`getRange('A20').getRow() === 19`
+3. 🔴 **`onSelectionChange` 挂在 `FWorkbook` 上**（不在 `FWorksheet`），回调参数是**裸 `IRange`**（`constructor.name === 'Object'`，**没有 `getRow()`**），且**不带 sheet 维度**
+4. 🔴 `getRange` 多参签名是 **`(row, column, numRows, numColumns)`**，不是 end 语义
+5. 订阅在程序化 `activate()` / 鼠标点击 / 方向键 / **同格重复点击**下都会触发
+6. **初始 active sheet 是「参数表」，不是表三甲**（工作簿共 15 张表）
+
+⇒ 两条由此确定的实现约束：**行号必须在回调里用 facade 现读**（不能信回调参数）、**操作条必须按当前激活表名开关**。
+
+### 0.3 后端契约（已核实，逐字取自源码）
+
+**端点**：`POST /api/agent/sessions/{id}/preview/rows`
+
+请求体（`backend/app/api/agent.py:1050-1060` 的 `PreviewRowRequest`）：
+
+```jsonc
+{ "op": "insert", "sheet": "表三甲", "after_record_id": 96, "quota_no": "TSY3-031" }
+{ "op": "insert", "sheet": "表四主材", "after_record_id": 214, "supply_type": "甲供材料" }
+{ "op": "insert", "sheet": "集成工作量细表", "after_record_id": 31, "work_item": "…", "attr": "新增" }
+{ "op": "insert", "sheet": "表四设备", "after_record_id": 52 }
+{ "op": "delete", "sheet": "表三甲", "record_id": 96 }
+{ "op": "move",   "sheet": "表三甲", "record_id": 96, "direction": "up" }
+```
+
+响应：`{snapshot, editable, coord_map, applied: true, generated_at}` —— 与 `GET /preview` 同形（`agent.py:1264-1270`）。
+
+**五张表的 sheet 名（严格一致，`agent.py:731-737`）**：`表三甲` / `表三丙` / `表四主材` / `表四设备` / `集成工作量细表`。
+
+🔴 **错误体两种形态不一致（真实陷阱）**：
+
+| 端点 | 400 形态 |
+|---|---|
+| `/preview/rows` | `{"detail": {"rejected": [{"code": …}]}}`（`HTTPException(400, detail={…})`） |
+| `/preview/save` | `{"rejected": [...], "detail": "…"}`（顶层，`JSONResponse`，`agent.py:1340-1346`） |
+
+⇒ 前端**必须同时兼容两种**，否则行操作报错时 `detail` 是个对象、提示会变成 `[object Object]`。
+
+**`rejected[].code` 全集**（前端要映射成中文）：
+
+| code | 出处 | 含义 |
+|---|---|---|
+`unknown_sheet` | `agent.py:1207` | 该 sheet 不在五张表内 |
+`missing_record_id` | `agent.py:1228` | delete/move 没带 record_id |
+`unknown_record` | `preview_rows.py:53` | record_id 不在本表（含陈旧快照） |
+`missing_segment` | `preview_rows.py:104` | insert 分段表缺分段字段 |
+`bad_direction` | `preview_rows.py:127` | move 方向不是 up/down |
+`bad_op` | `preview_rows.py:142` | 未知 op |
+`missing_quota_no` | `agent.py:1117` | 表三甲/三丙 insert 没带 quota_no |
+`quota_not_found` | `agent.py:1071` | 定额编号在参照库不存在 |
+`missing_supply_type` | `agent.py:1123` | 表四主材 insert 没带 supply_type |
+`unknown_category` | `agent.py:1143` | 表四设备锚点行没有大类（**不猜**） |
+`missing_work_item` | `agent.py:1155` | 集成细表 insert 没带 work_item |
+`workload_unresolved` | `agent.py:1098` | 集成细表解析不出单位工日（**透传 message**，可能是"多命中需消歧"） |
+`insert_not_supported_yet` | `agent.py:1046/1168` | 防御性分支，当前不可达 |
+
+**`coord_map` / `editable` 结构**（`budget_workbook.py:275-284`）：
+
+```jsonc
+// coord_map["表三甲"]["20"] = { "record_id": 96,        ← 预填行的 record_id 为 null
+//                              "cols": { "B": "quota_no", "C": "quota_name", … } }
+// editable["表三甲"]["20"] = ["B", "C", "D", …]           ← 只有可编辑列的字母，公式列不在其中
+```
+
+行号是**插行后的最终行号、1 基**，与 Univer 的 0 基行号差 1（=> `coordMap[sheet][String(row0based + 1)]`）。
+
+**表四主材的供货类型取值**（`frontend/src/components/EditableMaterialTable.jsx:8`）：`['甲供材料', '乙供材料', '自购']`。
+⚠️ 后端按 `supply_type` 的**值分两段**（甲供 / 乙供），`自购` 会被后端当作非甲供那一段 —— 前端只负责原样回传，不做段推断。
+
+**集成细表的选项来源**：`GET /api/agent/integration-workload/options` → `{categories: [{category, work_items: []}], attrs: []}`（`frontend/src/lib/api/integrationWorkload.js:21-24` 已封装为 `getWorkloadOptions()`）。
+
+### 0.4 关键词检索接口（表三甲/三丙）
+
+`GET /api/agent/budget-entries/quota-search?q=<kw>&budget_type=<construction|instrument>&limit=30`
+（`backend/app/api/budget_entries.py:187-210`，**已支持按 `quota_no` 模糊匹配**——计划 1 的 D1 修复）
+
+响应元素：`{quota_no, quota_name, unit, skilled_days, unskilled_days, machines: []}`。
+⚠️ 前端现有调用点（`EditableBudgetTable.jsx:45-64`）用的就是这套字段名，**照抄它**。
+
+### 0.5 两条本计划确定的实现期决策（spec 未覆盖 / 内部不一致，依据见括号）
+
+**决策 A —— `after_record_id: null` 必须真的可达（否则"空表插第一行"做不到）。**
+
+spec §8.1 要求"不是数据行则按钮禁用"，而 §6.2 用 `after_record_id: null` 表示"插到最前"。若把 §8.1 读成"没有选中数据行就一律禁用"，`null` 就**永不可达** —— 这不是理论问题：**集成工作量细表在 session 13 里是 0 行**（`coord_map` 只登记有数据行的表，所以该表根本没有键），用户将**无法插入第一行**。
+
+处置（按"该表当前有没有数据行"分两种）：
+
+| 情形 | 插入 | 删除 / 上移 / 下移 |
+|---|---|---|
+选中了一行数据 | `after_record_id = 该行 record_id` | 可用 |
+该表**一行都没有**（`coord_map[sheet]` 缺失或为空） | 表三甲 / 表三丙 / 集成细表 / 表四主材 ⇒ `after_record_id = null`（插到最前；表四主材是"追加到该段末尾"，段为空即段起点） | **禁用**（没有行可删/可移） |
+表里有行但没选中数据行 | **禁用** + 提示选中一行 | **禁用** + 提示选中一行 |
+
+⚠️ **表四设备任何情况下都不接受 `null`**：后端要继承锚点行的大类，无锚点直接 400 `unknown_category`（spec §7.2 的"不猜"）。所以该表在"一行都没有"时**也不可插入**，提示"表四设备需要先有一行已有设备"。
+
+⇒ 由此定下一条判断规则：**"能不能插入"看 `hasAnchor || 整表为空`（表四设备除外）；"能不能删/移"看 `hasAnchor`。**
+
+**决策 B —— 错误提示的展示形态。**
+按钮**真的 `disabled`**，同时把禁用原因用**常显的次要文字**写在操作条右侧（不用 Tooltip：E2E 要断言这段文案，常显文本最稳、也更容易被用户看到）。
+
+### 0.6 文件结构（本计划新增 / 修改的全部文件）
+
+| 文件 | 动作 | 职责 |
+|---|---|---|
+`quota/frontend/src/lib/univer/setup.js` | 修改 | DEV-only 常驻 `window.__univerAPI`（spec §8.3 / D11） |
+`quota/frontend/vite.config.js` | 修改 | `/api` 代理 target 支持 `VITE_API_TARGET` 覆盖（E2E 隔离用） |
+`quota/frontend/src/lib/api/preview.js` | 修改 | 新增 `rowOp()` |
+`quota/frontend/src/lib/preview/rowOps.js` | **新建** | 纯函数：表名常量 / 文案映射 / 错误解析 / 选中行定位 / 请求体构造 |
+`quota/frontend/src/components/PreviewRowToolbar.jsx` | **新建** | 操作条（插入 / 删除 / 上移 / 下移 + 禁用原因 + 供货类型选择） |
+`quota/frontend/src/components/QuotaPickerModal.jsx` | **新建** | 表三甲/三丙的定额关键词检索对话框 |
+`quota/frontend/src/components/WorkItemPickerModal.jsx` | **新建** | 集成细表的"集成内容 + 属性"选择对话框 |
+`quota/frontend/src/components/BudgetWorkbook.jsx` | 修改 | 选区跟踪 + 行操作执行 + 脏数据拦截 + 对话框挂载 |
+`quota/e2e/pytest.ini` | **新建** | E2E 的 pytest 配置（与后端 `pytest.ini` 隔离） |
+`quota/e2e/conftest.py` | **新建** | 隔离后端 / 隔离前端 / 浏览器 / 登录态 / HTTP 客户端 fixture |
+`quota/e2e/helpers.py` | **新建** | token 签发、等网格、设选区、读格值、读 coord_map |
+`quota/e2e/run_e2e.sh` | **新建** | 一键跑（给不熟 pytest 的人用） |
+`quota/e2e/README.md` | **新建** | 怎么跑、为什么这么隔离 |
+`quota/e2e/test_row_ops.py` | **新建** | 行操作场景 |
+`quota/e2e/test_edit_guards.py` | **新建** | 脏数据拦截 / 放弃修改 / 离开拦截 + C1 |
+
+---
+
+## Task 1: DEV-only `__univerAPI` + 可覆盖的 API 代理
+
+**为什么先做这个**：`spec §8.3 / D11` 要求消除"忘记还原临时钩子"的风险（本项目已多次因为临时挂 `window.__univerAPI` 而险些提交临时代码）；`VITE_API_TARGET` 是 Task 7 起隔离前端的前提。两者都是无 UI 的基建，一起提交。
+
+**Files:**
+- Modify: `quota/frontend/src/lib/univer/setup.js:80-83`
+- Modify: `quota/frontend/vite.config.js:9-15`
+
+- [ ] **Step 1: 在 `setup.js` 挂 DEV-only 钩子**
+
+打开 `quota/frontend/src/lib/univer/setup.js`，把结尾的
+
+```js
+  const univerAPI = FUniver.newAPI(univer);
+  univerAPI.createWorkbook(snapshotUniverData);
+
+  return { univer, univerAPI };
+```
+
+改成
+
+```js
+  const univerAPI = FUniver.newAPI(univer);
+  univerAPI.createWorkbook(snapshotUniverData);
+
+  // 仅供自动化测试（quota/e2e）读取 facade —— 例如"读当前选区"「读某格的值」。
+  // 用 import.meta.env.DEV 包裹：Vite 在生产构建时把它静态替换为 false，
+  // 整块被 tree-shake 掉，产物里不含 __univerAPI（spec §8.3 / D11）。
+  // 为什么常驻而不是每次临时挂：本项目已多次因"忘记 checkout 还原临时钩子"
+  // 而险些把调试代码提交上去；常驻 DEV-only 才是能长期守住的做法。
+  if (import.meta.env.DEV) {
+    window.__univerAPI = univerAPI;
+  }
+
+  return { univer, univerAPI };
+```
+
+- [ ] **Step 2: 让 vite 的 `/api` 代理 target 可被环境变量覆盖**
+
+把 `quota/frontend/vite.config.js` 的 `proxy` 段
+
+```js
+    proxy: {
+      '/api': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
+      },
+    },
+```
+
+改成
+
+```js
+    proxy: {
+      '/api': {
+        // 默认仍是本机 8000，日常开发行为完全不变。
+        // quota/e2e 用 VITE_API_TARGET 把它指向隔离后端（独立 DATA_DIR 的副本库），
+        // 这样浏览器里的前端与真后端同源同代理语义，而写的是副本、不碰真实数据。
+        target: process.env.VITE_API_TARGET || 'http://localhost:8000',
+        changeOrigin: true,
+      },
+    },
+```
+
+- [ ] **Step 3: 静态检查**
+
+Run:
+```bash
+cd /home/clawhelper/telechat-latest/quota/frontend && npx eslint src/lib/univer/setup.js vite.config.js
+```
+Expected: 无输出（eslint 成功即静默）。
+
+- [ ] **Step 4: 运行时确认钩子生效（真浏览器）**
+
+先确认前端 dev server 在跑（不在就先起）：
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5173/
+```
+Expected: `200`（若为 `000`，按 `MEMORY.md` 的启动命令拉起前端后再继续）
+
+Run:
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && export T0_TOKEN=$(./.venv/bin/python -c "
+import jwt, datetime
+print(jwt.encode({'username':'GPDI','exp':datetime.datetime.utcnow()+datetime.timedelta(hours=2)}, 'dev-jwt-secret-key', algorithm='HS256'))
+" 2>/dev/null) && cd /tmp && python3 t0_probe.py > /tmp/t1_out.txt 2>&1; head -3 /tmp/t1_out.txt
+```
+Expected: 首行为 `[P1_basic] {"hasAPI": true, "hasWB": true, ...}` —— `hasAPI: true` 即说明钩子已常驻生效。**注意 v0 的 t0_probe 脚本里含"临时挂钩子"的注释，但钩子现在由源码提供，脚本本身不写源码**，无需还原任何东西。
+
+- [ ] **Step 5: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest && git add quota/frontend/src/lib/univer/setup.js quota/frontend/vite.config.js && git commit -m "chore(web): __univerAPI 常驻 DEV-only (D11) + vite 代理支持 VITE_API_TARGET 覆盖"
+```
+
+---
+
+## Task 2: API 封装 + 行操作纯函数层
+
+**Files:**
+- Modify: `quota/frontend/src/lib/api/preview.js`
+- Create: `quota/frontend/src/lib/preview/rowOps.js`
+
+- [ ] **Step 1: 先写纯函数层的自检（此时必然失败）**
+
+`rowOps.js` 刻意**不 import React / antd / axios**，所以系统 `node` 能直接加载它做断言 —— 本项目前端没有测试框架（也**不引入新的 Node 依赖**），这是唯一能在 UI 之前把"错误解析 / 选中行定位 / 请求体构造"三条逻辑钉死的办法。
+
+Run:
+```bash
+cd /home/clawhelper/telechat-latest/quota/frontend && node --input-type=module -e "
+import assert from 'node:assert/strict';
+const m = await import('./src/lib/preview/rowOps.js');
+assert.equal(m.parseRowOpError.length, 1);
+console.log('rowOps 模块已存在');
+"
+```
+Expected: FAIL —— `Cannot find module .../src/lib/preview/rowOps.js`
+
+- [ ] **Step 2: 建 `rowOps.js`**
+
+Create `quota/frontend/src/lib/preview/rowOps.js`：
+
+```js
+/**
+ * 预览页行级操作的纯逻辑层（不发请求、不碰 React）。
+ *
+ * 单独成文件的两个理由：
+ *   1. 这些映射/判据都踩过坑（错误体两种形态、0 基 vs 1 基、null 锚点），集中一处才好核对；
+ *   2. 它不 import React/antd/axios ⇒ 可以被 `node --input-type=module` 直接加载做断言，
+ *      在没有任何前端测试框架的前提下给这几条逻辑留下可执行证据。
+ */
+
+/** 支持行操作的五张表 —— 必须与后端 `_preview_rows_by_sheet` 的键逐字一致（agent.py:731-737） */
+export const ROW_OP_SHEETS = ['表三甲', '表三丙', '表四主材', '表四设备', '集成工作量细表'];
+
+/** 有"关键词检索 + 自动带出"的表（其余表插空行后手填） */
+export const QUOTA_SHEETS = ['表三甲', '表三丙'];
+
+/** 插入按钮文案（随活动表变化） */
+export const ADD_LABELS = {
+  表三甲: '添加定额',
+  表三丙: '添加定额',
+  表四主材: '添加主材',
+  表四设备: '添加设备',
+  集成工作量细表: '添加集成内容',
+};
+
+/** 表四主材的供货类型（取值与编辑器 EditableMaterialTable.jsx:8 一致） */
+export const SUPPLY_TYPES = ['甲供材料', '乙供材料', '自购'];
+
+/** 表四设备的插入是"继承锚点行大类"，锚点行必须有大类 ⇒ 没有数据行时不可插入 */
+export const SHEETS_REQUIRING_ANCHOR = ['表四设备'];
+
+/** 后端 `rejected[].code` → 中文提示。未收录的 code 退回后端 detail。 */
+export const ERR_TEXT = {
+  unknown_sheet: '这张表暂不支持行操作',
+  missing_record_id: '请先在表格里选中一行',
+  unknown_record: '该行已不存在（表格数据可能已被改动），请刷新后重试',
+  missing_segment: '缺少供货类型，无法定位插入位置',
+  bad_direction: '方向只能是上移或下移',
+  bad_op: '未知的行操作',
+  missing_quota_no: '请先选择一条定额',
+  quota_not_found: '该定额在参照库里不存在',
+  missing_supply_type: '请先选择供货类型',
+  unknown_category: '锚点行没有设备大类，无法继承（表四设备只能挂在已有大类的行下面）',
+  missing_work_item: '请先选择集成内容',
+  workload_unresolved: '解析不出该集成内容的单位工日',
+  insert_not_supported_yet: '该表的插入尚未支持',
+};
+
+/**
+ * 选中行 → 该表的坐标台账条目 `{record_id, cols}`；不是数据行则 null。
+ *
+ * `row0based` 是 Univer 的 0 基行号（T0 实测 `A20` → 19），
+ * 而 coord_map 的键是 openpyxl 的 1 基行号字符串 ⇒ 这里 +1 是**唯一**一处换算。
+ */
+export const rowEntryOf = (coordMap, sheetName, row0based) => {
+  if (!sheetName || !Number.isInteger(row0based)) return null;
+  return coordMap?.[sheetName]?.[String(row0based + 1)] || null;
+};
+
+/**
+ * 该表在当前快照里有没有数据行。
+ *
+ * 用途很关键：`coord_map` 只登记**有数据行**的表（budget_workbook.py:280 会把空表
+ * 整键删掉），所以「拿不到 coord_map[sheet]」= 这张表一行都没有。
+ * 此时必须允许"无锚点插入"，否则集成工作量细表（session 13 里正是 0 行）
+ * 永远插不进第一行 —— 详见本计划 §0.5 决策 A。
+ */
+export const hasAnyRow = (coordMap, sheetName) => (
+  Object.keys(coordMap?.[sheetName] || {}).length > 0
+);
+
+/**
+ * 构造 insert 请求体。
+ *
+ * `anchorId` 为 null 表示"没有锚点"：非分段表 = 插到最前；分段表（表四主材）
+ * 后端的语义是"追加到该段末尾"（preview_rows.py:36-46）。表四设备不接受 null，
+ * 调用方必须先禁用按钮（否则后端返回 unknown_category）。
+ */
+export const buildInsertPayload = (sheet, anchorId, extra = {}) => {
+  const base = { op: 'insert', sheet, after_record_id: anchorId ?? null };
+  if (QUOTA_SHEETS.includes(sheet)) return { ...base, quota_no: extra.quota_no };
+  if (sheet === '表四主材') return { ...base, supply_type: extra.supply_type };
+  if (sheet === '集成工作量细表') {
+    return { ...base, work_item: extra.work_item, attr: extra.attr || '' };
+  }
+  return base; // 表四设备：无额外字段，新行继承锚点行大类
+};
+
+/**
+ * 解析行操作失败的响应。
+ *
+ * ⚠️ 必须同时兼容两种形态（这是真实的契约不一致，不是防御性编程）：
+ *   - `/preview/rows` → HTTPException(400, detail={"rejected": [...]}) ⇒ data.detail.rejected
+ *   - `/preview/save` → JSONResponse(400, {"rejected": [...]})         ⇒ data.rejected
+ * 只认其中一种时，另一种会退化成把整个对象塞进提示（界面上出现 `[object Object]`）。
+ *
+ * 返回 `{ codes, text }`：`codes` 去重后的 code 列表（供调用方分支），
+ * `text` 是可直接展示的中文串（多条用「；」连接）。
+ */
+export const parseRowOpError = (error) => {
+  const data = error?.response?.data;
+  const rejected = Array.isArray(data?.rejected)
+    ? data.rejected
+    : Array.isArray(data?.detail?.rejected)
+      ? data.detail.rejected
+      : [];
+
+  if (!rejected.length) {
+    const detail = typeof data?.detail === 'string' ? data.detail : '';
+    return { codes: [], text: detail || error?.message || '行操作失败' };
+  }
+
+  const codes = [...new Set(rejected.map((r) => r?.code).filter(Boolean))];
+  const text = rejected
+    .map((r) => ERR_TEXT[r?.code] || r?.detail || r?.code || '未知错误')
+    .join('；');
+  return { codes, text };
+};
+```
+
+- [ ] **Step 3: 跑自检，确认纯函数行为正确**
+
+Run:
+```bash
+cd /home/clawhelper/telechat-latest/quota/frontend && node --input-type=module -e "
+import assert from 'node:assert/strict';
+const m = await import('./src/lib/preview/rowOps.js');
+
+// ① 选中行定位：Univer 0 基 → coord_map 1 基
+const coordMap = { '表三甲': { '20': { record_id: 96, cols: { B: 'quota_no' } } } };
+assert.deepEqual(m.rowEntryOf(coordMap, '表三甲', 19), { record_id: 96, cols: { B: 'quota_no' } });
+assert.equal(m.rowEntryOf(coordMap, '表三甲', 18), null, '非数据行必须为 null');
+assert.equal(m.rowEntryOf(coordMap, '表三丙', 19), null, '不能串表');
+assert.equal(m.rowEntryOf(coordMap, '表三甲', null), null, '无选区必须为 null');
+
+// ② 错误解析：/preview/rows 形态（detail 里包 rejected）
+const rowsErr = { response: { data: { detail: { rejected: [{ code: 'unknown_record', detail: '记录 96 不在本表' }] } } } };
+assert.deepEqual(m.parseRowOpError(rowsErr).codes, ['unknown_record']);
+assert.match(m.parseRowOpError(rowsErr).text, /刷新/);
+
+// ③ 错误解析：/preview/save 形态（顶层 rejected）—— 同一个函数必须也认
+const saveErr = { response: { data: { rejected: [{ code: 'quota_not_found' }], detail: '1 处改动被拒绝' } } };
+assert.deepEqual(m.parseRowOpError(saveErr).codes, ['quota_not_found']);
+assert.equal(m.parseRowOpError(saveErr).text, '该定额在参照库里不存在');
+
+// ④ 无 rejected 时退回字符串 detail，不能吐 [object Object]
+assert.equal(m.parseRowOpError({ response: { data: { detail: '会话不存在' } } }).text, '会话不存在');
+assert.equal(m.parseRowOpError(new Error('Network Error')).text, 'Network Error');
+
+// ⑤ 多个 code 去重、多条文案连接
+const multi = { response: { data: { detail: { rejected: [
+  { code: 'missing_supply_type' }, { code: 'missing_supply_type' }] } } } };
+assert.deepEqual(m.parseRowOpError(multi).codes, ['missing_supply_type']);
+
+// ⑥ 请求体构造：五张表各取所需，且不带多余字段
+assert.deepEqual(m.buildInsertPayload('表三甲', 96, { quota_no: 'TSY3-031' }),
+  { op: 'insert', sheet: '表三甲', after_record_id: 96, quota_no: 'TSY3-031' });
+assert.deepEqual(m.buildInsertPayload('表四主材', null, { supply_type: '乙供材料' }),
+  { op: 'insert', sheet: '表四主材', after_record_id: null, supply_type: '乙供材料' });
+assert.deepEqual(m.buildInsertPayload('表四设备', 52),
+  { op: 'insert', sheet: '表四设备', after_record_id: 52 });
+assert.deepEqual(m.buildInsertPayload('集成工作量细表', 31, { work_item: '交换机安装', attr: '新增' }),
+  { op: 'insert', sheet: '集成工作量细表', after_record_id: 31, work_item: '交换机安装', attr: '新增' });
+
+// ⑦ 空表判定 —— 决定"无锚点插入"是否可用（§0.5 决策 A）
+assert.equal(m.hasAnyRow({ '表三甲': { '20': { record_id: 1 } } }, '表三甲'), true);
+assert.equal(m.hasAnyRow({ '表三甲': { '20': { record_id: 1 } } }, '集成工作量细表'), false);
+assert.equal(m.hasAnyRow({}, '集成工作量细表'), false);
+assert.equal(m.hasAnyRow(undefined, '表三甲'), false);
+
+// ⑧ 契约常量
+assert.equal(m.ROW_OP_SHEETS.length, 5);
+assert.deepEqual(m.QUOTA_SHEETS, ['表三甲', '表三丙']);
+assert.ok(m.ROW_OP_SHEETS.every((s) => m.ADD_LABELS[s]), '每张表都要有插入按钮文案');
+console.log('rowOps 自检全部通过');
+"
+```
+Expected: `rowOps 自检全部通过`
+
+- [ ] **Step 4: 给 `preview.js` 加 `rowOp()`**
+
+把 `quota/frontend/src/lib/api/preview.js` 改成：
+
+```js
+/**
+ * 预算表在线预览 API 封装。
+ */
+import api from '../../api';
+
+/** 拉取某 session 的预算表 Univer snapshot（只读） */
+export const getPreview = async (sessionId) => {
+  const r = await api.get(`/agent/sessions/${sessionId}/preview`, { timeout: 120000 });
+  return r.data;
+};
+
+/** 保存预览页的单元格改动 */
+export const savePreview = async (sessionId, changes) => {
+  const r = await api.post(`/agent/sessions/${sessionId}/preview/save`, { changes });
+  return r.data;
+};
+
+/**
+ * 行级操作（插入 / 删除 / 调序）。
+ *
+ * 响应与 `getPreview` 同形，外加 `applied` —— 服务端每次都会**整体重建**工作簿，
+ * 调用方拿到后用 `snapshot/editable/coord_map` 整体替换即可，不要做局部合并
+ * （行插入会让后续行号整体漂移，局部合并必然错位，spec §12 D2）。
+ *
+ * 超时放宽到 120s：与 `getPreview` 同一量级 —— 服务端要重新走一遍
+ * build_budget_workbook（含插行与公式区间重写）。
+ */
+export const rowOp = async (sessionId, payload) => {
+  const r = await api.post(`/agent/sessions/${sessionId}/preview/rows`, payload, { timeout: 120000 });
+  return r.data;
+};
+```
+
+- [ ] **Step 5: 静态检查**
+
+Run:
+```bash
+cd /home/clawhelper/telechat-latest/quota/frontend && npx eslint src/lib/preview/rowOps.js src/lib/api/preview.js
+```
+Expected: 无输出。
+
+- [ ] **Step 6: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest && git add quota/frontend/src/lib/preview/rowOps.js quota/frontend/src/lib/api/preview.js && git commit -m "feat(web): 行操作纯函数层（选中行定位/错误解析/请求体构造）+ rowOp API 封装"
+```
+
+---
+
+## Task 3: 选区跟踪（哪张表、哪一行）
+
+**Files:**
+- Modify: `quota/frontend/src/components/BudgetWorkbook.jsx`（`useState` 区、Univer effect 内、effect 的 disposables）
+
+- [ ] **Step 1: 加选区 state**
+
+在 `BudgetWorkbook.jsx` 里，紧跟 `const [renderKey, setRenderKey] = useState(0);`（约 `:208`）之后插入：
+
+```js
+  /**
+   * 当前活动表名 + 选中行（**1 基**，与 coord_map 的键一致；null = 没读到选区）。
+   *
+   * ⚠️ 行号必须在这里用 facade **现读**，不能取 `onSelectionChange` 的回调参数：
+   * 那个回调给的是裸 `IRange`（`constructor.name === 'Object'`，**没有 `getRow()`**），
+   * 且**不带 sheet 维度**（T0 实测，见本计划 §0.2）。回调只当"选区可能变了"的信号。
+   */
+  const [selection, setSelection] = useState({ sheetName: null, row: null });
+```
+
+- [ ] **Step 2: 在 Univer effect 里读选区并订阅变化**
+
+在同一个 effect 内，找到这段（约 `:402-404`）：
+
+```js
+      const sheetIdToName = new Map(
+        Object.entries(snapshot.sheets || {}).map(([id, s]) => [id, s?.name])
+      );
+```
+
+在它**之后**插入：
+
+```js
+      /** 现读当前选区（活动表名 + 主格行号，1 基）。读不到就给 null，绝不猜行号。 */
+      const readSelection = () => {
+        const wb = univerAPI.getActiveWorkbook?.();
+        const ws = wb?.getActiveSheet?.();
+        const sheetName = ws?.getSheetName?.() || null;
+        const cell = ws?.getSelection?.()?.getCurrentCell?.() || null;
+        const row = Number.isInteger(cell?.actualRow) ? cell.actualRow + 1 : null;
+        // 选区移动非常频繁：值没变就返回原对象，React 会跳过这次重渲染
+        setSelection((prev) => (
+          prev.sheetName === sheetName && prev.row === row ? prev : { sheetName, row }
+        ));
+      };
+```
+
+再把该 effect 结尾的 `disposables` 赋值（约 `:458-465`）从
+
+```js
+      disposables = [
+        univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, handler(false)),
+        univerAPI.addEvent(univerAPI.Event.CommandExecuted, handler(true)),
+        univerAPI.addEvent(univerAPI.Event.ActiveSheetChanged, (params) => {
+          const id = params?.activeSheet?.getSheetId?.();
+          if (typeof id === 'string') activeSheetIdRef.current = id;
+        }),
+      ];
+```
+
+改成
+
+```js
+      disposables = [
+        univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, handler(false)),
+        univerAPI.addEvent(univerAPI.Event.CommandExecuted, handler(true)),
+        univerAPI.addEvent(univerAPI.Event.ActiveSheetChanged, (params) => {
+          const id = params?.activeSheet?.getSheetId?.();
+          if (typeof id === 'string') activeSheetIdRef.current = id;
+          // 切表**不**触发 onSelectionChange（T0 实测），这里补一次，
+          // 否则操作条会一直停留在上一张表的选中行上。
+          readSelection();
+        }),
+        // 选区变化订阅挂在 FWorkbook 上（不是 FWorksheet），实际是 selectionMoveEnd$。
+        // 用可选链保护：拿不到就不订阅，操作条退化为"选中行未知"（按钮禁用），不报错。
+        univerAPI.getActiveWorkbook?.()?.onSelectionChange?.(() => readSelection()),
+      ].filter(Boolean);
+```
+
+再在 `disposables` 之后、`} catch (e) {` 之前插入首次读取：
+
+```js
+      // 初始状态也要有值（T0：工作簿挂载后就已存在选区），
+      // 否则用户不改选区就点按钮时，操作条会以为自己没有选中行。
+      // eslint 的 set-state-in-effect 规则会提示这里同步置状态；这**是**刻意的初始化行为，
+      // 且 setSelection 内部已做了相同值短路。若 lint 报错就保留本注释 + 下一行的 disable。
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      readSelection();
+```
+
+- [ ] **Step 3: 静态检查**
+
+Run:
+```bash
+cd /home/clawhelper/telechat-latest/quota/frontend && npx eslint src/components/BudgetWorkbook.jsx
+```
+Expected: 无输出。**若报 `react-hooks/set-state-in-effect`**：确认报错位置就是 `readSelection();` 那一行，说明上面那行 `eslint-disable-next-line` 没生效（比如被格式化挪开了）——把它紧贴到 `readSelection();` 的上一行即可，不要改逻辑。
+
+- [ ] **Step 4: 运行时确认选区真的被跟踪**
+
+在浏览器里临时观察一次（不改源码）：打开 `http://localhost:5173/agent/13/workbook`，点表格任意数据格，再在 DevTools Console 里执行：
+
+```js
+const wb = window.__univerAPI.getActiveWorkbook();
+const ws = wb.getActiveSheet();
+const c = ws.getSelection().getCurrentCell();
+({ sheet: ws.getSheetName(), actualRow: c.actualRow, row1based: c.actualRow + 1 });
+```
+Expected: 形如 `{sheet: '表三甲', actualRow: 19, row1based: 20}` —— `row1based` 就是 Task 4 要拿去查 `coord_map` 的值。
+
+- [ ] **Step 5: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest && git add quota/frontend/src/components/BudgetWorkbook.jsx && git commit -m "feat(web): 预览页跟踪当前选区（活动表名 + 选中行 1 基）"
+```
+
+---
+
+## Task 4: 操作条（删除 / 上移 / 下移 + 脏数据拦截）
+
+**Files:**
+- Create: `quota/frontend/src/components/PreviewRowToolbar.jsx`
+- Modify: `quota/frontend/src/components/BudgetWorkbook.jsx`
+
+- [ ] **Step 1: 建操作条组件**
+
+Create `quota/frontend/src/components/PreviewRowToolbar.jsx`：
+
+```jsx
+/**
+ * 预览页的行级操作条（网格外，spec §8.1）。
+ *
+ * 只表达"用户想做什么"与"现在能不能做"；写库、顺序重排、整体重建全部由服务端完成
+ * （spec §12 D2），所以这里没有任何坐标计算。
+ *
+ * 禁用原因用**常显的次要文字**写在右侧，而不是 Tooltip：
+ * 一是用户不用悬停就能看到（antd 的 disabled 按钮本来就吞掉 hover 事件），
+ * 二是 E2E 要断言这段文案，常显文本最稳。
+ */
+import { Button, Space, Select, Typography } from 'antd';
+import {
+  PlusOutlined, DeleteOutlined, ArrowUpOutlined, ArrowDownOutlined,
+} from '@ant-design/icons';
+import {
+  ROW_OP_SHEETS, ADD_LABELS, SUPPLY_TYPES, SHEETS_REQUIRING_ANCHOR,
+  rowEntryOf, hasAnyRow,
+} from '../lib/preview/rowOps';
+
+const { Text } = Typography;
+
+const PreviewRowToolbar = ({
+  sheetName, selectedRow, coordMap, dirtyCount, saving,
+  supplyType, onSupplyTypeChange, onOp, onAdd,
+}) => {
+  const supported = ROW_OP_SHEETS.includes(sheetName);
+  const entry = rowEntryOf(coordMap, sheetName, Number.isInteger(selectedRow) ? selectedRow - 1 : null);
+  const anchorId = entry?.record_id ?? null;
+  const hasAnchor = Number.isInteger(anchorId);
+
+  const dirty = dirtyCount > 0;
+  const busy = saving;
+
+  // 能不能插入 / 能不能删改，判据不同（§0.5 决策 A）：
+  //   删、移：必须有锚点行
+  //   插入：有锚点最好；该表一行都没有时也允许（无锚点 = 插到最前 / 该段段首），
+  //         但表四设备例外 —— 它的新行必须继承锚点大类，无锚点必被后端 400 拒。
+  const anyRow = hasAnyRow(coordMap, sheetName);
+  const needsAnchor = SHEETS_REQUIRING_ANCHOR.includes(sheetName);
+  const canInsert = supported && !busy && !dirty && (hasAnchor || (!anyRow && !needsAnchor));
+
+  // 禁用原因：优先级 忙 > 脏数据 > 不支持 > 锚点/空表规则。常显在右侧，不用 Tooltip
+  //（antd 的 disabled 按钮吞掉 hover，Tooltip 会不弹；E2E 也要断言这段文案）。
+  const baseReason = busy ? '正在处理，请稍候'
+    : dirty ? '有未保存的修改，请先保存或放弃'
+      : !supported ? '当前工作表不支持行操作（仅表三甲 / 表三丙 / 表四主材 / 表四设备 / 集成工作量细表）'
+        : null;
+
+  const anchorReason = baseReason || (hasAnchor
+    ? null
+    : '请先选中一行数据（表头 / 合计行 / 空白行不能作为操作行）');
+
+  const addReason = baseReason || (canInsert
+    ? null
+    : needsAnchor && !hasAnchor
+      ? '表四设备需要先有一行已有设备（新行继承它的大类）'
+      : '请先选中一行数据（表头 / 合计行 / 空白行不能作为操作行）');
+
+  return (
+    <Space size={8} wrap>
+      <Button
+        size="small"
+        type="primary"
+        icon={<PlusOutlined />}
+        disabled={!canInsert}
+        onClick={onAdd}
+      >
+        {ADD_LABELS[sheetName] || '插入行'}
+      </Button>
+      <Button
+        size="small"
+        icon={<DeleteOutlined />}
+        danger
+        disabled={Boolean(anchorReason)}
+        onClick={() => onOp({ op: 'delete', record_id: anchorId })}
+      >
+        删除行
+      </Button>
+      <Button
+        size="small"
+        icon={<ArrowUpOutlined />}
+        disabled={Boolean(anchorReason)}
+        onClick={() => onOp({ op: 'move', record_id: anchorId, direction: 'up' })}
+      >
+        上移
+      </Button>
+      <Button
+        size="small"
+        icon={<ArrowDownOutlined />}
+        disabled={Boolean(anchorReason)}
+        onClick={() => onOp({ op: 'move', record_id: anchorId, direction: 'down' })}
+      >
+        下移
+      </Button>
+      {sheetName === '表四主材' && (
+        <Space size={4}>
+          <Text type="secondary" style={{ fontSize: 12 }}>供货类型</Text>
+          <Select
+            size="small"
+            style={{ width: 110 }}
+            value={supplyType}
+            disabled={busy}
+            options={SUPPLY_TYPES.map((s) => ({ value: s, label: s }))}
+            onChange={onSupplyTypeChange}
+          />
+        </Space>
+      )}
+      <Text data-testid="row-op-reason" type="warning" style={{ fontSize: 12 }}>
+        {addReason || ''}
+      </Text>
+    </Space>
+  );
+};
+
+export default PreviewRowToolbar;
+```
+
+⚠️ 上面用到了 `SHEETS_REQUIRING_ANCHOR`，**必须同时把它 import 进来**（Task 2 的 `QUOTA_SHEETS` 在本组件里没用到，不要 import，否则 eslint 报未使用变量）。把 import 段改成：
+
+```js
+import {
+  ROW_OP_SHEETS, ADD_LABELS, SUPPLY_TYPES, SHEETS_REQUIRING_ANCHOR, rowEntryOf,
+} from '../lib/preview/rowOps';
+```
+
+- [ ] **Step 2: 在 BudgetWorkbook 里挂上操作条（此时还不接后端）**
+
+在 `BudgetWorkbook.jsx` 顶部 import 段加：
+
+```js
+import PreviewRowToolbar from './PreviewRowToolbar';
+import { rowOp } from '../lib/api/preview';
+import { parseRowOpError } from '../lib/preview/rowOps';
+```
+
+（`rowOp` 与 `parseRowOpError` 在 Step 3 才用到，先一起加，避免两次改 import。）
+
+在组件里加 state（紧跟 Task 3 的 `selection` 之后）：
+
+```js
+  /** 表四主材的插入供货类型（默认甲供，spec §7.1） */
+  const [supplyType, setSupplyType] = useState('甲供材料');
+```
+
+在 `handleDiscard` 之前插入行操作处理函数：
+
+```js
+  /**
+   * 执行行操作：服务端整体重建 + 客户端整体替换（spec §12 D2）。
+   *
+   * `sheet` 在这里统一补上：操作条只发 `{op, record_id, direction}`（它不该知道表名），
+   * 而 `PreviewRowRequest.sheet` 是**必填**，漏了会直接 422。
+   * 对话框路径（handlePickQuota）给的 payload 已经自带 sheet，此处不覆盖它。
+   *
+   * 成功时**只有** setSnapshot/editable/coordMap 三步：snapshot 换新对象会让下面
+   * 那个依赖 [snapshot, editable, coordMap, renderKey] 的 effect 重新跑一遍，
+   * 从而重建 Univer 实例 —— 与「放弃修改」走的是同一条重建路径，不需要额外递增 renderKey。
+   */
+  const handleRowOp = async (payload) => {
+    if (savingRef.current) return;
+    if (hasDirty) {
+      // spec §12 D8：脏数据时**前端拦截，不自动保存**
+      message.warning('有未保存的修改，请先保存或放弃');
+      return;
+    }
+    const body = { ...payload, sheet: payload.sheet || selection.sheetName };
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const data = await rowOp(sessionId, body);
+      setDirty(new Map());
+      if (data.snapshot) setSnapshot(data.snapshot);
+      setEditable(data.editable || {});
+      setCoordMap(data.coord_map || {});
+      message.success({ delete: '已删除', move: '已调整顺序', insert: '已插入' }[body.op] || '已完成');
+    } catch (e) {
+      console.error('[BudgetWorkbook] 行操作失败:', e);
+      message.error(parseRowOpError(e).text);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+```
+
+把顶栏那段（约 `:522-540`）从
+
+```jsx
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingBottom: 8 }}>
+        <Button
+          type="primary"
+          size="small"
+          loading={saving}
+          disabled={saving || dirtyCount === 0}
+          onClick={handleSave}
+        >
+          保存修改（{dirtyCount}）
+        </Button>
+        <Button size="small" disabled={saving || dirtyCount === 0} onClick={handleDiscard}>
+          放弃修改
+        </Button>
+        <Space size={4}>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            灰色底纹为只读区域（公式列 / 序号列等），不可编辑
+          </Text>
+        </Space>
+      </div>
+```
+
+改成
+
+```jsx
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingBottom: 8 }}>
+        <Space size={12} wrap>
+          <Button
+            type="primary"
+            size="small"
+            loading={saving}
+            disabled={saving || dirtyCount === 0}
+            onClick={handleSave}
+          >
+            保存修改（{dirtyCount}）
+          </Button>
+          <Button size="small" disabled={saving || dirtyCount === 0} onClick={handleDiscard}>
+            放弃修改
+          </Button>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            灰色底纹为只读区域（公式列 / 序号列等），不可编辑
+          </Text>
+        </Space>
+        <PreviewRowToolbar
+          sheetName={selection.sheetName}
+          selectedRow={selection.row}
+          coordMap={coordMap}
+          dirtyCount={dirtyCount}
+          saving={saving}
+          supplyType={supplyType}
+          onSupplyTypeChange={setSupplyType}
+          onOp={handleRowOp}
+          onAdd={() => {}}
+        />
+      </div>
+```
+
+- [ ] **Step 3: 静态检查 + 手动验一遍删除 / 上移 / 下移**
+
+Run:
+```bash
+cd /home/clawhelper/telechat-latest/quota/frontend && npx eslint src/components/PreviewRowToolbar.jsx src/components/BudgetWorkbook.jsx
+```
+Expected: 无输出。
+
+手动验证（**这一步会真的写库**，用 session 13 或 12 都可以，操作可逆）：
+
+1. 打开 `http://localhost:5173/agent/13/workbook`
+2. 切到「表三甲」，点一个**数据行** → 操作条四个按钮应可用，右侧无原因文案
+3. 点「删除行」→ 该行消失、下方行上移、提示「已删除」；点「上移」→ 相邻两行互换、提示「已调整顺序」
+4. 点「保存修改」以外的地方先改一格（产生脏数据）→ 操作条应有禁用并显示「有未保存的修改，请先保存或放弃」，且点按钮会弹同文案的 warning
+5. 点表头或空白行 → 禁用并显示「请先选中一行数据（表头 / 合计行 / 空白行不能作为操作行）」
+
+- [ ] **Step 4: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest && git add quota/frontend/src/components/PreviewRowToolbar.jsx quota/frontend/src/components/BudgetWorkbook.jsx && git commit -m "feat(web): 预览页行操作条（删除/上移/下移）+ 脏数据拦截"
+```
+
+---
+
+## Task 5: 插入 —— 表三甲 / 表三丙（定额关键词检索 + 自动带出）
+
+**Files:**
+- Create: `quota/frontend/src/components/QuotaPickerModal.jsx`
+- Modify: `quota/frontend/src/components/BudgetWorkbook.jsx`
+
+- [ ] **Step 1: 建定额检索对话框**
+
+Create `quota/frontend/src/components/QuotaPickerModal.jsx`：
+
+```jsx
+/**
+ * 定额检索对话框 —— 表三甲 / 表三丙的「添加定额」（spec §8.1 / G2）。
+ *
+ * 用编辑器**同一个接口、同一套字段名**（EditableBudgetTable.jsx:45-64 是既有调用点，
+ * 字段 shape 见 backend/app/api/budget_entries.py:178-184）：
+ *   GET /agent/budget-entries/quota-search?q=&budget_type=&limit=
+ *   → [{quota_no, quota_name, unit, skilled_days, unskilled_days, machines: [...]}]
+ *
+ * 本组件**不发插入请求、不碰 Univer**：它只负责"选中哪条定额"，由父组件提交。
+ * 单位 / 工日由服务端按 quota_no 从参照库带出（spec §12 D4），前端不参与。
+ */
+import { useState } from 'react';
+import { Modal, Input, Table, Typography, message } from 'antd';
+import api from '../api';
+
+const { Text } = Typography;
+
+const QuotaPickerModal = ({ open, budgetType, submitting, onCancel, onPick }) => {
+  const [keyword, setKeyword] = useState('');
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [picked, setPicked] = useState(null);
+
+  const search = async (value) => {
+    const q = (value || '').trim();
+    if (!q) {
+      message.info('请输入关键词（项目名称或定额编号）');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await api.get('/agent/budget-entries/quota-search', {
+        params: { q, budget_type: budgetType, limit: 30 },
+      });
+      const hits = (res.data || []).map((h) => ({
+        quota_no: h.quota_no,
+        quota_name: h.quota_name,
+        unit: h.unit || '',
+        skilled_days: h.skilled_days || 0,
+        unskilled_days: h.unskilled_days || 0,
+        machines: h.machines || [],
+      }));
+      // 表三丙沿用编辑器的口径：只列"至少有一个台班>0 的仪表"的定额
+      // （EditableBudgetTable.jsx:161-164）。不沿用的话用户可能选到没有仪表费的定额，
+      // 插进去那行的台班合计/合价注定是 0 —— 而仪表明细本就留空由用户手填。
+      const usable = budgetType === 'instrument'
+        ? hits.filter((h) => (h.machines || []).some((m) => (m.machine_qty_per_unit || 0) > 0))
+        : hits;
+      setRows(usable);
+      setPicked(null);
+      if (!usable.length) message.info('没有匹配的定额');
+    } catch (e) {
+      message.error(e?.response?.data?.detail || e.message || '搜索定额失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const close = () => {
+    setKeyword('');
+    setRows([]);
+    setPicked(null);
+    onCancel();
+  };
+
+  const columns = [
+    { title: '定额编号', dataIndex: 'quota_no', width: 120 },
+    { title: '项目名称', dataIndex: 'quota_name' },
+    { title: '单位', dataIndex: 'unit', width: 70 },
+    { title: '技工(工日)', dataIndex: 'skilled_days', width: 95, align: 'right' },
+    { title: '普工(工日)', dataIndex: 'unskilled_days', width: 95, align: 'right' },
+  ];
+
+  return (
+    <Modal
+      open={open}
+      title={budgetType === 'instrument' ? '添加表三丙定额' : '添加表三甲定额'}
+      width={760}
+      okText="插入到选中行之后"
+      cancelText="取消"
+      okButtonProps={{ disabled: !picked, loading: submitting }}
+      onOk={() => onPick({ quota_no: picked.quota_no })}
+      onCancel={close}
+      destroyOnHidden
+    >
+      <Input.Search
+        placeholder="输入项目名称或定额编号，如 母线 / TSY3-031"
+        enterButton="搜索"
+        value={keyword}
+        onChange={(e) => setKeyword(e.target.value)}
+        onSearch={search}
+        loading={loading}
+        style={{ marginBottom: 12 }}
+      />
+      <Table
+        rowKey="quota_no"
+        size="small"
+        loading={loading}
+        dataSource={rows}
+        columns={columns}
+        pagination={false}
+        scroll={{ y: 320 }}
+        rowSelection={{
+          type: 'radio',
+          selectedRowKeys: picked ? [picked.quota_no] : [],
+          onChange: (_keys, selectedRows) => setPicked(selectedRows[0] || null),
+        }}
+        onRow={(record) => ({ onClick: () => setPicked(record), style: { cursor: 'pointer' } })}
+      />
+      <Text type="secondary" style={{ fontSize: 12 }}>
+        选中即由服务端带出单位与工日；插入位置＝打开对话框时选中的那一行的下方。
+      </Text>
+    </Modal>
+  );
+};
+
+export default QuotaPickerModal;
+```
+
+⚠️ 字段名 `quota_name` / `skilled_days` / `unskilled_days` / `machine_qty_per_unit` 全部取自 `budget_entries.py:178-184` 与既有调用点，**不要**改成 `name` / `skilled` 之类。
+
+- [ ] **Step 2: 在 BudgetWorkbook 里接上「添加定额」**
+
+在 `BudgetWorkbook.jsx` 的 import 段加：
+
+```js
+import QuotaPickerModal from './QuotaPickerModal';
+import { buildInsertPayload, QUOTA_SHEETS, rowEntryOf } from '../lib/preview/rowOps';
+```
+
+在 state 区加：
+
+```js
+  /** 「添加」对话框是否打开（表三甲/三丙的定额检索；Task 6 会复用给集成细表） */
+  const [pickerOpen, setPickerOpen] = useState(false);
+```
+
+在 `handleRowOp` **之前**插入这两个函数（`hasDirty` 在 `:235` 已定义，可用）：
+
+```js
+  /** 当前选中行的 record_id（锚点）；没有选中数据行时为 null */
+  const anchorIdOf = (sheetName, row) => (
+    rowEntryOf(coordMap, sheetName, Number.isInteger(row) ? row - 1 : null)?.record_id ?? null
+  );
+
+  /**
+   * 「添加」入口：按活动表分流。
+   *   表三甲 / 表三丙        → 定额检索对话框（本 Task）
+   *   集成工作量细表          → 集成内容 + 属性对话框（Task 6）
+   *   表四主材 / 表四设备     → 直接提交（无检索；主材取供货类型，设备继承锚点大类）
+   */
+  const handleAdd = () => {
+    if (hasDirty) {
+      message.warning('有未保存的修改，请先保存或放弃');
+      return;
+    }
+    const sheet = selection.sheetName;
+    if (QUOTA_SHEETS.includes(sheet) || sheet === '集成工作量细表') {
+      setPickerOpen(true);
+      return;
+    }
+    const anchorId = anchorIdOf(sheet, selection.row);
+    if (sheet === '表四主材') {
+      handleRowOp(buildInsertPayload('表四主材', anchorId, { supply_type: supplyType }));
+      return;
+    }
+    if (sheet === '表四设备') {
+      handleRowOp(buildInsertPayload('表四设备', anchorId));
+    }
+  };
+
+  /** 对话框里选定后的提交（新行插在**打开对话框时**选中的那一行之后） */
+  const handlePickQuota = async (extra) => {
+    const sheet = selection.sheetName;
+    const anchorId = anchorIdOf(sheet, selection.row);
+    await handleRowOp(buildInsertPayload(sheet, anchorId, extra));
+    setPickerOpen(false);
+  };
+```
+
+把操作条的 `onAdd={() => {}}` 改成 `onAdd={handleAdd}`，并在 `</PreviewRowToolbar>` 之后（同一个 `div` 内）挂对话框：
+
+```jsx
+        {QUOTA_SHEETS.includes(selection.sheetName) && (
+          <QuotaPickerModal
+            open={pickerOpen}
+            budgetType={selection.sheetName === '表三丙' ? 'instrument' : 'construction'}
+            submitting={saving}
+            onCancel={() => setPickerOpen(false)}
+            onPick={handlePickQuota}
+          />
+        )}
+```
+
+- [ ] **Step 3: 静态检查**
+
+Run:
+```bash
+cd /home/clawhelper/telechat-latest/quota/frontend && npx eslint src/components/QuotaPickerModal.jsx src/components/BudgetWorkbook.jsx
+```
+Expected: 无输出。
+
+- [ ] **Step 4: 手动验一遍（真写库，session 13）**
+
+1. `http://localhost:5173/agent/13/workbook` → 切到「表三甲」→ 选中一个**中间**数据行
+2. 点「添加定额」→ 对话框标题为「添加表三甲定额」
+3. 搜 `TSY3-031` → 列表出现该定额 → 选中 → 点「插入到选中行之后」
+4. 断言：提示「已插入」、网格里**选中行的下一行**是刚插入的定额、序号列与下方整体下移一格
+5. 切到「表三丙」→ 点「添加定额」→ 标题为「添加表三丙定额」；搜索 `TSY1-079` 一类的关键词时，**没有台班的定额不应出现在列表里**
+6. 再删掉刚才插入的行，恢复原状
+
+- [ ] **Step 5: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest && git add quota/frontend/src/components/QuotaPickerModal.jsx quota/frontend/src/components/BudgetWorkbook.jsx && git commit -m "feat(web): 表三甲/三丙 添加定额对话框（关键词检索 + 服务端自动带出）"
+```
+
+---
+
+## Task 6: 插入 —— 集成细表 / 表四主材 / 表四设备
+
+**Files:**
+- Create: `quota/frontend/src/components/WorkItemPickerModal.jsx`
+- Modify: `quota/frontend/src/components/BudgetWorkbook.jsx`
+
+- [ ] **Step 1: 建集成内容对话框**
+
+Create `quota/frontend/src/components/WorkItemPickerModal.jsx`：
+
+```jsx
+/**
+ * 集成内容选择对话框 —— 集成工作量细表的「添加集成内容」。
+ *
+ * 选项来自 `GET /agent/integration-workload/options`（与编辑器**同一份数据源**，
+ * 见 EditableIntegrationWorkloadTable.jsx:112-117）：按 category 分组的 work_items
+ * 加上一份全局 attrs。
+ *
+ * ⚠️ 本组件**不预解析单位工日**：解析由服务端在 insert 时用它自己的 resolve 实现完成
+ * （spec §12 D4 的直接后果 —— "属性系数"语义只应有一处定义，前端再写一套必然漂移）。
+ * 解析不出或**多命中需要消歧**时，后端返回 400 `workload_unresolved` 且透传成因，
+ * 由 Task 4 的 parseRowOpError 映射成可读文案。
+ */
+import { useEffect, useState } from 'react';
+import { Modal, Select, Typography, message } from 'antd';
+import { getWorkloadOptions } from '../lib/api/integrationWorkload';
+
+const { Text } = Typography;
+
+const WorkItemPickerModal = ({ open, submitting, onCancel, onPick }) => {
+  const [options, setOptions] = useState({ categories: [], attrs: [] });
+  const [workItem, setWorkItem] = useState(null);
+  const [attr, setAttr] = useState(null);
+
+  useEffect(() => {
+    if (!open) return;
+    getWorkloadOptions()
+      .then((opts) => setOptions({ categories: opts.categories || [], attrs: opts.attrs || [] }))
+      .catch((e) => message.error(e?.response?.data?.detail || e.message || '加载集成内容选项失败'));
+  }, [open]);
+
+  const workItemOptions = (options.categories || []).map((c) => ({
+    label: c.category,
+    options: (c.work_items || []).map((w) => ({ value: w, label: w })),
+  }));
+  const attrOptions = (options.attrs || []).map((a) => ({ value: a, label: a }));
+
+  const close = () => {
+    setWorkItem(null);
+    setAttr(null);
+    onCancel();
+  };
+
+  return (
+    <Modal
+      open={open}
+      title="添加集成内容"
+      width={560}
+      okText="插入到选中行之后"
+      cancelText="取消"
+      okButtonProps={{ disabled: !workItem, loading: submitting }}
+      onOk={() => onPick({ work_item: workItem, attr: attr || '' })}
+      onCancel={close}
+      destroyOnHidden
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div>
+          <Text type="secondary" style={{ fontSize: 12 }}>集成内容</Text>
+          <Select
+            showSearch
+            style={{ width: '100%' }}
+            placeholder="请选择或搜索（如 交换机）"
+            value={workItem || undefined}
+            options={workItemOptions}
+            optionFilterProp="label"
+            onChange={setWorkItem}
+          />
+        </div>
+        <div>
+          <Text type="secondary" style={{ fontSize: 12 }}>属性</Text>
+          <Select
+            style={{ width: '100%' }}
+            placeholder="请选择（新增 / 利旧搬迁 / 扩容 / 现网调测）"
+            value={attr || undefined}
+            options={attrOptions}
+            allowClear
+            onChange={setAttr}
+          />
+        </div>
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          单位与单位定额值由服务端解析带出；若同名集成内容命中多行，服务端会拒绝并要求消歧，不会替你猜。
+        </Text>
+      </div>
+    </Modal>
+  );
+};
+
+export default WorkItemPickerModal;
+```
+
+- [ ] **Step 2: 在 BudgetWorkbook 里分流到该对话框**
+
+加 import：
+
+```js
+import WorkItemPickerModal from './WorkItemPickerModal';
+```
+
+把 Task 5 Step 2 里那段对话框挂载改成两个（**各按自己的表渲染**，互斥）：
+
+```jsx
+        {QUOTA_SHEETS.includes(selection.sheetName) && (
+          <QuotaPickerModal
+            open={pickerOpen}
+            budgetType={selection.sheetName === '表三丙' ? 'instrument' : 'construction'}
+            submitting={saving}
+            onCancel={() => setPickerOpen(false)}
+            onPick={handlePickQuota}
+          />
+        )}
+        {selection.sheetName === '集成工作量细表' && (
+          <WorkItemPickerModal
+            open={pickerOpen}
+            submitting={saving}
+            onCancel={() => setPickerOpen(false)}
+            onPick={handlePickQuota}
+          />
+        )}
+```
+
+`handlePickQuota` 无需改动：它取的 `extra` 就是对话框给的对象（`{quota_no}` 或 `{work_item, attr}`），而 `buildInsertPayload` 按 sheet 挑字段。
+
+- [ ] **Step 3: 静态检查**
+
+Run:
+```bash
+cd /home/clawhelper/telechat-latest/quota/frontend && npx eslint src/components/WorkItemPickerModal.jsx src/components/BudgetWorkbook.jsx
+```
+Expected: 无输出。
+
+- [ ] **Step 4: 手动验三张表（真写库，session 13/12）**
+
+| 表 | 操作 | 期望 |
+|---|---|---|
+集成工作量细表（**session 13 里是 0 行**） | 切到该表 → 操作条应显示**插入可用**、删除/上移/下移禁用（提示"请先选中一行数据"）→ 点「添加集成内容」→ 选一个集成内容 + 属性 → 插入 | 提示「已插入」；表里出现该行、单位与单位定额值由服务端带出；再切回该表时，四个按钮里插入仍可用、删/移仍禁用 |
+表四主材 | 选一行甲供 → 供货类型选「乙供材料」→ 点「添加主材」 | 提示「已插入」；新行出现在**乙供段末尾**（不是甲供段锚点后面 —— spec §7.1） |
+表四设备 | 选一行已有大类的设备行 → 点「添加设备」 | 提示「已插入」；新行归**该大类**；若选中一行没有大类（如小计行）→ 提示「锚点行没有设备大类，无法继承（表四设备只能挂在已有大类的行下面）」且**库里没变** |
+表四设备（一行都没有时） | 该表在 coord_map 里缺失 | 插入按钮**禁用**，提示「表四设备需要先有一行已有设备（新行继承它的大类）」 |
+
+- [ ] **Step 5: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest && git add quota/frontend/src/components/WorkItemPickerModal.jsx quota/frontend/src/components/BudgetWorkbook.jsx && git commit -m "feat(web): 集成细表/表四主材/表四设备 插入（跨段与继承大类语义打通）"
+```
+
+---
+
+## Task 7: E2E 基建（隔离环境 + 冒烟用例）
+
+**为什么需要"隔离环境"**：行操作是**真的写库**的。若 E2E 直接连日常的 8000/5173，用例会在 **session 13 的真实数据**上插行删行。所以要起一套自己的前后端，且后端指向**数据库副本**。
+
+🔴 **隔离靠 `DATA_DIR` 环境变量，不是 `DATABASE_URL`**：`backend/app/config.py:7,22` 里 `DATABASE_URL` 是由 `DATA_DIR` 派生的**常量**，运行时设 `DATABASE_URL` 环境变量**完全无效**（有人因为设了它而把测试数据写进了真实开发库）。
+
+**Files:**
+- Create: `quota/e2e/pytest.ini`
+- Create: `quota/e2e/conftest.py`
+- Create: `quota/e2e/helpers.py`
+- Create: `quota/e2e/run_e2e.sh`
+- Create: `quota/e2e/README.md`
+- Create: `quota/e2e/test_row_ops.py`（本 Task 只放 1 条冒烟）
+
+- [ ] **Step 1: 建 `pytest.ini`**
+
+Create `quota/e2e/pytest.ini`：
+
+```ini
+[pytest]
+# 只收集本目录，避免向上找到 backend/pytest.ini 的配置（两者互不影响）
+testpaths = .
+norecursedirs = ../backend ../frontend ../docs
+addopts = --tb=short -p no:cacheprovider
+```
+
+- [ ] **Step 2: 建 `conftest.py`**
+
+Create `quota/e2e/conftest.py`：
+
+```python
+"""E2E 的 fixture：隔离后端 / 隔离前端 / 浏览器 / 登录态 / HTTP 客户端。
+
+隔离原则（本文件最重要的部分）：
+  1. **原库零写入** —— 把 quota/data/quota.db 复制到 pytest 的 tmp 目录，
+     让隔离后端只写副本。用例可以随便插行删行，跑完 tmp 自动清理。
+  2. **隔离靠 DATA_DIR** —— app/config.py 的 DATABASE_URL 由 DATA_DIR 派生
+     （config.py:7,22），运行时设 DATABASE_URL **完全无效**。别重蹈覆辙。
+  3. **前端也隔离** —— 前端经 vite 代理访问后端，代理 target 由 VITE_API_TARGET
+     覆盖（Task 1 加的能力），所以浏览器里跑的是一套独立前后端，
+     不会碰到 8000/5173 上的日常实例。
+
+依赖：系统 python3（3.10）有 playwright 1.59 与 pytest 9，但**没有** pytest-playwright
+      ⇒ 这里有自己写的 `pw` / `browser` fixture（不是疏漏）。
+"""
+import datetime
+import json
+import os
+import shutil
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+QUOTA_DIR = Path(__file__).resolve().parent.parent
+BACKEND_DIR = QUOTA_DIR / "backend"
+FRONTEND_DIR = QUOTA_DIR / "frontend"
+SOURCE_DB = QUOTA_DIR / "data" / "quota.db"
+
+#: 用例统一操作的 session（owner 是 GPDI，见下）
+TEMPLATE_SESSION_ID = 13
+#: token 里的 username。get_current_user 按 username 查用户（services/auth.py:56-68），
+#: 所以不需要密码，也不需要 /auth/login。
+LOGIN_USERNAME = "GPDI"
+LOGIN_USER_ID = 4
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait_http(url: str, timeout: float = 120.0) -> None:
+    """等某个 HTTP 端点可用（服务起不来时要失败得明确，而不是让用例超时）。"""
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=2) as resp:
+                if resp.status < 500:
+                    return
+        except (urllib.error.URLError, OSError) as exc:  # 还没起来
+            last = exc
+        time.sleep(0.5)
+    raise RuntimeError(f"服务未在 {timeout}s 内就绪: {url}（最后错误：{last}）")
+
+
+@pytest.fixture(scope="session")
+def token() -> str:
+    """签一个与后端同构的 token（PyJWT 在系统 python3 里，不需要后端 venv）。"""
+    import jwt  # 延迟 import：让"没装 PyJWT"报成一条清楚的用例错误
+
+    secret = os.environ.get("JWT_SECRET", "dev-jwt-secret-key")
+    payload = {
+        "username": LOGIN_USERNAME,
+        "exp": datetime.datetime.utcnow() + datetime.timedelta(hours=2),
+    }
+    return jwt.encode(payload, secret, algorithm="HS256")
+
+
+@pytest.fixture(scope="session")
+def isolated_data_dir(tmp_path_factory) -> Path:
+    """把真实库**复制**一份给隔离后端用；原库从头到尾只读。"""
+    assert SOURCE_DB.exists(), f"缺少真实数据源 {SOURCE_DB}"
+    data_dir = tmp_path_factory.mktemp("e2e-data")
+    shutil.copy2(SOURCE_DB, data_dir / "quota.db")
+    return data_dir
+
+
+@pytest.fixture(scope="session")
+def backend_url(isolated_data_dir) -> str:
+    port = free_port()
+    env = {**os.environ, "DATA_DIR": str(isolated_data_dir)}
+    # 明确抹掉：它是无效变量（config.py 不读它），留着只会误导后来人
+    env.pop("DATABASE_URL", None)
+    proc = subprocess.Popen(
+        [str(BACKEND_DIR / ".venv" / "bin" / "python"), "-m", "uvicorn",
+         "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+        cwd=str(BACKEND_DIR), env=env,
+        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
+    )
+    url = f"http://127.0.0.1:{port}"
+    try:
+        wait_http(f"{url}/docs")
+        yield url
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+@pytest.fixture(scope="session")
+def frontend_url(backend_url) -> str:
+    port = free_port()
+    env = {**os.environ, "VITE_API_TARGET": backend_url}
+    proc = subprocess.Popen(
+        ["npx", "vite", "--host", "127.0.0.1", "--port", str(port), "--strictPort"],
+        cwd=str(FRONTEND_DIR), env=env,
+        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
+    )
+    url = f"http://127.0.0.1:{port}"
+    try:
+        wait_http(url)
+        yield url
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+@pytest.fixture(scope="session")
+def pw():
+    """自己起 playwright（没有 pytest-playwright，就没有它的 `playwright` fixture）。"""
+    with sync_playwright() as p:
+        yield p
+
+
+@pytest.fixture(scope="session")
+def browser(pw):
+    b = pw.chromium.launch()
+    yield b
+    b.close()
+
+
+@pytest.fixture
+def page(browser, frontend_url, token):
+    """已登录的页面：token 通过 init script 在页面脚本执行前写进 localStorage。
+
+    这与"用户先登录再访问"等价（PrivateRoute 只检查 localStorage.token，App.jsx:16）。
+    """
+    context = browser.new_context(viewport={"width": 1700, "height": 1000})
+    context.add_init_script(
+        "window.localStorage.setItem('token', %s);"
+        "window.localStorage.setItem('user', %s);"
+        % (json.dumps(token), json.dumps(json.dumps({"id": LOGIN_USER_ID,
+                                                     "username": LOGIN_USERNAME})))
+    )
+    pg = context.new_page()
+    # 收集前端未捕获异常，用例末尾可断言"没有 JS 报错"
+    pg.page_errors = []
+    pg.on("pageerror", lambda exc: pg.page_errors.append(str(exc)))
+    yield pg
+    context.close()
+
+
+@pytest.fixture
+def api(pw, backend_url, token):
+    """直连隔离后端的 HTTP 客户端（用于读服务端真值 / 清理数据）。"""
+    ctx = pw.request.new_context(
+        base_url=backend_url,
+        extra_http_headers={"Authorization": f"Bearer {token}"},
+    )
+    yield ctx
+    ctx.dispose()
+```
+
+- [ ] **Step 3: 建 `helpers.py`**
+
+Create `quota/e2e/helpers.py`：
+
+```python
+"""E2E 通用操作。取值一律走"服务端公开 API"或"用户真实操作路径"。"""
+from conftest import TEMPLATE_SESSION_ID
+
+
+def preview(api, session_id=TEMPLATE_SESSION_ID):
+    """读服务端的 coord_map / editable —— 这是"哪一行落在哪个坐标"的真值来源。"""
+    r = api.get(f"/api/agent/sessions/{session_id}/preview", timeout=120_000)
+    assert r.ok, f"GET /preview 失败: {r.status} {r.text()[:300]}"
+    return r.json()
+
+
+def row_of_record(coord_map, sheet_name, record_id):
+    """某条记录落在第几行（1 基）；不在该表则 None。"""
+    for row, entry in (coord_map.get(sheet_name) or {}).items():
+        if entry.get("record_id") == record_id:
+            return int(row)
+    return None
+
+
+def rows_sorted(coord_map, sheet_name):
+    return sorted(int(r) for r in (coord_map.get(sheet_name) or {}))
+
+
+def open_workbook(page, frontend_url, session_id=TEMPLATE_SESSION_ID):
+    page.goto(f"{frontend_url}/agent/{session_id}/workbook", wait_until="load", timeout=120_000)
+    # __univerAPI 由 setup.js 在 DEV 下常驻提供（Task 1）
+    page.wait_for_function("!!window.__univerAPI", timeout=120_000)
+    page.wait_for_selector("canvas", timeout=60_000)
+    page.wait_for_timeout(3000)  # Univer 没有 ready 事件，等首屏网格绘完
+
+
+def activate_sheet(page, sheet_name):
+    page.evaluate(
+        "(name) => {"
+        " const ws = window.__univerAPI.getActiveWorkbook().getSheetByName(name);"
+        " if (!ws) throw new Error('找不到工作表: ' + name);"
+        " ws.activate();"
+        "}",
+        sheet_name,
+    )
+    page.wait_for_timeout(300)
+
+
+def activate_row(page, sheet_name, row1based):
+    """把选区放到该表某行的 A 列。
+
+    ⚠️ 必须用 A1 字符串：`getRange(row, column, numRows, numColumns)` 的多参签名是
+    **数量**语义而非 end 语义（T0 实测：传 (19,0,19,12) 得到 A20:L38，不是 A20:M20）。
+    """
+    activate_sheet(page, sheet_name)
+    page.evaluate(
+        "(a1) => window.__univerAPI.getActiveWorkbook().getActiveSheet().getRange(a1).activate()",
+        f"A{row1based}",
+    )
+    page.wait_for_timeout(300)
+
+
+def cell_value(page, sheet_name, a1):
+    return page.evaluate(
+        "([name, a1]) => window.__univerAPI.getActiveWorkbook()"
+        ".getSheetByName(name).getRange(a1).getValue()",
+        [sheet_name, a1],
+    )
+
+
+def wait_cell_value(page, sheet_name, a1, expected, timeout=30_000):
+    """等某格渲染成期望值（重建实例后用它做同步点）。"""
+    page.wait_for_function(
+        "([name, a1, want]) => window.__univerAPI.getActiveWorkbook()"
+        ".getSheetByName(name).getRange(a1).getValue() === want",
+        arg=[sheet_name, a1, expected],
+        timeout=timeout,
+    )
+
+
+def reason_text(page):
+    """操作条右侧的禁用原因文案（PreviewRowToolbar 里的 data-testid）。"""
+    return page.get_by_test_id("row-op-reason").inner_text().strip()
+
+
+def insert_row_via_api(api, sheet, after_record_id, **extra):
+    """用 API 直接插一行（给"删除 / 调序"用例造靶子，避免每次都走一遍 UI）。
+
+    ⚠️ 调完必须 `reload_workbook`：页面里的 snapshot / coord_map 此时是**旧**的，
+    而"选中行 → record_id"正是查它 —— 不刷新就会删错行（这是本套 E2E 最容易
+    写出"看起来通过其实删错行"的地方）。
+    """
+    payload = {"op": "insert", "sheet": sheet, "after_record_id": after_record_id, **extra}
+    r = api.post(f"/api/agent/sessions/{TEMPLATE_SESSION_ID}/preview/rows", data=payload,
+                 timeout=120_000)
+    assert r.ok, f"插入失败: {r.status} {r.text()[:300]}"
+    return r.json()
+
+
+def reload_workbook(page, frontend_url, session_id=TEMPLATE_SESSION_ID):
+    """重新加载预览页，让浏览器里的快照与 coord_map 跟上服务端的改动。"""
+    page.reload(wait_until="load", timeout=120_000)
+    page.wait_for_function("!!window.__univerAPI", timeout=120_000)
+    page.wait_for_selector("canvas", timeout=60_000)
+    page.wait_for_timeout(3000)
+    return page
+
+
+def delete_row_via_api(api, sheet, record_id):
+    r = api.post(f"/api/agent/sessions/{TEMPLATE_SESSION_ID}/preview/rows",
+                 data={"op": "delete", "sheet": sheet, "record_id": record_id},
+                 timeout=120_000)
+    assert r.ok, f"删除失败: {r.status} {r.text()[:300]}"
+    return r.json()
+```
+
+- [ ] **Step 4: 写一条冒烟用例（先确认基建真的能跑）**
+
+Create `quota/e2e/test_row_ops.py`：
+
+```python
+"""行操作 E2E。
+
+断言一律基于**服务端返回的 coord_map**：那才是"哪一行落在哪个坐标"的真值。
+前端 state 看不见坐标漂移，所以不能作为断言依据。
+"""
+import pytest
+
+from helpers import (
+    activate_row, cell_value, delete_row_via_api, insert_row_via_api, open_workbook,
+    preview, reason_text, reload_workbook, row_of_record, rows_sorted,
+)
+
+SHEET = "表三甲"
+
+
+@pytest.fixture
+def workbook(page, frontend_url):
+    open_workbook(page, frontend_url)
+    return page
+
+
+def test_smoke_preview_and_selection(workbook, api):
+    """基建冒烟：网格能加载、facade 常驻、选区与 coord_map 对得上。"""
+    data = preview(api)
+    assert SHEET in data["coord_map"], "表三甲应在 coord_map 里（session 13 有 19 行）"
+
+    rows = rows_sorted(data["coord_map"], SHEET)
+    assert rows, "表三甲不应为空"
+
+    anchor_row = rows[0]
+    activate_row(workbook, SHEET, anchor_row)
+    # 选中数据行后：删除按钮应可用 ⇒ 原因文案为空
+    assert reason_text(workbook) == ""
+    # 且这一行确实是数据行（coord_map 里有 record_id）
+    assert data["coord_map"][SHEET][str(anchor_row)]["record_id"] is not None
+    assert workbook.page_errors == []
+```
+
+- [ ] **Step 5: 跑冒烟（**首次跑会拉起隔离前后端，可能要 1–3 分钟**）**
+
+Run:
+```bash
+cd /home/clawhelper/telechat-latest/quota/e2e && timeout 600 python3 -m pytest test_row_ops.py::test_smoke_preview_and_selection -q
+```
+Expected: `1 passed`
+
+⚠️ 若报"服务未在 120s 内就绪"，去探因（别把超时当通过）：
+- 隔离后端：手动用同样方式起一次看日志——
+  `cd quota/backend && DATA_DIR=/tmp/probe-data V=1 ./.venv/bin/python -m uvicorn app.main:app --port 8011`
+- 隔离前端：`cd quota/frontend && VITE_API_TARGET=http://127.0.0.1:8011 npx vite --port 5175 --strictPort`
+
+- [ ] **Step 6: 建 `run_e2e.sh` 与 `README.md`**
+
+Create `quota/e2e/run_e2e.sh`：
+
+```bash
+#!/usr/bin/env bash
+# 一键跑前端 E2E。等价于 `python3 -m pytest -q`，只是先做可用性自检。
+set -euo pipefail
+cd "$(dirname "$0")"
+
+echo "== 依赖自检（必须是系统 python3，不是 backend/.venv）=="
+python3 - <<'PY'
+import importlib.metadata as m
+import sys
+
+print("python", sys.version.split()[0])
+for pkg in ("pytest", "playwright", "PyJWT"):
+    try:
+        print(f"  {pkg} {m.version(pkg)}")
+    except Exception:
+        print(f"  {pkg} 缺失！")
+PY
+
+echo "== 真实数据源自检（隔离后端会把它复制到 tmp）=="
+if [ ! -f ../data/quota.db ]; then
+  echo "缺少 ../data/quota.db"; exit 1
+fi
+ls -l ../data/quota.db
+
+exec python3 -m pytest -q "$@"
+```
+
+Run:
+```bash
+chmod +x /home/clawhelper/telechat-latest/quota/e2e/run_e2e.sh
+```
+
+Create `quota/e2e/README.md`：
+
+```markdown
+# 前端 E2E（Playwright + pytest）
+
+## 怎么跑
+
+```bash
+cd quota/e2e && ./run_e2e.sh              # 全部
+cd quota/e2e && ./run_e2e.sh -k delete    # 单条
+cd quota/e2e && ./run_e2e.sh -x           # 遇到第一条失败就停
+```
+
+首次运行会自动拉起**隔离的**前后端（端口随机），整套约 1–3 分钟。
+
+## 为什么是隔离的
+
+行操作会**真的写库**（插入 / 删除 / 重排）。直接连日常的 8000/5173 会让用例在
+**真实数据**上增删行。所以：
+
+1. `data/quota.db` 被**复制**到 pytest 临时目录，隔离后端通过 `DATA_DIR` 指向副本 ——
+   **原库全程只读**，跑完 tmp 自动清理。
+2. 🔴 隔离**只能靠 `DATA_DIR`**：`app/config.py` 里 `DATABASE_URL` 是由 `DATA_DIR`
+   派生的常量，运行时设 `DATABASE_URL` 环境变量**完全无效**。
+3. 前端也另起一个 vite，靠 `VITE_API_TARGET` 把 `/api` 代理指到隔离后端。
+
+用例因此可以在副本里"插入 → 断言 → 删除"自由折腾，也允许留下残留（反正在副本里）。
+
+## 依赖
+
+用**系统 python3**（3.10）：它有 `pytest` 与 `playwright`。
+`backend/.venv` 里**没有** playwright，不要用它跑 E2E。
+本项目刻意**不引入任何新的 Node 依赖**，也没有 pytest-playwright，
+所以 `conftest.py` 里自己写了 `pw` / `browser` fixture。
+
+## 登录态是怎么来的
+
+`conftest.py` 用 PyJWT 按后端同构的 payload 签一个 token（`username` 声明即可，
+`get_current_user` 按 username 查用户），再由 `add_init_script` 在页面脚本执行前写进
+`localStorage`。这样不依赖密码，也不需要 `/auth/login`。
+
+## 与"临时 /tmp 脚本"的区别
+
+以前的验收靠 `/tmp/*.py` 临时脚本，改一次行为就要重写一遍，而且**不留回归保护**
+（离开拦截已改四轮、缺陷全是漏测产物）。本目录把它们固化成可重复执行的用例。
+
+窗口钩子 `window.__univerAPI` 由 `frontend/src/lib/univer/setup.js` 在 DEV 下**常驻**提供
+（spec §8.3 / D11）—— 不再需要临时挂载，也就不会忘记还原。
+```
+
+- [ ] **Step 7: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest && git add quota/e2e && git commit -m "test(e2e): 前端 E2E 基建（隔离前后端 + DATA_DIR 副本库 + 登录态）与冒烟用例"
+```
+
+---
+
+## Task 8: E2E 场景补全
+
+**Files:**
+- Modify: `quota/e2e/test_row_ops.py`
+- Create: `quota/e2e/test_edit_guards.py`
+
+- [ ] **Step 1: 补行操作场景（插入 / 删除 / 上移 / 下移）**
+
+在 `quota/e2e/test_row_ops.py` 末尾追加：
+
+```python
+def test_insert_quota_row_lands_right_after_anchor(workbook, api):
+    """走完整 UI：选中中间一行 → 添加定额 → 新行必须紧跟在锚点之后。"""
+    before = preview(api)
+    rows = rows_sorted(before["coord_map"], SHEET)
+    assert len(rows) >= 3, "表三甲行数不足以区分「插到锚点后」与「插到末尾」"
+    anchor_row = rows[1]
+    anchor_id = before["coord_map"][SHEET][str(anchor_row)]["record_id"]
+    before_ids = {e["record_id"] for e in before["coord_map"][SHEET].values()}
+
+    activate_row(workbook, SHEET, anchor_row)
+    workbook.get_by_role("button", name="添加定额").click()
+    workbook.get_by_placeholder("输入项目名称或定额编号，如 母线 / TSY3-031").fill("TSY3-031")
+    workbook.get_by_role("button", name="搜索").click()
+    workbook.get_by_text("TSY3-031", exact=True).first.click()
+    workbook.get_by_role("button", name="插入到选中行之后").click()
+    workbook.get_by_text("已插入").wait_for(timeout=60_000)
+
+    after = preview(api)
+    new_ids = {e["record_id"] for e in after["coord_map"][SHEET].values()} - before_ids
+    assert len(new_ids) == 1, f"应恰好新增 1 行，实际 {len(new_ids)}"
+    new_id = new_ids.pop()
+
+    # ① 锚点行没动 ② 新行紧邻其后 ③ 新行的定额编号确实落在它的行号上
+    assert row_of_record(after["coord_map"], SHEET, anchor_id) == anchor_row
+    assert row_of_record(after["coord_map"], SHEET, new_id) == anchor_row + 1
+    assert cell_value(workbook, SHEET, f"B{anchor_row + 1}") == "TSY3-031"
+
+    delete_row_via_api(api, SHEET, new_id)  # 清理，保证用例可重复执行
+
+
+def test_delete_row_removes_only_target(workbook, api, frontend_url):
+    anchor_row = rows_sorted(preview(api)["coord_map"], SHEET)[1]
+    anchor_id = preview(api)["coord_map"][SHEET][str(anchor_row)]["record_id"]
+
+    before_ids = {e["record_id"] for e in preview(api)["coord_map"][SHEET].values()}
+    seeded = insert_row_via_api(api, SHEET, anchor_id, quota_no="TSY3-032")
+    new_ids = {e["record_id"] for e in seeded["coord_map"][SHEET].values()} - before_ids
+    assert len(new_ids) == 1, f"插入应恰好新增 1 行，实际 {len(new_ids)}"
+    target_id = new_ids.pop()
+    target_row = row_of_record(seeded["coord_map"], SHEET, target_id)
+
+    # 页面里的快照是插入**之前**的 ⇒ 必须先刷新，否则按旧 coord_map 定位会删错行
+    reload_workbook(workbook, frontend_url)
+    activate_row(workbook, SHEET, target_row)
+    workbook.get_by_role("button", name="删除行").click()
+    workbook.get_by_text("已删除").wait_for(timeout=60_000)
+
+    final = preview(api)
+    assert row_of_record(final["coord_map"], SHEET, target_id) is None, "目标行应已消失"
+    assert row_of_record(final["coord_map"], SHEET, anchor_id) == anchor_row, "锚点行不该动"
+
+
+def test_move_up_swaps_two_rows(workbook, api, frontend_url):
+    anchor_row = rows_sorted(preview(api)["coord_map"], SHEET)[1]
+    anchor_id = preview(api)["coord_map"][SHEET][str(anchor_row)]["record_id"]
+
+    before_ids = {e["record_id"] for e in preview(api)["coord_map"][SHEET].values()}
+    seeded = insert_row_via_api(api, SHEET, anchor_id, quota_no="TSY3-032")
+    new_ids = {e["record_id"] for e in seeded["coord_map"][SHEET].values()} - before_ids
+    assert len(new_ids) == 1
+    new_id = new_ids.pop()
+    new_row = row_of_record(seeded["coord_map"], SHEET, new_id)
+    assert new_row == anchor_row + 1
+
+    reload_workbook(workbook, frontend_url)   # 同上：不刷新就会移错行
+    activate_row(workbook, SHEET, new_row)
+    workbook.get_by_role("button", name="上移").click()
+    workbook.get_by_text("已调整顺序").wait_for(timeout=60_000)
+
+    after = preview(api)
+    assert row_of_record(after["coord_map"], SHEET, new_id) == anchor_row
+    assert row_of_record(after["coord_map"], SHEET, anchor_id) == anchor_row + 1
+
+    delete_row_via_api(api, SHEET, new_id)    # 清理，顺序随之恢复
+
+
+def test_move_at_first_row_is_idempotent(workbook, api):
+    """首行上移不是错误：服务端幂等返回（applied），页面不报错、顺序不变。"""
+    rows = rows_sorted(preview(api)["coord_map"], SHEET)
+    first_row = rows[0]
+    first_id = preview(api)["coord_map"][SHEET][str(first_row)]["record_id"]
+
+    activate_row(workbook, SHEET, first_row)
+    workbook.get_by_role("button", name="上移").click()
+    workbook.wait_for_timeout(5000)
+
+    after = preview(api)
+    assert row_of_record(after["coord_map"], SHEET, first_id) == first_row
+    assert workbook.page_errors == []
+```
+
+⚠️ **"用 API 造完数据必须 `reload_workbook`"是本文件最容易写错的一处**：页面里的 `snapshot` / `coord_map` 是加载那一刻的快照，API 插入的新行**不在**里面。而操作条是拿页面里的 `coord_map[sheet][行号]` 去查 `record_id` 的 —— 不刷新就点删除，删掉的是**旧的那个 record**。这类错误在断言里表现为"目标行消失了"，但其实是删错了行，**必须靠 `reload_workbook` 从根上避免**（两条用例都已加上）。
+
+⚠️ 用例用 `delete_row_via_api` 收尾做清理，是为了让整套用例**可重复执行**（副本库，清理只是让下次跑时基线一致）。删得不干净不会影响真实数据，只会让"No.1 用例看到 No.0 的残留"——所以清理写在不依赖顺序的位置（用例末尾）。
+
+- [ ] **Step 2: 补编辑守卫场景**
+
+Create `quota/e2e/test_edit_guards.py`：
+
+```python
+"""编辑守卫 E2E：脏数据拦截 / 放弃修改还原 / 离开拦截（含 C1 回归）。
+
+这些行为此前只靠 /tmp 临时脚本验证过（离开拦截已改四轮，缺陷全是漏测产物），
+本文件把它们固化成回归保护。**全部不写库**。
+"""
+import pytest
+
+from helpers import (
+    activate_row, cell_value, open_workbook, preview, reason_text, rows_sorted,
+    wait_cell_value,
+)
+
+SHEET = "表三甲"
+CONFIRM_TEXT = "有未保存的修改，确定离开吗？"
+DIRTY_REASON = "有未保存的修改，请先保存或放弃"
+
+
+@pytest.fixture
+def workbook(page, frontend_url):
+    open_workbook(page, frontend_url)
+    return page
+
+
+def _editable_cell(api):
+    """找一个当前可编辑的格（用 editable 白名单，别猜列）。"""
+    data = preview(api)
+    rows = rows_sorted(data["coord_map"], SHEET)
+    for row in rows:
+        cols = data["editable"][SHEET][str(row)]
+        for col in cols:
+            if col in ("D", "E"):   # 单位 / 数量一类的可直接填的列
+                return row, col
+    raise AssertionError("表三甲里找不到可编辑的 D/E 列单元格")
+
+
+def _type_into(page, sheet, row, col, text):
+    """真实用户路径：选中格 → 输入 → 回车（走 set-range-values 命令链）。"""
+    activate_row(page, sheet, row)
+    page.evaluate(
+        "(a1) => window.__univerAPI.getActiveWorkbook().getActiveSheet().getRange(a1).activate()",
+        f"{col}{row}",
+    )
+    page.keyboard.press("Delete")
+    page.keyboard.type(text)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(800)
+
+
+def test_dirty_blocks_row_ops(workbook, api):
+    row, col = _editable_cell(api)
+    _type_into(workbook, SHEET, row, col, "123")
+
+    # 保存按钮上的计数是"脏数据确实被采集到"的证据
+    workbook.get_by_text("保存修改（1）").wait_for(timeout=30_000)
+    assert reason_text(workbook) == DIRTY_REASON
+
+    for label in ("删除行", "上移", "下移"):
+        assert workbook.get_by_role("button", name=label).is_disabled(), f"{label} 应被脏数据禁用"
+    assert workbook.get_by_role("button", name="添加定额").is_disabled()
+
+    # 直接点（绕过 disabled）也必须被拦：按钮 disabled 时 Playwright 点不动，
+    # 所以这里用 force 点击验证 handleRowOp 自己的脏数据守卫也在
+    workbook.get_by_role("button", name="删除行").click(force=True, timeout=5_000)
+    workbook.get_by_text(DIRTY_REASON).wait_for(timeout=10_000)
+
+
+def test_discard_restores_grid(workbook, api):
+    """放弃修改后网格必须还原（d9565e0 的行为，此前无回归保护）。"""
+    row, col = _editable_cell(api)
+    original = cell_value(workbook, SHEET, f"{col}{row}")
+
+    _type_into(workbook, SHEET, row, col, "999")
+    workbook.get_by_text("保存修改（1）").wait_for(timeout=30_000)
+    assert cell_value(workbook, SHEET, f"{col}{row}") == 999
+
+    workbook.get_by_role("button", name="放弃修改").click()
+    # 重建实例是异步的，等它把值渲染回原值
+    wait_cell_value(workbook, SHEET, f"{col}{row}", original, timeout=60_000)
+    workbook.get_by_text("保存修改（0）").wait_for(timeout=30_000)
+    assert workbook.page_errors == []
+
+
+def test_leave_guard_pushstate_navigation(workbook, api):
+    """网内导航（点「返回预算表编辑器」）→ 必须弹确认；取消则留在本页。"""
+    dialogs = []
+    workbook.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+
+    row, col = _editable_cell(api)
+    _type_into(workbook, SHEET, row, col, "7")
+    workbook.get_by_text("保存修改（1）").wait_for(timeout=30_000)
+
+    workbook.get_by_role("button", name="返回预算表编辑器").click()
+    workbook.wait_for_timeout(1500)
+    assert dialogs and dialogs[0] == CONFIRM_TEXT, f"应弹确认，实际 {dialogs}"
+    assert "/workbook" in workbook.url, "取消后必须留在预览页"
+
+
+def test_leave_guard_popstate_back_button(workbook, api):
+    """浏览器后退键 → 必须弹确认（哨兵条目机制）。"""
+    dialogs = []
+    workbook.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+
+    row, col = _editable_cell(api)
+    _type_into(workbook, SHEET, row, col, "8")
+    workbook.get_by_text("保存修改（1）").wait_for(timeout=30_000)
+
+    workbook.go_back()
+    workbook.wait_for_timeout(2000)
+    assert dialogs and dialogs[0] == CONFIRM_TEXT, f"应弹确认，实际 {dialogs}"
+
+
+def test_c1_sentinel_still_guards_after_discard(page, frontend_url, api):
+    """C1 回归：干净时后退一次 → 再编辑 → 后退**必须**仍弹确认。
+
+    以前写错去重判据（「这个 URL 上压过哨兵」而不是「当前条目是哨兵」）时，
+    这条路径会连确认弹窗都不弹、脏数据静默丢失（commit a135c97 修的正是它）。
+    """
+    open_workbook(page, frontend_url)
+    dialogs = []
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+
+    row, col = _editable_cell(api)
+
+    # ① 编辑 → 有脏数据（此时会压哨兵）
+    _type_into(page, SHEET, row, col, "11")
+    page.get_by_text("保存修改（1）").wait_for(timeout=30_000)
+
+    # ② 放弃修改 → 脏数据归零（哨兵条目留在历史里，History API 删不掉）
+    page.get_by_role("button", name="放弃修改").click()
+    page.get_by_text("保存修改（0）").wait_for(timeout=30_000)
+    wait_cell_value(page, SHEET, f"{col}{row}", cell_value(page, SHEET, f"{col}{row}"))
+
+    # ③ 干净状态下按一次后退（无弹窗，落在哨兵下面那条同 URL 条目上）
+    page.go_back()
+    page.wait_for_timeout(2000)
+
+    # ④ 再编辑 → 必须重新确认"当前条目不是哨兵"并压一条新的
+    dialogs.clear()
+    _type_into(page, SHEET, row, col, "12")
+    page.get_by_text("保存修改（1）").wait_for(timeout=30_000)
+
+    # ⑤ 后退必须弹确认 —— C1 就是在这里静默丢数据的
+    page.go_back()
+    page.wait_for_timeout(2000)
+    assert CONFIRM_TEXT in dialogs, f"C1 回归：后退必须弹确认，实际 {dialogs}"
+```
+
+⚠️ 三个**执行时必须现场核实、按实际改**的点（不是可选）：
+1. `_editable_cell` 里挑的列字母（`D`/`E`）要对照 `editable[SHEET]` 的真实内容确认；如果这些列在当前 session 不可编辑，就换一个**确实在 `editable` 里**的列，别硬编码。
+2. `get_by_text("保存修改（1）")` 依赖按钮文案里的**全角括号**，与 `BudgetWorkbook.jsx:530` 的 `保存修改（{dirtyCount}）` 一致；若文案改了要同步。
+3. `_type_into` 用键盘输入来产生脏数据。**若 `page.keyboard.type` 没有让计数变成 1**（例如焦点不在 canvas 上），改用点击 canvas 定位后输入，或改用 facade 的 `setValue` —— 但用 `setValue` 前**必须确认它确实走 `sheet.command.set-range-values` 命令链**（否则脏数据采集不到，用例会变成恒真的假绿灯）。
+
+- [ ] **Step 3: 跑全部 E2E**
+
+Run:
+```bash
+cd /home/clawhelper/telechat-latest/quota/e2e && ./run_e2e.sh -q
+```
+Expected: 全部 `passed`（首次约 2–5 分钟，含两次服务冷启动）
+
+若某条失败：**先判断是用例写错了还是产品缺陷**，两者都要如实报告，不要为了让用例变绿而放宽断言（"断言写松"正是本项目已复现过的假绿灯来源）。
+
+- [ ] **Step 4: 确认原库没被动过**
+
+Run:
+```bash
+cd /home/clawhelper/telechat-latest && git status --porcelain && ls -l --time-style=full-iso quota/data/quota.db
+```
+Expected: 只有 ` M quota/data/quota.db`；且该文件的 mtime **早于**本次 E2E 开始时间（说明 E2E 只写了副本）。
+
+- [ ] **Step 5: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest && git add quota/e2e/test_row_ops.py quota/e2e/test_edit_guards.py && git commit -m "test(e2e): 行操作/脏数据拦截/放弃修改还原/离开拦截三路径+C1 回归 场景入库"
+```
+
+---
+
+## Self-Review（写完后按 spec 逐项核对的结果）
+
+**1. Spec 覆盖**
+
+| spec 条目 | 落在哪个 Task |
+|---|---|
+§7 各表插入语义（含 §7.1 跨段 / §7.2 继承大类） | Task 6（前端分流）+ 计划 1（服务端语义） |
+§8.1 操作条 | Task 4（按钮/禁用/供货类型）+ Task 5/6（插入分流） |
+§8.2 脏数据拦截 | Task 4 Step 2（`handleRowOp` 的守卫）+ Task 8（用例钉住） |
+§8.3 E2E 可观测性（D11 常驻 DEV-only 钩子） | Task 1 |
+§9 错误处理（400 文案） | Task 2（`parseRowOpError` + `ERR_TEXT`）+ Task 4 Step 2（`message.error`） |
+§10.2 E2E 五个必覆盖场景 | Task 7（基建）+ Task 8（五个场景全在） |
+§11 第 5 项（读选区） | **T0 已完成**（结论写在本计划 §0.2） |
+§12 D1–D12 | 见下"决策对照" |
+§13 风险表 | "E2E 依赖 DEV 钩子"→ Task 1；"选区 API 不可用"→ §0.2 已实测可用；"客户端陈旧快照"→ Task 2 的 `unknown_record` 文案 |
+§15 T0–T5 | T0=§0.2（已完成）、T3/T4=Task 3–6、T5=Task 7–8 |
+
+**决策对照**：D1（网格外）= 全篇前提；D2（服务端执行+整体替换）= Task 4 `handleRowOp`；D3（record_id 定位）= Task 2 `rowEntryOf`；D4（服务端带出）= Task 5/6 不预解析；D5/D9/D10 = 计划 1；D6（主材按供货段）= Task 4 的供货类型 + Task 6 验证；D7（设备继承大类）= Task 4 的 `SHEETS_REQUIRING_ANCHOR` + Task 6；D8（脏数据拦截）= Task 4；D11 = Task 1；D12（不删编辑器）**本计划全篇没有触碰 `BudgetEditorPage`**。
+
+**2. 占位符扫描**：全文没有 TBD / "类似 Task N" / "加上适当错误处理" 之类。每个改代码的步骤都给了**完整代码**。两处"现场核实"（Task 8 Step 2 末的三点、Task 7 Step 5 的探因命令）都给出了**确定的判据与替代做法**，不是待填空白。
+
+**3. 命名一致性核对**
+
+- `rowEntryOf` / `hasAnyRow` / `parseRowOpError` / `buildInsertPayload` / `ADD_LABELS` / `SUPPLY_TYPES` / `ROW_OP_SHEETS` / `QUOTA_SHEETS` / `SHEETS_REQUIRING_ANCHOR` / `ERR_TEXT` —— 定义在 Task 2，使用在 Task 4/5/6，名字逐字一致
+- `PreviewRowToolbar` 的 props（`sheetName/selectedRow/coordMap/dirtyCount/saving/supplyType/onSupplyTypeChange/onOp/onAdd`）—— 定义在 Task 4 Step 1，传入在 Task 4 Step 2，一致
+- `QuotaPickerModal` 的 props（`open/budgetType/submitting/onCancel/onPick`）与 `WorkItemPickerModal`（`open/submitting/onCancel/onPick`）—— 定义与传入一致
+- `handlePickQuota` / `handleAdd` / `handleRowOp` / `anchorIdOf` —— 定义在 Task 5，Task 6 复用，未改名
+- E2E：`preview` / `row_of_record` / `rows_sorted` / `open_workbook` / `activate_row` / `cell_value` / `wait_cell_value` / `reason_text` / `insert_row_via_api` / `delete_row_via_api` / `reload_workbook` —— 全部在 `helpers.py` 里定义（Task 7 Step 3），Task 8 的 import 与用法一致
+
+**4. 已知缺口（如实记录，不在本计划范围）**
+
+- spec §10.1 第 11 项「溢出不回归」（往表四设备大类五插一行后验算小计公式）—— 属**后端**覆盖范围，计划 1 未做、本计划也不做；但 Task 6 的手动验证会往设备表插行（大类三已溢出，必然走 `insert_rows`），可作为一次人工观察。**是否补成后端 pytest 由用户决定。**
+- 后端遗留 **I-3**（`/tmp/q13_e2e.py` 真实数据 E2E 未入库、"五张表真实坐标"无自动化护栏）与 **M4**（`test_preview_rows_api.py` 1823 行模板收敛）—— 本计划的 E2E **部分**覆盖了 I-3 的意图（真实数据坐标），但那是在副本库上、且只覆盖会话 13；是否把 I-3 彻底核销仍是独立决定。
+- spec §11 第 1–4 项（数据验证是否 mock / 右键菜单 / 编辑态事件 / 格内浮层）—— 属第二版，本计划不做。
+
