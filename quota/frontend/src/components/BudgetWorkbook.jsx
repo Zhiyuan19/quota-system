@@ -493,6 +493,8 @@ const BudgetWorkbook = ({ sessionId }) => {
         });
       };
 
+      // 这里有两类选区信号，各自覆盖的路径不同：手势类（onSelectionChange / 切表）与
+      // 命令类（下面的 set-selections），任一条失效都不会让另一些路径跟着失效。
       disposables = [
         univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, handler(false)),
         univerAPI.addEvent(univerAPI.Event.CommandExecuted, handler(true)),
@@ -507,6 +509,14 @@ const BudgetWorkbook = ({ sessionId }) => {
         // 选区变化订阅挂在 FWorkbook 上（不是 FWorksheet），实际是 selectionMoveEnd$。
         // 用可选链保护：拿不到就不订阅，操作条退化为"选中行未知"（按钮禁用），不报错。
         univerAPI.getActiveWorkbook?.()?.onSelectionChange?.(() => readSelection()),
+        // 追加的选区刷新信号：命令 `sheet.operation.set-selections` 在**程序化**
+        // `FRange.activate()` 与真实鼠标点击时都会派发，而 `onSelectionChange`
+        // （底层 selectionMoveEnd$）**只响应真实用户手势**（Task 3 的对照实验证伪了
+        // T0 的"程序化 activate 会触发"）。没有它时，E2E 用 facade 设选区后操作条不会刷新。
+        // 仍走延后一拍：命令派发期间选区可能还没落到 service 上。
+        univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
+          if (event?.id === 'sheet.operation.set-selections') readSelectionDeferred();
+        }),
       ].filter(Boolean);
 
       // 初始状态也要有值，否则用户不改选区就点按钮时，操作条会以为自己没有选中行。
