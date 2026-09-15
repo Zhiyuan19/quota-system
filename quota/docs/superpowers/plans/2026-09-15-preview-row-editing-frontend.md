@@ -311,6 +311,10 @@ Expected: FAIL —— `Cannot find module .../src/lib/preview/rowOps.js`
 
 - [ ] **Step 2: 建 `rowOps.js`**
 
+> 🔴 **本节下面的代码是初稿，不是最终实现。** 经两阶段审查后有 6 处实质修改（含两处 Important：
+> `parseRowOpError` 的优先级会吞掉后端刻意透传的成因、以及 `/preview/save` 形态给出「未知错误」）。
+> **最终以 `quota/frontend/src/lib/preview/rowOps.js` 为准**，差异清单见文末「落地记录 · Task 2」。
+
 Create `quota/frontend/src/lib/preview/rowOps.js`：
 
 ```js
@@ -2192,4 +2196,36 @@ let devExposedAPI = null;
 - **`BudgetWorkbook.jsx` 的 `cancelled` 分支**（执行者顺带报的既有瑕疵）：`createUniverInstance` 后立刻 `disposeUniver`，DEV 指针会被删又建。**推理上不可达** —— 该 effect body 全同步（`createUniverInstance` 是同步函数），cleanup 不可能在 body 中途运行。**不处理**，仅记录。
 - **Task 7 必须写明**（审查 Minor-7）：E2E 启动器要注明**必须跑 dev server**（`vite preview` 是生产构建、`import.meta.env.DEV` 为 false、钩子不存在，届时表现为超时而非明确报错）；并给 `wait_for_function("!!window.__univerAPI")` 加清晰的失败文案。**已写入下方 Task 7 的补充要求。**
 - 执行者报告有两处失真（不影响代码，记录以备参考）：称工作区只剩 `quota.db` 一个 ` M`（实际当时还有本计划文档的 ` M`，那是**我（编排者）**改的）；称 `vite.config.js` 新增 3 行（实际 4 行，含一个空行）。
+
+## 落地记录 · Task 2（`b152c49` → `992df6f`）
+
+**状态**：DONE → 两阶段审查（spec ✅ / 代码质量 Approved with minor issues）→ 修复后收口
+
+**改动**：新建 `quota/frontend/src/lib/preview/rowOps.js`（约 153 行，零 import）+ `quota/frontend/src/lib/api/preview.js` 追加 `rowOp()`。
+
+### 🔴 本节代码与初稿有实质差异 —— 以文件为准
+
+**本计划的 Task 2 Step 2 代码块是初稿，已不是最终实现。** 最终以
+`quota/frontend/src/lib/preview/rowOps.js` 为准，差异（均为审查意见）：
+
+1. **`parseRowOpError` 的两处优先级修正（Important，都真实影响用户看到的文案）**
+   - **I-1**：初稿的 `ERR_TEXT[code] || r.detail || …` 让 `ERR_TEXT` 优先，而 `ERR_TEXT.workload_unresolved = '解析不出该集成内容的单位工日'` **恰恰是后端 commit `e5e4bac` 刻意废掉的固定文案**（后端改为**透传 `hit.message`**，用来区分「无匹配」与「**多命中需消歧**」，见 `agent.py:1094-1097`）⇒ **前端在展示层把已修复的问题复活了**。修法：该 code 让 `r.detail` 优先，`ERR_TEXT` 仅作回落。
+   - **I-2**：`/preview/save` 的 `rejected[]` **只有 `reason`、没有 `code`**（`preview_edit.py:266-316`），而后端在 `rejected` 之外附了一句**字符串** `detail`（`agent.py:1344`）。初稿在 `rejected` 非空时把这句话丢弃 ⇒ 界面显示「未知错误；未知错误」。修法：抽出 `summary`（字符串 detail）并在"条目认不出信息"时兜底。**对 `/preview/rows` 零影响**（那里 `detail` 是对象，`summary` 恒为空串）。
+2. **`codes` 的注释写明不对称**：`/preview/save` 用 `reason` ⇒ 该路径 `codes` 恒为空，**调用方不能用它分支**。
+3. **零 import 从"现状描述"升级为"不变量 + lint 护栏"**：
+   `/* eslint no-restricted-imports: ["error", { "patterns": ["react", "antd", "axios", "@univerjs/*"] }] */`
+   —— 前端没有测试框架，这些断言的唯一执行手段是裸 node；一旦这里 import 了东西（哪怕一行 antd `message`），断言静默失效而没人发现。执行者做了**两向对照**验证护栏真的会拦（加 `import { message } from 'antd'` → 报 `no-restricted-imports`，还原后 exit=0）。
+4. **`rowEntryOf` 用 `??` 而非 `||`**（条目若为 falsy 的 `0`/`''` 不该被换成 null），并删掉冗余的 `String()`。
+5. **`SUPPLY_TYPES` 明确为"刻意重复"**：与 `EditableMaterialTable.jsx:8` 逐字重复是**决定**，不是疏漏 —— 结构化编辑器按 D12 最终退场，反向 import 会制造注定要拆的依赖。
+6. **`buildInsertPayload`**：表四设备改显式分支；尾行兜住"未知 sheet"并注明由服务端 `unknown_sheet` 拒绝（**刻意不 throw**，保持本文件无异常路径）；JSDoc 补"`extra` 缺字段 ⇒ 键被 JSON 丢弃 ⇒ 服务端 `missing_*` 400，属安全失败"。
+
+### 被证伪的一条审查结论（记录下来，避免后人再传播）
+
+spec 审查者认为 `rowEntryOf` "只认字符串键，Python 侧构造的字典会全 `null`"（O2）。代码质量审查者**实测证伪**：JS 的成员访问本身就把下标强制转字符串，`{20: x}` 与 `{'20': x}` 是同一属性 ⇒ `rowEntryOf({'表三甲': {20: {…}}}, '表三甲', 19)` **命中**。真正会失效的是 `Map`，而 `coordMap` 全仓库只有两个赋值点（`BudgetWorkbook.jsx:221` / `:494`）且**都来自 HTTP JSON** ⇒ 该失败模式在本代码库不可达。**结论：不修。**
+
+### 值得后续 Task 沿用的做法
+
+- 纯函数层用**裸 node + `assert`** 做 TDD 与回归（本项目前端无测试框架、且 spec 禁止引入新 Node 依赖）：`node --input-type=module -e "…"` 或落 `/tmp/*.mjs`。
+- 审查者用"**加一行临时 import 看 lint 是否报错 → 还原 → 再跑一次确认 exit=0**"的两向对照来证明护栏有效 —— 这是验证"某种保护真的在起作用"的通用范式。
+- 4 处后端源码行号引用（`agent.py:731-737`、`budget_workbook.py:280`、`preview_rows.py:36-46`、`EditableMaterialTable.jsx:8`）经审查者抽查**全部属实**。
 
