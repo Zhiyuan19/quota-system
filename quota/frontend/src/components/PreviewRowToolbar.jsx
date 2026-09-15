@@ -14,7 +14,7 @@ import {
 } from '@ant-design/icons';
 import {
   ROW_OP_SHEETS, ADD_LABELS, SUPPLY_TYPES, SHEETS_REQUIRING_ANCHOR,
-  rowEntryOf, hasAnyRow,
+  rowEntryOf, hasAnyRecord,
 } from '../lib/preview/rowOps';
 
 const { Text } = Typography;
@@ -33,11 +33,12 @@ const PreviewRowToolbar = ({
 
   // 能不能插入 / 能不能删改，判据不同（§0.5 决策 A）：
   //   删、移：必须有锚点行
-  //   插入：有锚点最好；该表一行都没有时也允许（无锚点 = 插到最前 / 该段段首），
+  //   插入：有锚点最好；该表没有**真记录**（`record_id` 非 null 的条目）时也允许
+  //         无锚点插入（`after_record_id: null` = 插到最前 / 该段段首），
   //         但表四设备例外 —— 它的新行必须继承锚点大类，无锚点必被后端 400 拒。
-  const anyRow = hasAnyRow(coordMap, sheetName);
+  const anyRecord = hasAnyRecord(coordMap, sheetName);
   const needsAnchor = SHEETS_REQUIRING_ANCHOR.includes(sheetName);
-  const canInsert = supported && !busy && !dirty && (hasAnchor || (!anyRow && !needsAnchor));
+  const canInsert = supported && !busy && !dirty && (hasAnchor || (!anyRecord && !needsAnchor));
 
   // 禁用原因：优先级 忙 > 脏数据 > 不支持 > 锚点/空表规则。常显在右侧，不用 Tooltip
   //（antd 的 disabled 按钮吞掉 hover，Tooltip 会不弹；E2E 也要断言这段文案）。

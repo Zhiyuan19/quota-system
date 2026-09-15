@@ -63,6 +63,9 @@ export const ERR_TEXT = {
  *
  * `row0based` 是 Univer 的 0 基行号（T0 实测 `A20` → 19），
  * 而 coord_map 的键是 openpyxl 的 1 基行号字符串 ⇒ 这里 +1 是**唯一**一处换算。
+ *
+ * ⚠️ `record_id` 为 `null` 的预填显示行会返回 `{record_id: null, cols}`，调用方用
+ * `?? null` / `Number.isInteger` 判"不是可操作行"（判据见 `hasAnyRecord`）。
  */
 export const rowEntryOf = (coordMap, sheetName, row0based) => {
   if (!sheetName || !Number.isInteger(row0based)) return null;
@@ -72,15 +75,18 @@ export const rowEntryOf = (coordMap, sheetName, row0based) => {
 };
 
 /**
- * 该表在当前快照里有没有数据行。
+ * 该表有没有**真正的 DB 记录**（即存在 `record_id` 为整数的条目）。
  *
- * 用途很关键：`coord_map` 只登记**有数据行**的表（budget_workbook.py:280 会把空表
- * 整键删掉），所以「拿不到 coord_map[sheet]」= 这张表一行都没有。
- * 此时必须允许"无锚点插入"，否则集成工作量细表（session 13 里正是 0 行）
- * 永远插不进第一行 —— 详见本计划 §0.5 决策 A。
+ * ⚠️ 不要用"`coord_map` 有没有键"当判据：`coord_map` 里会有 **`record_id: null` 的
+ * 预填显示行** —— session 13 的集成工作量细表在 DB 里是 0 行，但它的 `coord_map`
+ * 有 10 行且 `record_id` 全为 `null`（生成器派生的展示行，见 budget_workbook.py
+ * 的预填登记）。用"有键"当判据会让细表的插入**被永久禁用**。
+ *
+ * 用途：决定"无锚点插入"是否可用（本计划 §0.5 决策 A）——
+ * 该表没有真记录时允许 `after_record_id: null`（插到最前 / 该段段首）。
  */
-export const hasAnyRow = (coordMap, sheetName) => (
-  Object.keys(coordMap?.[sheetName] || {}).length > 0
+export const hasAnyRecord = (coordMap, sheetName) => (
+  Object.values(coordMap?.[sheetName] || {}).some((entry) => Number.isInteger(entry?.record_id))
 );
 
 /**
