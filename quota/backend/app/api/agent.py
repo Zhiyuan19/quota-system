@@ -765,8 +765,11 @@ async def _bulk_upsert_sheet(db: AsyncSession, session_id: int, user: User,
                 supply_type=r.supply_type or "甲供材料",
                 material_category=r.material_category or "其他",
                 remark=r.remark or "",
-                sort_order=r.sort_order or 0,
-            ) for r in rows
+                # 载荷顺序 = 落行顺序，显式写死。
+                # 不用 r.sort_order：legacy 行是 0，原样落库会留下 0 与间隔序号，
+                # 而读序是 (sort_order, id) —— 0 会被顶到段首，"插到第 N 行"也随之失去定义。
+                sort_order=i + 1,
+            ) for i, r in enumerate(rows)
         ])
         _detach(db, rows)
         await bm_api.bulk_upsert_materials(session_id, request, user, db)
@@ -787,8 +790,9 @@ async def _bulk_upsert_sheet(db: AsyncSession, session_id: int, user: User,
                 category_group=r.category_group or "",
                 equipment_category=r.equipment_category or "",
                 remark=r.remark or "",
-                sort_order=r.sort_order or 0,
-            ) for r in rows
+                # 同表四主材：按载荷顺序归一，不携带旧值
+                sort_order=i + 1,
+            ) for i, r in enumerate(rows)
         ])
         _detach(db, rows)
         await bq_api.bulk_upsert_equipment(session_id, request, user, db)
@@ -797,7 +801,8 @@ async def _bulk_upsert_sheet(db: AsyncSession, session_id: int, user: User,
     if sheet == "集成工作量细表":
         request = iw_api.BulkUpsertRequest(entries=[
             iw_api.IntegrationWorkloadBulkItem(
-                sort_order=r.sort_order or 0,
+                # 同表四主材：按载荷顺序归一，不携带旧值
+                sort_order=i + 1,
                 device_name=r.device_name or "",
                 work_item=r.work_item or "",
                 attr=r.attr or "",
@@ -805,7 +810,7 @@ async def _bulk_upsert_sheet(db: AsyncSession, session_id: int, user: User,
                 quantity=r.quantity or 0,
                 unit_days=r.unit_days or 0,
                 total_days=r.total_days or 0,
-            ) for r in rows
+            ) for i, r in enumerate(rows)
         ])
         _detach(db, rows)
         await iw_api.bulk_upsert_workload(session_id, request, user, db)
@@ -830,7 +835,11 @@ async def _bulk_upsert_sheet(db: AsyncSession, session_id: int, user: User,
             machine_name=r.machine_name or "",
             machine_qty_per_unit=r.machine_qty_per_unit or 0,
             machine_unit_price=r.machine_unit_price or 0,
-        ) for r in rows
+            # 显式写死而非依赖端点兜底：该分支原先不传 sort_order、靠端点 `i + 1` 兜底，
+            # 而另外三个 *BulkItem 的兜底是 0 基的 `i` —— 四处约定本就不一致，
+            # 这里统一成 1 起始，不再依赖各端点各自的兜底值。
+            sort_order=i + 1,
+        ) for i, r in enumerate(rows)
     ])
     _detach(db, rows)
     await be_api.bulk_upsert(session_id, request, user, db)
