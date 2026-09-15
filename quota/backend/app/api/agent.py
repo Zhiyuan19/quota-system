@@ -1028,6 +1028,21 @@ def _make_new_row(session_id: int, sheet: str, fields: dict):
             equipment_category=fields.get("equipment_category", ""),
             remark=fields.get("remark", ""),
         )
+    if sheet == "集成工作量细表":
+        from app.models import IntegrationWorkloadEntry
+
+        return IntegrationWorkloadEntry(
+            agent_session_id=session_id,
+            device_name=fields.get("device_name", ""),
+            work_item=fields.get("work_item", ""),
+            attr=fields.get("attr", ""),
+            unit=fields.get("unit", ""),
+            quantity=0,
+            unit_days=fields.get("unit_days", 0),
+            total_days=0,
+        )
+    # 防御性分支：五张表全部有分支后**不可达**（`unknown_sheet` 守卫已挡掉其它值），
+    # 与 `_resolve_new_fields` 末尾同名 code 的说明一致 —— 保留以备将来漏配分支。
     raise HTTPException(400, detail={"rejected": [
         {"code": "insert_not_supported_yet", "sheet": sheet}]})
 
@@ -1062,6 +1077,92 @@ async def _quota_fields_or_400(db: AsyncSession, quota_no: str) -> dict:
         "skilled_days": row.skilled_labor_days or 0,
         "unskilled_days": row.unskilled_labor_days or 0,
     }
+
+
+async def _resolve_workload_or_400(db: AsyncSession, work_item: str,
+                                   attr: str) -> tuple[str, float]:
+    """按 work_item + attr 解析出（单位, 单位定额值）。解析不出 → 400 `workload_unresolved`。
+
+    **复用集成细表自己的解析实现**（`integration_workload.resolve_workload_entry`）——
+    该表的"属性系数"（新增/利旧搬迁/扩容/现网调测）语义只应有**一处**定义，另写一套必然漂移。
+    该实现**不猜**：命中多行且无法消歧时同样视为解析失败（宁可 400 也不静默取第一行）。
+    """
+    from app.api.integration_workload import resolve_workload_entry
+
+    hit = await resolve_workload_entry(db, work_item, attr)
+    if not hit.ok:
+        raise HTTPException(400, detail={"rejected": [
+            {"code": "workload_unresolved", "work_item": work_item,
+             "detail": f"{work_item}/{attr} 解析不出单位工日"}]})
+    return hit.unit or "", hit.unit_days or 0
+
+
+async def _resolve_new_fields(db: AsyncSession, req: "PreviewRowRequest",
+                              grouped: dict) -> dict:
+    """解析 `insert` 新行的"自动带出 / 继承"字段（纯提取 M-5：原先内联在端点里的 if/elif 链）。
+
+    非 `insert` 操作返回空 dict（原先由端点的 `if req.op == "insert"` 守卫表达）。
+    表三甲/三丙 靠参照库带出；表四主材 靠请求的分段；表四设备 靠**继承锚点行**；
+    集成工作量细表 靠**该表自己的 resolve** 解析"单位工日"。
+    """
+    if req.op != "insert":
+        return {}
+
+    if req.sheet in ("表三甲", "表三丙"):
+        if not req.quota_no:
+            raise HTTPException(400, detail={"rejected": [
+                {"code": "missing_quota_no", "sheet": req.sheet}]})
+        return await _quota_fields_or_400(db, req.quota_no)
+
+    if req.sheet == "表四主材":
+        if not req.supply_type:
+            raise HTTPException(400, detail={"rejected": [
+                {"code": "missing_supply_type", "sheet": req.sheet}]})
+        return {
+            "material_name": "", "material_spec": "", "unit": "",
+            "supply_type": req.supply_type,
+            # 与编辑器新建行一致的默认值（分类默认"其他"）
+            "material_category": "其他", "remark": "",
+        }
+
+    if req.sheet == "表四设备":
+        # 新行必须继承锚点行的大类（spec §7.2）。锚点不存在 → unknown_record；
+        # 锚点存在但没大类 → unknown_category（**不猜**，宁可 400）。
+        anchor = (grouped[req.sheet].get(req.after_record_id)
+                  if req.after_record_id is not None else None)
+        if anchor is None and req.after_record_id is not None:
+            raise HTTPException(400, detail={"rejected": [
+                {"code": "unknown_record", "sheet": req.sheet}]})
+        # anchor 是 BudgetEquipmentEntry 映射实例，字段必然存在 —— 直接取即可
+        cat = (anchor.equipment_category or "") if anchor else ""
+        if not cat:
+            raise HTTPException(400, detail={"rejected": [
+                {"code": "unknown_category", "sheet": req.sheet,
+                 "detail": "锚点行没有大类，无法继承"}]})
+        return {
+            "equipment_name": "", "equipment_spec": "", "unit": "",
+            "material_code": "", "needs_installation": True,
+            "category_group": anchor.category_group or "",
+            "equipment_category": cat, "remark": "",
+        }
+
+    if req.sheet == "集成工作量细表":
+        if not req.work_item:
+            raise HTTPException(400, detail={"rejected": [
+                {"code": "missing_work_item", "sheet": req.sheet}]})
+        unit, unit_days = await _resolve_workload_or_400(
+            db, req.work_item, req.attr or "")
+        return {
+            "device_name": "", "work_item": req.work_item,
+            "attr": req.attr or "", "unit": unit,
+            "unit_days": unit_days, "total_days": 0,
+        }
+
+    # 防御性分支：`unknown_sheet` 守卫已保证 `req.sheet` ∈ 五张表（全部有分支），
+    # Task 10 落地细表 insert 后此分支**不可达**。保留而不删：将来 `_preview_rows_by_sheet`
+    # 新增一张表却忘了在此配分支时，它仍是一处显式 400，而不是静默走空 `new_fields`。
+    raise HTTPException(400, detail={"rejected": [
+        {"code": "insert_not_supported_yet", "sheet": req.sheet}]})
 
 
 @router.post("/sessions/{session_id}/preview/rows")
@@ -1114,53 +1215,8 @@ async def preview_row_op(
         for r in current
     ]
 
-    # ── 新行字段：按 sheet 决定 ──
-    # 表三甲/三丙 靠参照库带出；表四主材 靠请求的分段；表四设备 靠**继承锚点行**。
-    # 集成工作量细表的 insert 不在这里 —— 它需要复用自己的 /resolve 解析"单位工日"，
-    # 机制与前三张表不同，留给后续任务（此处落到 `insert_not_supported_yet`）。
-    new_fields: dict = {}
-    if req.op == "insert":
-        if req.sheet in ("表三甲", "表三丙"):
-            if not req.quota_no:
-                raise HTTPException(400, detail={"rejected": [
-                    {"code": "missing_quota_no", "sheet": req.sheet}]})
-            new_fields = await _quota_fields_or_400(db, req.quota_no)
-
-        elif req.sheet == "表四主材":
-            if not req.supply_type:
-                raise HTTPException(400, detail={"rejected": [
-                    {"code": "missing_supply_type", "sheet": req.sheet}]})
-            new_fields = {
-                "material_name": "", "material_spec": "", "unit": "",
-                "supply_type": req.supply_type,
-                # 与编辑器新建行一致的默认值（分类默认"其他"）
-                "material_category": "其他", "remark": "",
-            }
-
-        elif req.sheet == "表四设备":
-            # 新行必须继承锚点行的大类（spec §7.2）。锚点不存在 → unknown_record；
-            # 锚点存在但没大类 → unknown_category（**不猜**，宁可 400）。
-            anchor = (grouped[req.sheet].get(req.after_record_id)
-                      if req.after_record_id is not None else None)
-            if anchor is None and req.after_record_id is not None:
-                raise HTTPException(400, detail={"rejected": [
-                    {"code": "unknown_record", "sheet": req.sheet}]})
-            # anchor 是 BudgetEquipmentEntry 映射实例，字段必然存在 —— 直接取即可
-            cat = (anchor.equipment_category or "") if anchor else ""
-            if not cat:
-                raise HTTPException(400, detail={"rejected": [
-                    {"code": "unknown_category", "sheet": req.sheet,
-                     "detail": "锚点行没有大类，无法继承"}]})
-            new_fields = {
-                "equipment_name": "", "equipment_spec": "", "unit": "",
-                "material_code": "", "needs_installation": True,
-                "category_group": anchor.category_group or "",
-                "equipment_category": cat, "remark": "",
-            }
-
-        else:
-            raise HTTPException(400, detail={"rejected": [
-                {"code": "insert_not_supported_yet", "sheet": req.sheet}]})
+    # ── 新行字段：按 sheet 决定（纯提取 M-5，逻辑见 `_resolve_new_fields`）──
+    new_fields = await _resolve_new_fields(db, req, grouped)
 
     # delete / move 都靠 record_id 定位。缺它时不该落到 plan_row_op 里被误报成
     # "记录不存在"（`_find_index(work, None)` → unknown_record），而是明确的参数缺失。

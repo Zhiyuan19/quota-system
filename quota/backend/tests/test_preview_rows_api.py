@@ -70,6 +70,10 @@ MAT_COLS = ("material_name", "unit", "quantity", "supply_type",
             "material_category", "remark", "sort_order")
 EQ_COLS = ("equipment_name", "unit", "quantity", "equipment_category",
            "category_group", "sort_order")
+# 表三甲/三丙（BudgetEntry）列清单。Task 10 起"DB 未变"断言一律走 `_sheet_snapshot`
+# （按被操作的表取快照），不再用只覆盖 BudgetEntry 的 `_budget_fingerprint`。
+BE_COLS = ("quota_no", "quota_name", "unit", "quantity", "skilled_days",
+           "unskilled_days", "budget_type", "sort_order")
 
 
 async def _save_and_read_back(model, name_attr, sheet, build_rows, project):
@@ -1619,3 +1623,201 @@ async def _insert_equipment_unknown_anchor():
         assert await _sheet_snapshot(db, BudgetEquipmentEntry, EQ_COLS, sess.id) == [
             ("EQ-唯一", "台", 1, "一", "", 1)], \
             "被 400 拒绝的 insert 却改了 DB（或种子行被写坏）"
+
+
+# ── Task 10：集成工作量细表 insert + 拒绝路径与 DB 不变性 ───────────────────────
+# 细表新行的"单位工日"必须由**该表自己的**参照库解析带出（属性系数语义只应有一处定义）。
+# 业务键取全局唯一（模块 docstring），查行一律带 agent_session_id 限定。
+
+
+def test_insert_workload_row_resolves_unit_days():
+    """在锚点行之后插入细表新行，`unit` / `unit_days` 由集成定额库解析带出。"""
+    asyncio.run(_insert_workload_resolves())
+
+
+async def _insert_workload_resolves():
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import IntegrationWorkQuota, IntegrationWorkloadEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "细表插行")
+        db.add_all([
+            # 可解析的集成定额：新增系数 1.0 × 基准 2.5 ⇒ 单位工日 2.5。
+            # work_item 取全局唯一值（本文件及其它测试文件均无同名行 ⇒ /resolve 唯一命中）。
+            IntegrationWorkQuota(stage="实施", category="硬件设备类",
+                                 item_name="交换机集成", grade="", unit="台",
+                                 work_item="调测交换机", base_days=2.5,
+                                 attr_new=1.0, rule_notes="", source_doc=""),
+            IntegrationWorkloadEntry(agent_session_id=sess.id, sort_order=1,
+                                     device_name="设备1", work_item="已有项",
+                                     attr="新增", unit="台", quantity=1,
+                                     unit_days=1.0, total_days=1.0),
+        ])
+        await db.commit()
+        anchor = (await db.execute(
+            select(IntegrationWorkloadEntry)
+            .where(IntegrationWorkloadEntry.agent_session_id == sess.id)
+        )).scalars().one()
+
+        out = await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="insert", sheet="集成工作量细表",
+                                  after_record_id=anchor.id,
+                                  work_item="调测交换机", attr="新增"),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        assert out["applied"] is True
+        assert out["snapshot"]["sheetOrder"], "响应必须带完整 snapshot"
+        assert "集成工作量细表" in out["coord_map"]
+
+        rows = (await db.execute(
+            select(IntegrationWorkloadEntry)
+            .where(IntegrationWorkloadEntry.agent_session_id == sess.id)
+            .order_by(IntegrationWorkloadEntry.sort_order)
+        )).scalars().all()
+        assert len(rows) == 2
+        # ↓ 序列连续（Task 6 起 `_bulk_upsert_sheet` 硬写 `i + 1`，恒真，保留只为钉住后置条件）
+        assert [r.sort_order for r in rows] == [1, 2]
+        # ↓ 判别断言：新行的业务字段
+        assert rows[1].work_item == "调测交换机"
+        assert rows[1].attr == "新增"
+        assert rows[1].unit == "台", "单位也应由参照库带出"
+        assert rows[1].unit_days == 2.5, "单位工日应由参照库解析带出"
+        assert rows[1].quantity == 0, "新行必须是空的，数量等用户填"
+        # ↓ 既有锚点行一字未动（整表删光重插最易写坏）
+        assert (rows[0].device_name, rows[0].unit_days) == ("设备1", 1.0), \
+            "插行不得改动既有行"
+
+
+def test_unknown_record_is_400_and_db_unchanged():
+    """`delete` 的 `record_id` 不存在 → 400 `unknown_record`，且 DB 一字未动。"""
+    asyncio.run(_unknown_record_400())
+
+
+async def _unknown_record_400():
+    import app.models  # noqa: F401
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "未知记录")
+        db.add(BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                           quota_no="UR-1", quota_name="甲", unit="项",
+                           quantity=1, sort_order=1))
+        await db.commit()
+
+        # 复用 `_sheet_snapshot`（按被操作的表取全字段快照）：`_budget_fingerprint` 只查
+        # `BudgetEntry`，在只有细表行的 session 上会 `[] == []` **恒真**、零判别力（Task 9 审查 I-1）。
+        before = await _sheet_snapshot(db, BudgetEntry, BE_COLS, sess.id)
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="delete", sheet="表三甲",
+                                      record_id=99999999),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "unknown_record"
+        # 右侧写死了种子行 ⇒ 非恒真（被多插一行或被写坏都会红）。
+        assert await _sheet_snapshot(db, BudgetEntry, BE_COLS, sess.id) == before == [
+            ("UR-1", "甲", "项", 1, 0, 0, "construction", 1)], \
+            "被 400 拒绝的 delete 却改了 DB（或种子行被写坏）"
+
+
+def test_unknown_quota_no_is_400():
+    """表三甲 `insert` 的 `quota_no` 在参照库查不到 → 400 `quota_not_found`。"""
+    asyncio.run(_unknown_quota_400())
+
+
+async def _unknown_quota_400():
+    import app.models  # noqa: F401
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "无定额")
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="insert", sheet="表三甲",
+                                      after_record_id=None, quota_no="NOPE-999"),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "quota_not_found"
+
+
+def test_unknown_sheet_is_400():
+    """`sheet` 不在五张表内 → 400 `unknown_sheet`。"""
+    asyncio.run(_unknown_sheet_400())
+
+
+async def _unknown_sheet_400():
+    import app.models  # noqa: F401
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "无此表")
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="delete", sheet="表五", record_id=1),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "unknown_sheet"
+
+
+# ── 跨 Task 待办核销（Task 6 登记 / Task 8 复核）：`list_workload` 预填分支 0 基序号 ──
+
+
+def test_workload_prefill_sort_order_is_one_based():
+    """`list_workload` 的**无录入预填分支**此前返回 0 基 `sort_order=i`，与本项目
+    "1 起始"约定不符（该分支只在内存拼装、不落库）。本用例把它钉成 1 起始。"""
+    asyncio.run(_workload_prefill_one_based())
+
+
+async def _workload_prefill_one_based():
+    import app.models  # noqa: F401
+    from app.agent.models import AgentSession
+    from app.api.integration_workload import list_workload
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        # 该 session 没有任何细表 DB 行 ⇒ 走内存预填分支（`prefill_workload_entries`）。
+        # equipment_type 取未映射值（optical_module）⇒ 不需要任何集成定额种子行也能出预填行。
+        sess = AgentSession(
+            user_id=1, project_name="预填序号", file_path="",
+            equipment_confirmed=[
+                {"name": "预填A", "equipment_type": "optical_module",
+                 "include_in_budget": True, "quantity": 1, "unit": "个"},
+                {"name": "预填B", "equipment_type": "optical_module",
+                 "include_in_budget": True, "quantity": 1, "unit": "个"},
+            ])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+
+        out = await list_workload(sess.id, type("U", (), {"id": 1})(), db)
+        # 前置：确实走了预填分支且顺序＝设备顺序（否则下面的序号断言退化）
+        assert [r.device_name for r in out] == ["预填A", "预填B"], \
+            "用例自身退化：预填分支未产出 2 行"
+        assert [r.sort_order for r in out] == [1, 2], \
+            "预填分支的 sort_order 必须 1 起始（此前是 0 基 i）"

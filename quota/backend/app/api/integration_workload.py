@@ -101,6 +101,7 @@ class ResolveOut(BaseModel):
     base_days: Optional[float] = None
     coef: Optional[float] = None
     unit_days: Optional[float] = None
+    unit: Optional[str] = None          # 命中行的单位（Task 10：供细表 insert 带出）
     message: Optional[str] = None
 
 
@@ -222,12 +223,13 @@ async def list_workload(
         return [_to_out(r) for r in rows]
 
     # 无录入 → 从会话设备清单预填（不写库）
+    # `sort_order` 归一为 1 起始（与全项目约定一致；此前是 0 基 `i`）。
     entries = await prefill_workload_entries(db, session_id)
     return [
         IntegrationWorkloadOut(
             id=0,
             agent_session_id=session_id,
-            sort_order=i,
+            sort_order=i + 1,
             device_name=e["device_name"],
             work_item=e["work_item"],
             attr=e["attr"],
@@ -311,19 +313,22 @@ async def workload_options(
 # ──────────────────────
 # 系数解析
 # ──────────────────────
-@router.get("/resolve", response_model=ResolveOut)
-async def resolve_workload(
-    work_item: str = Query(..., description="集成内容（库表 work_item）"),
-    attr: str = Query(..., description="属性（新增/利旧搬迁/扩容/现网调测）"),
-    item_name: Optional[str] = Query(None, description="可选消歧：库表 item_name，当同一 work_item 有多行时按 (work_item, item_name) 精确匹配"),
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
+async def resolve_workload_entry(
+    db: AsyncSession,
+    work_item: str,
+    attr: str,
+    item_name: Optional[str] = None,
+) -> ResolveOut:
     """按 work_item + attr 查集成定额，返回单位定额值 = base_days * 系数。
 
     attr 到系数列的映射：
       新增→attr_new / 利旧搬迁→attr_reloc / 扩容→attr_expand / 现网调测→attr_online
-    无匹配行或对应系数为空时返回 {ok: false}。
+    无匹配行、对应系数为空、base_days 缺失时返回 {ok: false}；
+    **同一 work_item 命中多行且未传 item_name 时也返回 {ok: false}**（不猜，附 message）。
+
+    ⚠️ **唯一实现处**（Task 10 从 `/resolve` 端点内联逻辑提取）：`/resolve` 端点与
+    `agent.py::_resolve_workload_or_400`（细表 insert 带出单位工日）共用它 ——
+    该表的"属性系数"语义只应有这一处定义，另写一套必然漂移。
     """
     col = ATTR_COLUMN_MAP.get(attr)
     if not col:
@@ -351,6 +356,17 @@ async def resolve_workload(
     if row.base_days is None:
         return ResolveOut(ok=False)
 
-    base_days = row.base_days
-    unit_days = round(base_days * coef, 2)
-    return ResolveOut(ok=True, base_days=base_days, coef=coef, unit_days=unit_days)
+    return ResolveOut(ok=True, base_days=row.base_days, coef=coef,
+                      unit_days=round(row.base_days * coef, 2), unit=row.unit or "")
+
+
+@router.get("/resolve", response_model=ResolveOut)
+async def resolve_workload(
+    work_item: str = Query(..., description="集成内容（库表 work_item）"),
+    attr: str = Query(..., description="属性（新增/利旧搬迁/扩容/现网调测）"),
+    item_name: Optional[str] = Query(None, description="可选消歧：库表 item_name，当同一 work_item 有多行时按 (work_item, item_name) 精确匹配"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """GET 包装：解析逻辑见 `resolve_workload_entry`（唯一实现处）。"""
+    return await resolve_workload_entry(db, work_item, attr, item_name)
