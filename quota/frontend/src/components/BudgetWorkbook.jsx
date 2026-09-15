@@ -32,7 +32,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Spin, Alert, Button, Space, Typography, message } from 'antd';
 import { createUniverInstance, disposeUniver } from '../lib/univer/setup';
-import { getPreview, savePreview } from '../lib/api/preview';
+import { getPreview, savePreview, rowOp } from '../lib/api/preview';
+import PreviewRowToolbar from './PreviewRowToolbar';
+import { parseRowOpError } from '../lib/preview/rowOps';
 
 const { Text } = Typography;
 
@@ -213,13 +215,15 @@ const BudgetWorkbook = ({ sessionId }) => {
    *
    * ⚠️ 行号必须在这里用 facade **现读**，不能取 `onSelectionChange` 的回调参数：
    * 那个回调给的是裸 `IRange[]`（元素是 `constructor.name === 'Object'` 的普通对象、
-   * **没有 `getRow()`**），且**不带 sheet 维度**（T0 实测，见本计划 §0.2）。
+   * **没有 `getRow()`**），元素的 `sheetId`/`unitId` 依路径而异（鼠标点击带、方向键不带；
+   * 且它是 id 不是表名，而 `coord_map` 按表名索引 ⇒ 必须用 `getActiveSheet().getSheetName()` 现读）。
    * 回调只当"选区可能变了"的信号。
    *
-   * `selection` 的值由 Task 4 的行操作条消费；本 Task 只负责跟踪，故此刻是"有意的未使用"。
+   * 值由行操作条（PreviewRowToolbar）消费：它据此解析出操作行的 record_id。
    */
-  // eslint-disable-next-line no-unused-vars -- Task 4 的行操作条消费后删除本指令
   const [selection, setSelection] = useState({ sheetName: null, row: null });
+  /** 表四主材的插入供货类型（默认甲供，spec §7.1） */
+  const [supplyType, setSupplyType] = useState('甲供材料');
 
   useEffect(() => {
     let cancelled = false;
@@ -573,6 +577,48 @@ const BudgetWorkbook = ({ sessionId }) => {
     }
   };
 
+  /**
+   * 执行行操作：服务端整体重建 + 客户端整体替换（spec §12 D2）。
+   *
+   * `sheet` 在这里统一补上：操作条只发 `{op, record_id, direction}`（它不该知道表名），
+   * 而 `PreviewRowRequest.sheet` 是**必填**，漏了会直接 422。
+   * 对话框路径（Task 5/6）给的 payload 已经自带 sheet，此处不覆盖它。
+   *
+   * 成功时**只有** setSnapshot/editable/coordMap 三步：snapshot 换新对象会让下面
+   * 那个依赖 [snapshot, editable, coordMap, renderKey] 的 effect 重新跑一遍，
+   * 从而重建 Univer 实例 —— 与「放弃修改」走的是同一条重建路径，不需要额外递增 renderKey。
+   */
+  const handleRowOp = async (payload) => {
+    if (savingRef.current) return;
+    if (hasDirty) {
+      // spec §12 D8：脏数据时**前端拦截，不自动保存**
+      message.warning('有未保存的修改，请先保存或放弃');
+      return;
+    }
+    const body = { ...payload, sheet: payload.sheet || selection.sheetName };
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const data = await rowOp(sessionId, body);
+      setDirty(new Map());
+      if (data.snapshot) setSnapshot(data.snapshot);
+      setEditable(data.editable || {});
+      setCoordMap(data.coord_map || {});
+      // 行操作后工作簿整体重建 ⇒ 旧的"选中行 ↔ record_id"对应关系已失效。
+      // 立刻把选区置空，让操作条在本帧就禁用；新实例就绪后的延后读会给出真实选区。
+      // 不置空的话，会出现"coordMap 已是新的、selection 还是旧的"的窗口 ——
+      // 那期间点删除会按新坐标表取到**相邻行的 record_id**（数据丢失级）。
+      setSelection({ sheetName: null, row: null });
+      message.success({ delete: '已删除', move: '已调整顺序', insert: '已插入' }[body.op] || '已完成');
+    } catch (e) {
+      console.error('[BudgetWorkbook] 行操作失败:', e);
+      message.error(parseRowOpError(e).text);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
   const handleDiscard = () => {
     setDirty(new Map());
     setRenderKey((k) => k + 1);
@@ -584,24 +630,35 @@ const BudgetWorkbook = ({ sessionId }) => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingBottom: 8 }}>
-        <Button
-          type="primary"
-          size="small"
-          loading={saving}
-          disabled={saving || dirtyCount === 0}
-          onClick={handleSave}
-        >
-          保存修改（{dirtyCount}）
-        </Button>
-        <Button size="small" disabled={saving || dirtyCount === 0} onClick={handleDiscard}>
-          放弃修改
-        </Button>
-        <Space size={4}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingBottom: 8 }}>
+        <Space size={12} wrap>
+          <Button
+            type="primary"
+            size="small"
+            loading={saving}
+            disabled={saving || dirtyCount === 0}
+            onClick={handleSave}
+          >
+            保存修改（{dirtyCount}）
+          </Button>
+          <Button size="small" disabled={saving || dirtyCount === 0} onClick={handleDiscard}>
+            放弃修改
+          </Button>
           <Text type="secondary" style={{ fontSize: 12 }}>
             灰色底纹为只读区域（公式列 / 序号列等），不可编辑
           </Text>
         </Space>
+        <PreviewRowToolbar
+          sheetName={selection.sheetName}
+          selectedRow={selection.row}
+          coordMap={coordMap}
+          dirtyCount={dirtyCount}
+          saving={saving}
+          supplyType={supplyType}
+          onSupplyTypeChange={setSupplyType}
+          onOp={handleRowOp}
+          onAdd={() => {}}
+        />
       </div>
       <div style={{ position: 'relative', flex: 1, minHeight: 400 }}>
         {loading && (
