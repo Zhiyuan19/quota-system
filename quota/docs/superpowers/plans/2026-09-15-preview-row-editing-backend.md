@@ -1,0 +1,2122 @@
+# 在线预览行级编辑 · 计划 1（后端）实施计划
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 让后端支持「在预览坐标下对五张预算表做行级操作（插入 / 删除 / 调序）」并返回重建后的新快照，为前端操作条提供完整能力。
+
+**Architecture:** 行操作**不进 Univer**，而是走「服务端算出新的行列表 → 走既有唯一写入路径 bulk-upsert 落库 → 重新 `build_budget_workbook` → 返回新 `snapshot + coord_map`」。客户端只做「整体替换」，因此坐标漂移对前端完全透明。为此先把 `budget_entries` 的顺序从「靠 `id` 副产物」改为显式 `sort_order`。
+
+**Tech Stack:** Python 3.11 / FastAPI / SQLAlchemy(async) / SQLite / openpyxl / pytest
+
+**设计依据：** `docs/superpowers/specs/2026-09-15-preview-row-editing-design.md`（commit `6a80f84`）
+
+---
+
+## Scope Check（为什么拆成两个计划）
+
+spec §15 分 T0–T5，其中：
+
+| 计划 | 覆盖 | 产出（可独立验证的软件） |
+|---|---|---|
+**计划 1（本文件）** | T1（数据层）+ T2（行操作端点） | 后端行操作能力 —— 用 pytest + 真实 HTTP 请求即可完整验证 |
+**计划 2（另写）** | T0（选区 facade 验证）+ T3（操作条）+ T4（五表打通）+ T5（E2E 入库） | 用户可见的功能 —— 依赖本计划产出的端点契约 |
+
+**为什么拆**：两者可独立交付、独立验证；且计划 2 的 T0 是一个**尚未验证的 Univer facade 能力**，其结果可能反过来影响交互设计 —— 与后端解耦可避免后端工作被前端不确定性阻塞。
+
+---
+
+## File Structure
+
+| 文件 | 动作 | 职责 |
+|---|---|---|
+`backend/app/models/__init__.py` | Modify (~:271) | `BudgetEntry` 新增 `sort_order` 列 |
+`backend/app/database.py` | Modify（`_migrate` 内，~:108 之后） | `budget_entries.sort_order` 的 ALTER + 回填；新增可单测的 `_backfill_budget_entry_sort_order()` |
+`backend/app/services/budget_workbook.py` | Modify (:59) | 读序改为 `(budget_type, sort_order, id)` |
+`backend/app/api/budget_entries.py` | Modify (:95-111, :202, :415-432) | `BudgetEntryBulkItem` 加 `sort_order`；写库落 `sort_order`；`quota-search` 补定额编号匹配 |
+`backend/app/api/budget_materials.py` | Modify (:242) | D2：`else i` → `is not None` |
+`backend/app/api/budget_equipment.py` | Modify (:221) | D2 同上 |
+`backend/app/api/integration_workload.py` | Modify (:264) | D2 同上 |
+`backend/app/services/preview_rows.py` | **Create** | 行操作**纯函数**层：校验、定位、算出新行列表、重排序号、分段语义 |
+`backend/app/api/agent.py` | Modify（`/preview/save` 之后） | 新增 `POST /sessions/{id}/preview/rows` |
+`backend/tests/test_budget_entry_sort_order.py` | **Create** | Task 1/2/3 的测试 |
+`backend/tests/test_quota_search_by_no.py` | **Create** | Task 4 的测试 |
+`backend/tests/test_preview_rows.py` | **Create** | Task 5 的纯函数测试 |
+`backend/tests/test_preview_rows_api.py` | **Create** | Task 6/7/8/9 的端点测试 |
+
+**分解理由**：`preview_rows.py` 与既有的 `preview_edit.py`（`/preview/save` 的校验与写回计划层）**对称** —— 都是「纯逻辑层 + 薄端点」。这样行操作的语义（尤其分段与继承大类）可脱离 HTTP 与 DB 单测，端点只负责鉴权、查参照库、落库、重建。
+
+---
+
+## 已核实的现状事实（写任务时依赖，**不要重新调查**）
+
+| 事实 | 依据 |
+|---|---|
+`BudgetEntry` 用 `Column(...)` 风格声明 | `app/models/__init__.py:253-272` |
+`BudgetEntryBulkItem` **没有** `sort_order` 字段 | `app/api/budget_entries.py:95-111` |
+bulk-upsert 构造 `BudgetEntry(...)` 时**不写** `sort_order` | `app/api/budget_entries.py:415-432` |
+另三张表的 bulk-upsert 用 `sort_order=ent.sort_order if ent.sort_order else i`（**D2**） | `budget_materials.py:242`、`budget_equipment.py:221`、`integration_workload.py:264` |
+`quota-search` 只 `LIKE` `name`（**D1**） | `budget_entries.py:202`，docstring 在 `:192` |
+`build_budget_workbook` 读 `budget_entries` 用 `order_by(budget_type, id)` | `services/budget_workbook.py:59` |
+项目**没有 alembic 目录**，迁移靠 `init_db()` 内的 `_migrate()` 手写 SQLite DDL | `app/database.py:26-233` |
+测试用 `tests/conftest.py` 隔离 `DATA_DIR` 到临时目录 | `tests/conftest.py:9-10` |
+测试风格：单次 `asyncio.run` + `await init_db()` + `async_session()` | `tests/test_coord_map.py:69-125` |
+`_bulk_upsert_sheet` 是唯一写入路径，内部复用四个 bulk-upsert 端点函数 | `app/api/agent.py:738-792` |
+
+**测试命令（务必用这个）**：
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q
+```
+基线：**71 passed**。系统 `python3` 缺依赖，**不要用**。
+
+---
+
+## Task 1: `BudgetEntry.sort_order` 字段 + 迁移回填
+
+**Files:**
+- Modify: `backend/app/models/__init__.py:271-272`
+- Modify: `backend/app/database.py`（`_migrate` 的 `if "budget_entries" in tables:` 块内）
+- Test: `backend/tests/test_budget_entry_sort_order.py`
+
+- [ ] **Step 1: 写失败测试**
+
+创建 `backend/tests/test_budget_entry_sort_order.py`：
+
+```python
+"""budget_entries.sort_order 的迁移回填与读序测试。
+
+为什么需要显式 sort_order：原先表三甲/三丙的顺序靠 id 表达，而 id 是
+「每次整表保存按请求顺序重插」的副产物 —— 一旦换写入路径、或想支持
+"用户手动指定位置"，顺序就无处存放。本测试钉住两件事：
+1) 迁移回填按 (agent_session_id, budget_type) 分组、id 升序、1 起始；
+2) 读取顺序以 sort_order 为准（而非 id）。
+"""
+import asyncio
+import sqlite3
+
+
+def _fresh_conn():
+    """建一张只有必要列的 budget_entries，供回填函数直接测试。"""
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        "CREATE TABLE budget_entries ("
+        "id INTEGER PRIMARY KEY,"
+        "agent_session_id INTEGER,"
+        "budget_type VARCHAR(16),"
+        "sort_order INTEGER DEFAULT 0"
+        ")"
+    )
+    return conn
+
+
+def test_backfill_is_one_based_per_group():
+    from app.database import _backfill_budget_entry_sort_order
+
+    conn = _fresh_conn()
+    rows = [
+        (1, 7, "construction"),   # session 7 施工 → 第 1 条
+        (2, 7, "instrument"),     # session 7 仪表 → 第 1 条
+        (3, 7, "construction"),   # session 7 施工 → 第 2 条
+        (4, 8, "construction"),   # session 8 施工 → 第 1 条
+        (5, 7, "construction"),   # session 7 施工 → 第 3 条
+    ]
+    conn.executemany(
+        "INSERT INTO budget_entries (id, agent_session_id, budget_type) VALUES (?, ?, ?)",
+        rows,
+    )
+    changed = _backfill_budget_entry_sort_order(conn)
+    got = dict(conn.execute("SELECT id, sort_order FROM budget_entries").fetchall())
+    assert changed == 5
+    assert got == {1: 1, 2: 1, 3: 2, 4: 1, 5: 3}
+    conn.close()
+
+
+def test_backfill_handles_null_session_id():
+    """旧数据可能没有 agent_session_id；NULL 必须归为同一组，而不是各自成组。"""
+    from app.database import _backfill_budget_entry_sort_order
+
+    conn = _fresh_conn()
+    conn.executemany(
+        "INSERT INTO budget_entries (id, agent_session_id, budget_type) VALUES (?, ?, ?)",
+        [(10, None, "construction"), (11, None, "construction")],
+    )
+    _backfill_budget_entry_sort_order(conn)
+    got = dict(conn.execute("SELECT id, sort_order FROM budget_entries").fetchall())
+    assert got == {10: 1, 11: 2}
+    conn.close()
+
+
+def test_migration_creates_column_and_is_idempotent():
+    """init_db 跑两次不应报错，且列确实存在。"""
+    asyncio.run(_migration_twice())
+
+
+async def _migration_twice():
+    from sqlalchemy import text
+    from app.database import engine, init_db
+
+    await init_db()
+    await init_db()
+    async with engine.begin() as conn:
+        cols = [r[1] for r in (await conn.execute(
+            text("PRAGMA table_info(budget_entries)")
+        )).fetchall()]
+    assert "sort_order" in cols
+```
+
+- [ ] **Step 2: 运行测试确认失败**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_budget_entry_sort_order.py -q 2>&1 | tail -8
+```
+Expected: FAIL — `ImportError: cannot import name '_backfill_budget_entry_sort_order'`
+
+- [ ] **Step 3: 模型加字段**
+
+`backend/app/models/__init__.py`，在 `item_match_id`（`:272`）**之前**插入：
+
+```python
+    # 显式行顺序（1 起始）。空表/未迁移时回填为按 id 的序号。
+    # 为什么不能用 id 表达顺序：整表保存是「删光重插」，id 每次都会换。
+    # 约定从 1 起始：0 是这些列的历史默认值，用作"未设置"哨兵。
+    sort_order = Column(Integer, default=0, nullable=False, index=True)
+```
+
+- [ ] **Step 4: 加回填函数**
+
+`backend/app/database.py`，在 `init_db()` **之前**新增模块级函数：
+
+```python
+def _backfill_budget_entry_sort_order(conn) -> int:
+    """按 (agent_session_id, budget_type) 分组、id 升序，把 sort_order 回填成 1 起始序号。
+
+    为什么用相关子查询而不是 UPDATE...FROM：SQLite 的 UPDATE...FROM 需要 3.33+，
+    相关子查询在更老版本也成立；这里数据量是单表千行级，代价可接受。
+    为什么用 `IS` 而不是 `=`：NULL session_id 归到同一组（`= NULL` 恒为假会把它们各自成组）。
+
+    返回受影响行数（供日志与测试断言用）。
+    """
+    cur = conn.execute(text(
+        "UPDATE budget_entries AS b SET sort_order = ("
+        "  SELECT COUNT(*) FROM budget_entries AS x"
+        "  WHERE x.agent_session_id IS b.agent_session_id"
+        "    AND x.budget_type IS b.budget_type"
+        "    AND x.id <= b.id"
+        ")"
+    ))
+    return cur.rowcount or 0
+```
+
+> `conn` 是 `run_sync` 提供的**同步** `Connection`，`conn.execute(text(...))` 与既有 `_migrate` 写法一致。
+
+- [ ] **Step 5: 在 `_migrate` 里加 ALTER + 回填**
+
+`backend/app/database.py`，在 `if "budget_entries" in tables:` 块内、机器明细列循环（约 `:102-108`）**之后**追加：
+
+```python
+                # budget_entries 增加 sort_order（显式行顺序，1 起始）
+                if "sort_order" not in col_names:
+                    conn.execute(text(
+                        "ALTER TABLE budget_entries ADD COLUMN sort_order INTEGER DEFAULT 0"
+                    ))
+                    conn.execute(text(
+                        "CREATE INDEX IF NOT EXISTS ix_budget_entries_sort_order "
+                        "ON budget_entries (sort_order)"
+                    ))
+                    # 仅在本列刚被加上时回填一次，保证迁移前后视觉顺序不变
+                    n = _backfill_budget_entry_sort_order(conn)
+                    print(f"[migration] 回填 {n} 条 budget_entries.sort_order")
+```
+
+> ⚠️ 回填**必须在 `if` 内**。`_migrate` 每次启动都会跑；放在外面会让每次启动都按 id 重排，把用户手工调过的顺序冲掉。
+
+- [ ] **Step 6: 运行测试确认通过**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_budget_entry_sort_order.py -q 2>&1 | tail -5
+```
+Expected: `3 passed`
+
+- [ ] **Step 7: 全量测试**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
+```
+Expected: `74 passed`（71 + 3）
+
+- [ ] **Step 8: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest
+git add quota/backend/app/models/__init__.py quota/backend/app/database.py quota/backend/tests/test_budget_entry_sort_order.py
+git commit -m "feat(model): budget_entries 新增 sort_order 字段与迁移回填"
+```
+
+---
+
+## Task 2: 读序改为 `(budget_type, sort_order, id)`
+
+**Files:**
+- Modify: `backend/app/services/budget_workbook.py:59`
+- Test: `backend/tests/test_budget_entry_sort_order.py`（追加）
+
+- [ ] **Step 1: 写失败测试**
+
+在 `test_budget_entry_sort_order.py` 末尾追加：
+
+```python
+def test_read_order_follows_sort_order():
+    """sort_order 与 id 相反时，落行顺序必须跟 sort_order 走。"""
+    asyncio.run(_read_order_follows_sort_order())
+
+
+async def _read_order_follows_sort_order():
+    from sqlalchemy import select
+    from app.agent.models import AgentSession
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+    from app.services.budget_workbook import build_budget_workbook
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="T2 读序", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+
+        # 故意让 sort_order 与插入顺序相反
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="A", quota_name="第一条", unit="项",
+                        quantity=1, sort_order=2),
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="B", quota_name="第二条", unit="项",
+                        quantity=1, sort_order=1),
+        ])
+        await db.commit()
+
+        wb = await build_budget_workbook(db, sess, coord_out={})
+        # 表三甲数据区首行是 r9，C 列 = 项目名称
+        assert wb["表三甲"].cell(row=9, column=3).value == "第二条"
+        assert wb["表三甲"].cell(row=10, column=3).value == "第一条"
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_budget_entry_sort_order.py -q 2>&1 | tail -8
+```
+Expected: FAIL —— 首行是「第一条」（现在按 id 排）
+
+- [ ] **Step 3: 改读序**
+
+`backend/app/services/budget_workbook.py:59`：
+
+```python
+        .order_by(BudgetEntry.budget_type, BudgetEntry.sort_order, BudgetEntry.id)
+```
+
+- [ ] **Step 4: 运行确认通过**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_budget_entry_sort_order.py -q 2>&1 | tail -5
+```
+Expected: `4 passed`
+
+- [ ] **Step 5: 全量测试**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
+```
+Expected: `75 passed`
+
+> ⚠️ 若有既有测试失败，先看是不是 `test_coord_map.py` 等造数据处没设 `sort_order` —— 那些行 `sort_order` 全为 0，同组内会退化成按 id 排，**结果应与改动前一致**。若确实失败，说明测试依赖了 id 序，在造数据处补 `sort_order=i + 1`（**如实报告，不要改断言绕过**）。
+
+- [ ] **Step 6: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest
+git add quota/backend/app/services/budget_workbook.py quota/backend/tests/test_budget_entry_sort_order.py
+git commit -m "feat(workbook): budget_entries 读序改为 (budget_type, sort_order, id)"
+```
+
+---
+
+## Task 3: bulk-upsert 落 `sort_order` + 修 D2（四张表）
+
+**Files:**
+- Modify: `backend/app/api/budget_entries.py:95-111, 415-432`
+- Modify: `backend/app/api/budget_materials.py:242`
+- Modify: `backend/app/api/budget_equipment.py:221`
+- Modify: `backend/app/api/integration_workload.py:264`
+- Test: `backend/tests/test_budget_entry_sort_order.py`（追加）
+
+- [ ] **Step 1: 写失败测试**
+
+在 `test_budget_entry_sort_order.py` 末尾追加：
+
+```python
+def test_d2_falsy_sort_order_removed_everywhere():
+    """D2：`if ent.sort_order else i` 会把显式传的 0 当成"没给"。
+
+    这是三个模块共有的写法，用源码断言防止漏改任意一处。
+    """
+    import inspect
+    from app.api import budget_equipment, budget_materials, integration_workload
+
+    for mod in (budget_materials, budget_equipment, integration_workload):
+        src = inspect.getsource(mod)
+        assert "if ent.sort_order else i" not in src, (
+            f"{mod.__name__} 仍在用 falsy 判断 sort_order（D2 未修）"
+        )
+        assert "is not None" in src, f"{mod.__name__} 未改成 is not None"
+
+
+def test_bulk_item_accepts_explicit_sort_order():
+    """BudgetEntryBulkItem 必须能接收显式 sort_order。"""
+    from app.api.budget_entries import BudgetEntryBulkItem
+
+    item = BudgetEntryBulkItem(quota_no="A", quota_name="甲", sort_order=7)
+    assert item.sort_order == 7
+    # 不传时为 None（由端点兜底成 i + 1）
+    assert BudgetEntryBulkItem(quota_no="A", quota_name="甲").sort_order is None
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_budget_entry_sort_order.py -q 2>&1 | tail -8
+```
+Expected: FAIL — 三个模块都还在用 `if ent.sort_order else i`；`BudgetEntryBulkItem` 还没有 `sort_order`
+
+- [ ] **Step 3: 修 D2（三处逐字替换）**
+
+`backend/app/api/budget_materials.py:242`：
+
+```python
+        sort_order=ent.sort_order if ent.sort_order else i,
+```
+改为：
+```python
+        # 用 is not None 而不是真值判断：sort_order=0 是合法值但 0 为 falsy，
+        # 会被误判成"未提供"而静默回落成位置序号 i（D2）。
+        sort_order=ent.sort_order if ent.sort_order is not None else i,
+```
+
+`backend/app/api/budget_equipment.py:221` 与 `backend/app/api/integration_workload.py:264` 做**同样的替换**。
+
+- [ ] **Step 4: `budget_entries` 支持显式 sort_order**
+
+`backend/app/api/budget_entries.py`，`BudgetEntryBulkItem`（`:95-111`）末尾追加：
+
+```python
+    # 显式行顺序（1 起始）；不传则由端点按请求位置兜底
+    sort_order: Optional[int] = None
+```
+
+同文件 bulk-upsert 构造处（`:409-433`），循环改为带下标：
+
+```python
+    # 批量插入新条目
+    for i, ent in enumerate(req.entries):
+```
+
+并在 `BudgetEntry(...)` 参数里、`budget_type=ent.budget_type,` 之后插入：
+
+```python
+            sort_order=ent.sort_order if ent.sort_order is not None else i + 1,
+```
+
+> **为什么兜底是 `i + 1` 而不是 `i`**：本设计约定 `sort_order` **从 1 起始**（0 在四张表里是历史默认值）。兜底也必须 1 起始，否则"未传时按顺序"与"显式传 1 起始"两套语义会在同一列里混用。
+
+- [ ] **Step 5: 运行确认通过**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_budget_entry_sort_order.py -q 2>&1 | tail -5
+```
+Expected: `6 passed`
+
+- [ ] **Step 6: 全量测试**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
+```
+Expected: `77 passed`
+
+> ⚠️ 既有端点测试可能依赖"不传 sort_order 时按位置"。现在兜底改成 `i + 1`，**绝对值变了但相对顺序不变** —— 若断言的是绝对值，把测试改成断言**相对顺序**（并在汇报里说明），**不要为了通过而把兜底改回 `i`**。
+
+- [ ] **Step 7: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest
+git add quota/backend/app/api/budget_entries.py quota/backend/app/api/budget_materials.py quota/backend/app/api/budget_equipment.py quota/backend/app/api/integration_workload.py quota/backend/tests/test_budget_entry_sort_order.py
+git commit -m "fix(api): bulk-upsert 显式落 sort_order 并修复 0 值被当作未提供 (D2)"
+```
+
+---
+
+## Task 4: 修复 D1 —— `quota-search` 支持按定额编号搜索
+
+**Files:**
+- Modify: `backend/app/api/budget_entries.py:200-205`
+- Test: `backend/tests/test_quota_search_by_no.py`
+
+- [ ] **Step 1: 先看真实签名**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && sed -n '178,235p' app/api/budget_entries.py
+```
+
+把 `quota_search` 的**确切签名**（参数名、是否有 `user`/`db` 依赖、返回类型）抄下来 —— 下面 Step 1 的测试要按它写。**不要为跑通测试去改被测函数的签名。**
+
+- [ ] **Step 2: 写失败测试**
+
+创建 `backend/tests/test_quota_search_by_no.py`：
+
+```python
+"""quota-search 必须同时匹配项目名称与定额编号。
+
+现状（D1）：docstring 写着"匹配项目名称或定额编号"，实现只有 `QuotaEntry.name.like(...)`
+—— 用定额编号搜不到。用户很可能按编号检索，故补齐并与 docstring 对齐。
+"""
+import asyncio
+
+
+def test_search_matches_quota_no():
+    asyncio.run(_search_matches_quota_no())
+
+
+async def _search_matches_quota_no():
+    from app.api.budget_entries import quota_search
+    from app.database import async_session, init_db
+    from app.models import QuotaEntry
+
+    await init_db()
+    async with async_session() as db:
+        db.add_all([
+            QuotaEntry(book="TSY", quota_no="TSY3-031", name="安装低端局域网交换机",
+                       unit="台", skilled_labor_days=1.0, unskilled_labor_days=0.5,
+                       index=""),
+            QuotaEntry(book="TSY", quota_no="TSY3-999", name="别的项目",
+                       unit="台", skilled_labor_days=1.0, unskilled_labor_days=0.5,
+                       index=""),
+        ])
+        await db.commit()
+
+        hits = await quota_search(q="TSY3-031", budget_type="construction",
+                                  limit=30, db=db)
+        names = [h.quota_name for h in hits]
+        assert "安装低端局域网交换机" in names, "按定额编号搜不到（D1 未修复）"
+```
+
+> **按 Step 1 抄下来的真实签名调整调用**（参数顺序/名字、是否要传 `user`）。
+> 若该端点无法直接调用（例如依赖被 `Depends` 包住且内部自建会话），改用**走 HTTP**的方式：用 `httpx.AsyncClient(app=app)` 打
+> `GET /api/agent/budget-entries/quota-search?q=TSY3-031`，并 monkeypatch `app.api.agent.get_current_user`（在 `tests/` 下 grep `get_current_user` 找现成写法）。
+
+- [ ] **Step 3: 运行确认失败**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_quota_search_by_no.py -q 2>&1 | tail -8
+```
+Expected: FAIL —— `按定额编号搜不到（D1 未修复）`
+
+- [ ] **Step 4: 修实现**
+
+`backend/app/api/budget_entries.py:200-205` 附近，把过滤条件改为：
+
+```python
+    kw = f"%{q}%"
+    cond = or_(QuotaEntry.name.like(kw), QuotaEntry.quota_no.like(kw))
+```
+
+并在文件顶部的 sqlalchemy 导入里补 `or_`（若未导入）：
+
+```python
+from sqlalchemy import or_, select
+```
+
+- [ ] **Step 5: 运行确认通过**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_quota_search_by_no.py -q 2>&1 | tail -5
+```
+Expected: `1 passed`
+
+- [ ] **Step 6: 全量测试**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
+```
+Expected: `78 passed`
+
+- [ ] **Step 7: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest
+git add quota/backend/app/api/budget_entries.py quota/backend/tests/test_quota_search_by_no.py
+git commit -m "fix(api): quota-search 同时匹配定额编号, 与 docstring 对齐 (D1)"
+```
+
+---
+
+## Task 5: `preview_rows.py` —— 行操作纯函数层
+
+**Files:**
+- Create: `backend/app/services/preview_rows.py`
+- Test: `backend/tests/test_preview_rows.py`
+
+- [ ] **Step 1: 写失败测试**
+
+创建 `backend/tests/test_preview_rows.py`：
+
+```python
+"""行操作纯函数层测试。
+
+这一层不碰 DB、不碰 HTTP，只做「给一串有序行 + 一个操作 → 返回新的有序行列表」。
+放在纯函数里的原因：分段语义（表四主材按供应类型分段）与边界行为
+（首末行上下移动）都容易写错，必须能脱离 HTTP 单独钉住。
+"""
+import pytest
+
+from app.services.preview_rows import RowOpError, anchor_index, plan_row_op, resequence
+
+
+def _rows(*specs):
+    """specs: (record_id, sort_order, extra_dict)"""
+    return [{"id": rid, "sort_order": so, **extra} for rid, so, extra in specs]
+
+
+def test_anchor_index_found():
+    rows = _rows((10, 1, {}), (11, 2, {}))
+    assert anchor_index(rows, 11) == 1
+
+
+def test_anchor_index_missing_raises():
+    rows = _rows((10, 1, {}),)
+    with pytest.raises(RowOpError) as e:
+        anchor_index(rows, 99)
+    assert e.value.code == "unknown_record"
+
+
+def test_anchor_index_none_means_before_first():
+    rows = _rows((10, 1, {}),)
+    assert anchor_index(rows, None) == -1
+
+
+def test_resequence_is_one_based():
+    rows = _rows((10, 5, {}), (11, 9, {}), (12, 3, {}))
+    resequence(rows)
+    assert [r["sort_order"] for r in rows] == [1, 2, 3]
+
+
+def test_insert_after_anchor():
+    rows = _rows((10, 1, {}), (11, 2, {}), (12, 3, {}))
+    new = plan_row_op(rows, {"op": "insert", "after_record_id": 10},
+                      new_fields={"quota_no": "X"}, new_key="new")
+    assert [r["id"] for r in new] == [10, "new", 11, 12]
+    assert [r["sort_order"] for r in new] == [1, 2, 3, 4]
+    assert new[1]["quota_no"] == "X"
+
+
+def test_insert_at_head_when_anchor_is_none():
+    rows = _rows((10, 1, {}), (11, 2, {}))
+    new = plan_row_op(rows, {"op": "insert", "after_record_id": None},
+                      new_fields={}, new_key="new")
+    assert [r["id"] for r in new] == ["new", 10, 11]
+
+
+def test_insert_does_not_mutate_input():
+    rows = _rows((10, 1, {}),)
+    plan_row_op(rows, {"op": "insert", "after_record_id": None},
+                new_fields={}, new_key="new")
+    assert len(rows) == 1, "plan_row_op 不应修改入参列表"
+
+
+def test_delete_removes_and_resequences():
+    rows = _rows((10, 1, {}), (11, 2, {}), (12, 3, {}))
+    new = plan_row_op(rows, {"op": "delete", "record_id": 11})
+    assert [r["id"] for r in new] == [10, 12]
+    assert [r["sort_order"] for r in new] == [1, 2]
+
+
+def test_move_up():
+    rows = _rows((10, 1, {}), (11, 2, {}), (12, 3, {}))
+    new = plan_row_op(rows, {"op": "move", "record_id": 12, "direction": "up"})
+    assert [r["id"] for r in new] == [10, 12, 11]
+
+
+def test_move_down():
+    rows = _rows((10, 1, {}), (11, 2, {}), (12, 3, {}))
+    new = plan_row_op(rows, {"op": "move", "record_id": 10, "direction": "down"})
+    assert [r["id"] for r in new] == [11, 10, 12]
+
+
+def test_move_at_boundary_is_noop():
+    rows = _rows((10, 1, {}), (11, 2, {}))
+    assert [r["id"] for r in plan_row_op(
+        rows, {"op": "move", "record_id": 10, "direction": "up"})] == [10, 11]
+    assert [r["id"] for r in plan_row_op(
+        rows, {"op": "move", "record_id": 11, "direction": "down"})] == [10, 11]
+
+
+def test_move_bad_direction_raises():
+    rows = _rows((10, 1, {}),)
+    with pytest.raises(RowOpError) as e:
+        plan_row_op(rows, {"op": "move", "record_id": 10, "direction": "left"})
+    assert e.value.code == "bad_direction"
+
+
+def test_insert_into_other_segment_goes_to_segment_end():
+    """锚点在甲供段、但选了乙供 → 落到乙供段末尾（spec §7.1）。"""
+    rows = _rows(
+        (10, 1, {"supply_type": "甲供材料"}),
+        (11, 2, {"supply_type": "甲供材料"}),
+        (12, 3, {"supply_type": "乙供材料"}),
+    )
+    new = plan_row_op(rows, {"op": "insert", "after_record_id": 10},
+                      new_fields={"supply_type": "乙供材料"}, new_key="new",
+                      segment_field="supply_type")
+    assert [r["id"] for r in new] == [10, 11, 12, "new"]
+
+
+def test_insert_within_segment_honours_anchor():
+    rows = _rows(
+        (10, 1, {"supply_type": "甲供材料"}),
+        (11, 2, {"supply_type": "甲供材料"}),
+        (12, 3, {"supply_type": "乙供材料"}),
+    )
+    new = plan_row_op(rows, {"op": "insert", "after_record_id": 10},
+                      new_fields={"supply_type": "甲供材料"}, new_key="new",
+                      segment_field="supply_type")
+    assert [r["id"] for r in new] == [10, "new", 11, 12]
+
+
+def test_insert_into_empty_segment_appends():
+    rows = _rows((10, 1, {"supply_type": "甲供材料"}),)
+    new = plan_row_op(rows, {"op": "insert", "after_record_id": 10},
+                      new_fields={"supply_type": "乙供材料"}, new_key="new",
+                      segment_field="supply_type")
+    assert [r["id"] for r in new] == [10, "new"]
+
+
+def test_insert_without_segment_field_raises():
+    rows = _rows((10, 1, {}),)
+    with pytest.raises(RowOpError) as e:
+        plan_row_op(rows, {"op": "insert", "after_record_id": 10},
+                    new_fields={}, new_key="new", segment_field="supply_type")
+    assert e.value.code == "missing_segment"
+
+
+def test_unknown_op_raises():
+    with pytest.raises(RowOpError) as e:
+        plan_row_op([], {"op": "swap"})
+    assert e.value.code == "bad_op"
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows.py -q 2>&1 | tail -6
+```
+Expected: FAIL — `ModuleNotFoundError: No module named 'app.services.preview_rows'`
+
+- [ ] **Step 3: 实现 `preview_rows.py`**
+
+创建 `backend/app/services/preview_rows.py`：
+
+```python
+"""行操作（插入 / 删除 / 调序）的纯逻辑层。
+
+为什么单独成层：与 services/preview_edit.py（/preview/save 的校验与写回计划）对称 ——
+把"算出新的行列表"与 HTTP、DB、参照库查询解耦，让分段语义（表四主材按 supply_type
+分段）与边界行为（首末行上下移动）可以脱离端点单测。
+
+调用方义务：
+- 传进来的 rows 必须是**该 sheet 的全量有序列表**（已按 sort_order, id 排好），
+  每项至少含 ``id`` 与 ``sort_order``；表四主材还需含 ``supply_type``。
+- ``new_fields`` 由调用方查参照库后给出（本层**不做任何 DB 访问**）。
+- 拿到返回值后由调用方落库（本层**不写库**）。
+
+序号约定：``sort_order`` 从 **1** 起始。0 是这些列的历史默认值，
+故 0 只可能出现在"尚未重排"的临时行上，不可作为正常序号。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+# 表四主材按供应类型分段 —— 位置只在同段内有意义（spec §7.1）
+SEGMENT_FIELD_BY_SHEET: dict[str, str] = {"表四主材": "supply_type"}
+
+_MOVE_DIRECTIONS = frozenset({"up", "down"})
+
+
+class RowOpError(Exception):
+    """行操作被拒绝。``code`` 会原样出现在 400 响应的 rejected 里。"""
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        super().__init__(detail or code)
+        self.code = code
+        self.detail = detail or code
+
+
+def anchor_index(rows: list[dict], record_id: int | None) -> int:
+    """把 ``after_record_id`` 解析成列表下标。
+
+    ``None`` 表示"插到最前面"，返回 ``-1``。
+    找不到则抛 ``unknown_record`` —— 客户端手持陈旧快照时正是这种情况。
+    """
+    if record_id is None:
+        return -1
+    return _find_index(rows, record_id)
+
+
+def _find_index(rows: list[dict], record_id: int) -> int:
+    for i, r in enumerate(rows):
+        if r["id"] == record_id:
+            return i
+    raise RowOpError("unknown_record", f"记录 {record_id} 不在本表")
+
+
+def resequence(rows: list[dict]) -> None:
+    """就地把 ``sort_order`` 重排为 1 起始的连续序号（原地修改，不返回）。"""
+    for i, r in enumerate(rows, start=1):
+        r["sort_order"] = i
+
+
+def plan_row_op(
+    rows: list[dict],
+    op: dict[str, Any],
+    *,
+    new_fields: dict[str, Any] | None = None,
+    new_key: Any = None,
+    segment_field: str | None = None,
+) -> list[dict]:
+    """算出操作后的新行列表（返回新列表；不修改入参的列表结构）。
+
+    Args:
+        rows: 该 sheet 的全量有序行。
+        op: 形如 ``{"op": "insert"|"delete"|"move", ...}``。
+        new_fields: insert 时新行的字段（参照库填充结果由调用方给出）。
+        new_key: 新行的 ``id`` 占位值 —— 调用方落库后会被真实主键替换，
+                 这里只为在返回列表里可定位（测试用）。
+        segment_field: 分段字段名（表四主材传 ``"supply_type"``）。给了它，
+                       insert 只在**同段内**按锚点定位；跨段时落到目标段末尾。
+
+    Raises:
+        RowOpError: ``op`` 未知、锚点/目标记录不存在、move 方向非法、
+                    或指定了 segment_field 但 new_fields 缺少该字段。
+    """
+    kind = op.get("op")
+    work = [dict(r) for r in rows]
+
+    if kind == "insert":
+        fields = dict(new_fields or {})
+        row: dict[str, Any] = {"id": new_key, **fields}
+        if segment_field:
+            seg = fields.get(segment_field)
+            if seg is None:
+                raise RowOpError("missing_segment", f"insert 缺少 {segment_field}")
+            same = [i for i, r in enumerate(work) if r.get(segment_field) == seg]
+            if not same:
+                work.append(row)                      # 该段还没有行 → 落到整表末尾
+            else:
+                idx = anchor_index(work, op.get("after_record_id"))
+                if idx >= 0 and work[idx].get(segment_field) == seg:
+                    work.insert(idx + 1, row)          # 锚点在同段 → 紧随其后
+                else:
+                    work.insert(same[-1] + 1, row)     # 跨段/无锚点 → 该段末尾
+        else:
+            work.insert(anchor_index(work, op.get("after_record_id")) + 1, row)
+        resequence(work)
+        return work
+
+    if kind == "delete":
+        work.pop(_find_index(work, op["record_id"]))
+        resequence(work)
+        return work
+
+    if kind == "move":
+        direction = op.get("direction")
+        if direction not in _MOVE_DIRECTIONS:
+            raise RowOpError("bad_direction", f"未知方向 {direction!r}")
+        i = _find_index(work, op["record_id"])
+        j = i - 1 if direction == "up" else i + 1
+        if 0 <= j < len(work):                          # 边界：原地不动，不算错误
+            work[i], work[j] = work[j], work[i]
+        resequence(work)
+        return work
+
+    raise RowOpError("bad_op", f"未知操作 {kind!r}")
+```
+
+- [ ] **Step 4: 运行确认通过**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows.py -q 2>&1 | tail -5
+```
+Expected: `17 passed`
+
+- [ ] **Step 5: 全量测试**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
+```
+Expected: `95 passed`
+
+- [ ] **Step 6: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest
+git add quota/backend/app/services/preview_rows.py quota/backend/tests/test_preview_rows.py
+git commit -m "feat(service): preview_rows 行操作纯逻辑层 (插入/删除/调序/分段)"
+```
+
+---
+
+## Task 6: 让既有「读 / 写」路径与 `sort_order` 对齐
+
+**Files:**
+- Modify: `backend/app/api/agent.py:707-711`（`_preview_rows_by_sheet` 的 budget_entries 读序）
+- Modify: `backend/app/api/agent.py:754-833`（`_bulk_upsert_sheet` 四个分支的 `sort_order`）
+- Test: `backend/tests/test_preview_rows_api.py`（新建，先放本任务的用例）
+
+**为什么必须做**：`/preview/save` 走的就是这两个函数。若不同步，会出现**两条路径对"顺序"的理解不一致** ——
+`build_budget_workbook` 按 `sort_order` 排，而 upsert 传的是**旧值**，于是"读出来什么顺序 → 写回去什么顺序"不再成立，
+手工调过的顺序会在下一次保存时被打乱。
+
+- [ ] **Step 1: 写失败测试**
+
+创建 `backend/tests/test_preview_rows_api.py`：
+
+```python
+"""行操作与「读/写顺序对齐」的测试。
+
+本文件先放 Task 6 的对齐用例，Task 7-10 继续往里加。
+"""
+import asyncio
+
+
+def test_bulk_upsert_normalises_sort_order_to_payload_order():
+    """_bulk_upsert_sheet 必须按载荷顺序写 1 起始 sort_order。
+
+    否则：legacy 行的 sort_order 是 0，一旦与 1、2、3 混在一列里，
+    按 (sort_order, id) 读会把 0 的行全排到最前面，顺序被静默打乱。
+    """
+    asyncio.run(_bulk_upsert_normalises())
+
+
+async def _bulk_upsert_normalises():
+    from sqlalchemy import select
+    from app.agent.models import AgentSession
+    from app.api.agent import _bulk_upsert_sheet, _preview_rows_by_sheet
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="对齐", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+
+        # 故意留 legacy 的 0，并让 sort_order 与 list 顺序不一致
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="A", quota_name="甲", unit="项",
+                        quantity=1, sort_order=0),
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="B", quota_name="乙", unit="项",
+                        quantity=1, sort_order=0),
+        ])
+        await db.commit()
+
+        user = type("U", (), {"id": 1})()
+        rows = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.id)
+        )).scalars().all()
+        order = [r.quota_no for r in rows]          # ["A", "B"]
+        await _bulk_upsert_sheet(db, sess.id, user, "表三甲", list(rows))
+
+        after = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.sort_order, BudgetEntry.id)
+        )).scalars().all()
+        assert [r.quota_no for r in after] == order
+        assert [r.sort_order for r in after] == [1, 2]
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -8
+```
+Expected: FAIL —— `sort_order` 仍是 `[0, 0]`
+
+- [ ] **Step 3: 改 `_preview_rows_by_sheet` 的 budget_entries 读序**
+
+`backend/app/api/agent.py:710`：
+
+```python
+        .order_by(BudgetEntry.budget_type, BudgetEntry.sort_order, BudgetEntry.id)
+```
+
+> 与 Task 2 改的 `budget_workbook.py:59` **必须一致** —— 这两处的顺序决定"读出来什么顺序、就按什么顺序写回去"。
+
+- [ ] **Step 4: 改 `_bulk_upsert_sheet` 的四处 `sort_order`**
+
+四个分支的列表推导都改成 `enumerate`，并把 `sort_order=r.sort_order or 0` 换成 `sort_order=i + 1`：
+
+表四主材（`:755-767`）：
+
+```python
+        request = bm_api.BulkUpsertRequest(entries=[
+            bm_api.BudgetMaterialBulkItem(
+                material_name=r.material_name,
+                material_spec=r.material_spec or "",
+                unit=r.unit or "",
+                quantity=r.quantity or 0,
+                unit_price=r.unit_price or 0,
+                supply_type=r.supply_type or "甲供材料",
+                material_category=r.material_category or "其他",
+                remark=r.remark or "",
+                # 载荷顺序 = 落行顺序，这里显式写死。
+                # 不用 r.sort_order：legacy 行是 0，与 1、2、3 混在一列会被排到最前（顺序静默打乱）。
+                sort_order=i + 1,
+            ) for i, r in enumerate(rows)
+        ])
+```
+
+表四设备（`:773-788`）：同样把 `for r in rows` → `for i, r in enumerate(rows)`，`sort_order=r.sort_order or 0` → `sort_order=i + 1`。
+
+集成工作量细表（`:795-806`）：同样处理。
+
+表三甲/三丙（`:813-831`）：把 `for r in rows` → `for i, r in enumerate(rows)`，并在 `machine_unit_price=...` 之后**新增**一行：
+
+```python
+            sort_order=i + 1,
+```
+
+- [ ] **Step 5: 运行确认通过**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -5
+```
+Expected: `1 passed`
+
+- [ ] **Step 6: 全量测试（重点看 `/preview/save` 的既有用例）**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
+```
+Expected: `96 passed`
+
+> ⚠️ `test_preview_save.py` 若断言了 `sort_order` 的绝对值，会在这里失败。**正确做法是把断言改成"相对顺序不变"**（这是本次改动的语义：顺序由载荷决定），并在汇报里说明改了哪一条、为什么。**不要**把 `i + 1` 改回 `r.sort_order or 0`。
+
+- [ ] **Step 7: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest
+git add quota/backend/app/api/agent.py quota/backend/tests/test_preview_rows_api.py
+git commit -m "fix(agent): _bulk_upsert_sheet 按载荷顺序归一化 sort_order, 读序对齐"
+```
+
+---
+
+## Task 7: 端点 `POST /preview/rows` —— insert（表三甲 / 表三丙）
+
+**Files:**
+- Modify: `backend/app/api/agent.py`（`preview_budget` 之后）
+- Test: `backend/tests/test_preview_rows_api.py`（追加）
+
+- [ ] **Step 1: 写失败测试**
+
+在 `test_preview_rows_api.py` 末尾追加：
+
+```python
+def test_insert_construction_row_fills_from_quota():
+    asyncio.run(_insert_construction_row_fills_from_quota())
+
+
+async def _insert_construction_row_fills_from_quota():
+    from sqlalchemy import select
+    from app.agent.models import AgentSession
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry, QuotaEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="行操作", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="A", quota_name="甲项", unit="项",
+                        quantity=1, sort_order=1),
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="B", quota_name="乙项", unit="项",
+                        quantity=1, sort_order=2),
+            QuotaEntry(book="TSY", quota_no="TSY3-031", name="安装低端交换机",
+                       unit="台", skilled_labor_days=3.5, unskilled_labor_days=1.25,
+                       index=""),
+        ])
+        await db.commit()
+
+        anchor = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.quota_no == "A")
+        )).scalars().one()
+
+        user = type("U", (), {"id": 1})()
+        out = await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="insert", sheet="表三甲",
+                                  after_record_id=anchor.id, quota_no="TSY3-031"),
+            user=user, db=db,
+        )
+        assert out["applied"] is True
+        assert out["snapshot"]["sheetOrder"], "响应必须带完整 snapshot"
+        assert "表三甲" in out["coord_map"]
+
+        rows = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.sort_order)
+        )).scalars().all()
+        assert [r.quota_no for r in rows] == ["A", "TSY3-031", "B"]
+        assert [r.sort_order for r in rows] == [1, 2, 3]
+        assert rows[1].unit == "台"
+        assert rows[1].skilled_days == 3.5
+        assert rows[1].unskilled_days == 1.25
+
+
+def test_insert_at_head_uses_null_anchor():
+    asyncio.run(_insert_at_head())
+
+
+async def _insert_at_head():
+    from sqlalchemy import select
+    from app.agent.models import AgentSession
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry, QuotaEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="插到最前", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="A", quota_name="甲项", unit="项",
+                        quantity=1, sort_order=1),
+            QuotaEntry(book="TSY", quota_no="TSY3-031", name="新项",
+                       unit="台", skilled_labor_days=1.0, unskilled_labor_days=0.5,
+                       index=""),
+        ])
+        await db.commit()
+
+        await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="insert", sheet="表三甲",
+                                  after_record_id=None, quota_no="TSY3-031"),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        rows = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.sort_order)
+        )).scalars().all()
+        assert [r.quota_no for r in rows] == ["TSY3-031", "A"]
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -6
+```
+Expected: FAIL — `ImportError: cannot import name 'PreviewRowRequest'`
+
+- [ ] **Step 3: 实现端点**
+
+`backend/app/api/agent.py`，在 `preview_budget`（约 `:889-939`）**之后**追加：
+
+```python
+class PreviewRowRequest(BaseModel):
+    """行操作入参。三种 op 共用，各取所需字段（spec §6.1）。"""
+    op: str                                   # insert / delete / move
+    sheet: str
+    after_record_id: Optional[int] = None     # insert 用；None = 插到最前
+    record_id: Optional[int] = None           # delete / move 用
+    direction: Optional[str] = None           # move 用：up / down
+    quota_no: Optional[str] = None            # 表三甲/三丙 insert：参照库键
+    supply_type: Optional[str] = None         # 表四主材 insert
+    work_item: Optional[str] = None           # 集成细表 insert
+    attr: Optional[str] = None                # 集成细表 insert
+
+
+async def _quota_fields_or_400(db: AsyncSession, quota_no: str) -> dict:
+    """按定额编号取"自动带出"的字段；找不到 → 400 quota_not_found。"""
+    from app.models import QuotaEntry
+
+    row = (await db.execute(
+        select(QuotaEntry).where(QuotaEntry.quota_no == quota_no).limit(1)
+    )).scalars().first()
+    if row is None:
+        raise HTTPException(400, detail={"rejected": [
+            {"code": "quota_not_found", "quota_no": quota_no}]})
+    return {
+        "quota_no": row.quota_no,
+        "quota_name": row.name,
+        "unit": row.unit or "",
+        "skilled_days": row.skilled_labor_days or 0,
+        "unskilled_days": row.unskilled_labor_days or 0,
+    }
+
+
+@router.post("/sessions/{session_id}/preview/rows")
+async def preview_row_op(
+    session_id: int,
+    req: PreviewRowRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """对某张表做行级操作（插入 / 删除 / 调序），返回**重建后的完整快照**。
+
+    为什么不做增量返回：行插入会改变后续行的落行行号（生成器是紧凑落行），
+    增量更新必然要求客户端自己算坐标漂移 —— 那正是最容易静默写错行的地方。
+    整体替换让坐标漂移对前端完全透明（spec §12 D2）。
+
+    为什么用 record_id 而不是行号定位：行号随重建漂移，而每次保存都会换主键；
+    record_id 在当前快照内唯一且明确，且客户端已经持有 coord_map（spec §12 D3）。
+
+    写库一律走 _bulk_upsert_sheet —— 它是显式声明的唯一写入路径（spec §12 D5）。
+    """
+    from app.services.preview_rows import (
+        RowOpError, SEGMENT_FIELD_BY_SHEET, plan_row_op,
+    )
+
+    # ── 校验 session 归属（与 preview_budget 同一写法）──
+    sess_result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id, AgentSession.user_id == user.id)
+    )
+    session = sess_result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+
+    grouped = await _preview_rows_by_sheet(db, session_id)
+    if req.sheet not in grouped:
+        raise HTTPException(400, detail={"rejected": [
+            {"code": "unknown_sheet", "sheet": req.sheet}]})
+
+    current = list(grouped[req.sheet].values())
+
+    # ── 构造 plan_row_op 需要的行视图（含分段/继承字段）──
+    plain = [
+        {"id": r.id, "sort_order": r.sort_order or 0,
+         "supply_type": getattr(r, "supply_type", None),
+         "equipment_category": getattr(r, "equipment_category", None)}
+        for r in current
+    ]
+
+    # ── 新行字段：按 sheet 决定（本任务只做表三甲/三丙）──
+    new_fields: dict = {}
+    if req.op == "insert":
+        if req.sheet in ("表三甲", "表三丙"):
+            if not req.quota_no:
+                raise HTTPException(400, detail={"rejected": [
+                    {"code": "missing_quota_no"}]})
+            new_fields = await _quota_fields_or_400(db, req.quota_no)
+        else:
+            raise HTTPException(400, detail={"rejected": [
+                {"code": "insert_not_supported_yet", "sheet": req.sheet}]})
+
+    try:
+        planned = plan_row_op(
+            plain, req.model_dump(exclude_none=False),
+            new_fields=new_fields, new_key=_NEW_ROW_KEY,
+            segment_field=SEGMENT_FIELD_BY_SHEET.get(req.sheet),
+        )
+    except RowOpError as e:
+        raise HTTPException(400, detail={"rejected": [
+            {"code": e.code, "detail": e.detail}]})
+
+    # ── 把计划后的顺序映射回「要交给 bulk-upsert 的对象列表」──
+    by_id = {r.id: r for r in current}
+    budget_type = BUDGET_TYPE_BY_SHEET.get(req.sheet)
+    ordered: list = []
+    for item in planned:
+        if item["id"] == _NEW_ROW_KEY:
+            # 必须构造**未保存的 ORM 实例**（不是 SimpleNamespace）：
+            # _bulk_upsert_sheet 内部会 _detach(rows) 调 db.expunge(r)，
+            # 而 expunge 对非映射对象会抛 UnmappedInstanceError。
+            # 未保存实例不在 identity map 里，expunge 是 no-op，安全。
+            row = _make_new_budget_entry(session_id, budget_type, new_fields)
+        else:
+            row = by_id[item["id"]]
+        row.sort_order = item["sort_order"]
+        ordered.append(row)
+
+    await _bulk_upsert_sheet(db, session_id, user, req.sheet, ordered)
+
+    # ── 重建并返回与 GET /preview 同形的响应 ──
+    coord_out: dict = {}
+    wb = await build_budget_workbook(db, session, coord_out=coord_out)
+    snapshot = workbook_to_univer_snapshot(
+        wb,
+        workbook_id=f"quota-budget-{session_id}",
+        name=f"{session.project_name or '预算表'}.xlsx",
+    )
+    return {
+        "snapshot": snapshot,
+        "editable": coord_out.get("editable") or {},
+        "coord_map": coord_out.get("coord_map") or {},
+        "applied": True,
+        "generated_at": _to_iso(datetime.datetime.now(datetime.timezone.utc)),
+    }
+```
+
+同文件顶部（模块级）补两个小常量与一个工厂函数：
+
+```python
+# 新行在 plan_row_op 里的临时 id —— 落库前没有真实主键，用它占位
+_NEW_ROW_KEY = "__new__"
+
+
+def _make_new_budget_entry(session_id: int, budget_type: str, fields: dict):
+    """构造一个**未保存**的 BudgetEntry，供 _bulk_upsert_sheet 读取属性。
+
+    只填参照库带出的字段；其余走模型默认值（数量为 0，用户随后在格子里填）。
+    """
+    from app.models import BudgetEntry
+
+    return BudgetEntry(
+        agent_session_id=session_id,
+        budget_type=budget_type,
+        quota_no=fields.get("quota_no", ""),
+        quota_name=fields.get("quota_name", ""),
+        unit=fields.get("unit", ""),
+        quantity=0,
+        skilled_days=fields.get("skilled_days", 0),
+        unskilled_days=fields.get("unskilled_days", 0),
+        machine_name="",
+        machine_qty_per_unit=0,
+        machine_unit_price=0,
+    )
+```
+
+> `build_budget_workbook` / `workbook_to_univer_snapshot` / `_to_iso` / `BUDGET_TYPE_BY_SHEET` 的导入方式**照抄 `preview_budget` 与 `preview_save` 里的既有写法**（它们已在同文件被用到），不要重复 import。
+
+- [ ] **Step 4: 运行确认通过**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -6
+```
+Expected: `3 passed`
+
+- [ ] **Step 5: 全量测试**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
+```
+Expected: `98 passed`
+
+- [ ] **Step 6: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest
+git add quota/backend/app/api/agent.py quota/backend/tests/test_preview_rows_api.py
+git commit -m "feat(api): POST /preview/rows 插入定额行 (表三甲/三丙, 参照库自动带出)"
+```
+
+---
+
+## Task 8: 端点扩展 —— `delete` / `move`
+
+**Files:**
+- Modify: `backend/app/api/agent.py`（`preview_row_op` 内的分支）
+- Test: `backend/tests/test_preview_rows_api.py`（追加）
+
+- [ ] **Step 1: 写失败测试**
+
+在 `test_preview_rows_api.py` 末尾追加：
+
+```python
+def test_delete_row():
+    asyncio.run(_delete_row())
+
+
+async def _delete_row():
+    from sqlalchemy import select
+    from app.agent.models import AgentSession
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="删行", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no=q, quota_name=q, unit="项", quantity=1, sort_order=i)
+            for i, q in enumerate(["A", "B", "C"], start=1)
+        ])
+        await db.commit()
+        target = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.quota_no == "B")
+        )).scalars().one()
+
+        await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="delete", sheet="表三甲", record_id=target.id),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        rows = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.sort_order)
+        )).scalars().all()
+        assert [r.quota_no for r in rows] == ["A", "C"]
+        assert [r.sort_order for r in rows] == [1, 2]
+
+
+def test_move_up():
+    asyncio.run(_move("up"))
+
+
+def test_move_down():
+    asyncio.run(_move("down"))
+
+
+async def _move(direction):
+    from sqlalchemy import select
+    from app.agent.models import AgentSession
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name=f"移{direction}", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no=q, quota_name=q, unit="项", quantity=1, sort_order=i)
+            for i, q in enumerate(["A", "B", "C"], start=1)
+        ])
+        await db.commit()
+        # up → 移动 C；down → 移动 A
+        target_no = "C" if direction == "up" else "A"
+        target = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.quota_no == target_no)
+        )).scalars().one()
+
+        await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="move", sheet="表三甲",
+                                  record_id=target.id, direction=direction),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        rows = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.sort_order)
+        )).scalars().all()
+        expected = ["A", "C", "B"] if direction == "up" else ["B", "A", "C"]
+        assert [r.quota_no for r in rows] == expected
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -8
+```
+Expected: FAIL —— delete/move 目前会走到 `insert_not_supported_yet` 之外的路径并因 `new_fields` 为空而报错；`plan_row_op` 实际能处理，但端点里 `budget_type` 与 `ordered` 的组装对 delete/move 需同样生效（若已生效则只有断言差异）
+
+- [ ] **Step 3: 改端点 —— insert 专属校验只对 insert 做**
+
+`backend/app/api/agent.py` 的 `preview_row_op` 内，把「新行字段」段落包成只在 insert 时执行（当前实现已经如此），并确认 `delete` / `move` 的 `req.record_id` 缺失时报 400：
+
+在 `try: planned = plan_row_op(...)` **之前**插入：
+
+```python
+    if req.op in ("delete", "move") and req.record_id is None:
+        raise HTTPException(400, detail={"rejected": [{"code": "missing_record_id"}]})
+```
+
+> `plan_row_op` 对 delete/move 天然只用到 `record_id` / `direction`，其余字段无关；`new_fields` 为空即可。
+
+- [ ] **Step 4: 运行确认通过**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -6
+```
+Expected: `6 passed`
+
+- [ ] **Step 5: 全量测试**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
+```
+Expected: `101 passed`
+
+- [ ] **Step 6: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest
+git add quota/backend/app/api/agent.py quota/backend/tests/test_preview_rows_api.py
+git commit -m "feat(api): /preview/rows 支持删除行与上移下移"
+```
+
+---
+
+## Task 9: 端点扩展 —— 表四主材 / 表四设备 / 集成工作量细表
+
+**Files:**
+- Modify: `backend/app/api/agent.py`（`preview_row_op` 的新行字段分支 + 工厂函数）
+- Test: `backend/tests/test_preview_rows_api.py`（追加）
+
+- [ ] **Step 1: 先确认真实字段名**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && \
+  grep -n "class IntegrationWorkBulkItem\|base_days\|attr_new\|attr_reloc" app/api/integration_workload.py | head -20 && \
+  grep -n "def resolve_workload\|async def resolve" app/api/integration_workload.py
+```
+把 `GET /resolve` 的**确切签名与返回字段**抄下来 —— 集成细表的"自动带出"要复用它，**不要另写一套解析**。
+
+- [ ] **Step 2: 写失败测试**
+
+在 `test_preview_rows_api.py` 末尾追加：
+
+```python
+def test_insert_material_row_honours_supply_type():
+    """锚点在甲供段、选乙供 → 落到乙供段末尾（spec §7.1）。"""
+    asyncio.run(_insert_material_cross_segment())
+
+
+async def _insert_material_cross_segment():
+    from sqlalchemy import select
+    from app.agent.models import AgentSession
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetMaterialEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="主材", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+        db.add_all([
+            BudgetMaterialEntry(agent_session_id=sess.id, material_name="甲1",
+                                material_spec="", unit="条", supply_type="甲供材料",
+                                material_category="光缆", sort_order=1),
+            BudgetMaterialEntry(agent_session_id=sess.id, material_name="甲2",
+                                material_spec="", unit="条", supply_type="甲供材料",
+                                material_category="光缆", sort_order=2),
+            BudgetMaterialEntry(agent_session_id=sess.id, material_name="乙1",
+                                material_spec="", unit="条", supply_type="乙供材料",
+                                material_category="电缆", sort_order=3),
+        ])
+        await db.commit()
+        anchor = (await db.execute(
+            select(BudgetMaterialEntry).where(BudgetMaterialEntry.material_name == "甲1")
+        )).scalars().one()
+
+        await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="insert", sheet="表四主材",
+                                  after_record_id=anchor.id,
+                                  supply_type="乙供材料"),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        rows = (await db.execute(
+            select(BudgetMaterialEntry)
+            .where(BudgetMaterialEntry.agent_session_id == sess.id)
+            .order_by(BudgetMaterialEntry.sort_order)
+        )).scalars().all()
+        assert [r.material_name for r in rows] == ["甲1", "甲2", "乙1", ""]
+
+
+def test_insert_equipment_inherits_anchor_category():
+    asyncio.run(_insert_equipment_inherits())
+
+
+async def _insert_equipment_inherits():
+    from sqlalchemy import select
+    from app.agent.models import AgentSession
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEquipmentEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="设备", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+        db.add_all([
+            BudgetEquipmentEntry(agent_session_id=sess.id, equipment_name="二1",
+                                 equipment_spec="", unit="台", equipment_category="二",
+                                 needs_installation=True, sort_order=1),
+            BudgetEquipmentEntry(agent_session_id=sess.id, equipment_name="三1",
+                                 equipment_spec="", unit="台", equipment_category="三",
+                                 needs_installation=True, sort_order=2),
+        ])
+        await db.commit()
+        anchor = (await db.execute(
+            select(BudgetEquipmentEntry)
+            .where(BudgetEquipmentEntry.equipment_name == "二1")
+        )).scalars().one()
+
+        await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="insert", sheet="表四设备",
+                                  after_record_id=anchor.id),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        rows = (await db.execute(
+            select(BudgetEquipmentEntry)
+            .where(BudgetEquipmentEntry.agent_session_id == sess.id)
+            .order_by(BudgetEquipmentEntry.sort_order)
+        )).scalars().all()
+        assert [r.equipment_name for r in rows] == ["二1", "", "三1"]
+        assert rows[1].equipment_category == "二", "新行必须继承锚点行的大类"
+
+
+def test_insert_equipment_without_category_anchor_is_400():
+    asyncio.run(_insert_equipment_400())
+
+
+async def _insert_equipment_400():
+    from sqlalchemy import select
+    from fastapi import HTTPException
+    from app.agent.models import AgentSession
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEquipmentEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="无大类", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+        db.add(BudgetEquipmentEntry(agent_session_id=sess.id, equipment_name="裸行",
+                                    equipment_spec="", unit="台",
+                                    equipment_category="", needs_installation=True,
+                                    sort_order=1))
+        await db.commit()
+        anchor = (await db.execute(
+            select(BudgetEquipmentEntry)
+        )).scalars().one()
+
+        try:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="insert", sheet="表四设备",
+                                      after_record_id=anchor.id),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+            raise AssertionError("应抛 400")
+        except HTTPException as e:
+            assert e.status_code == 400
+```
+
+- [ ] **Step 3: 运行确认失败**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -8
+```
+Expected: FAIL —— 三张表目前都走到 `insert_not_supported_yet`
+
+- [ ] **Step 4: 实现三张表的 insert 分支**
+
+`backend/app/api/agent.py` 的 `preview_row_op` 内，把 `new_fields` 段落扩成：
+
+```python
+    new_fields: dict = {}
+    if req.op == "insert":
+        if req.sheet in ("表三甲", "表三丙"):
+            if not req.quota_no:
+                raise HTTPException(400, detail={"rejected": [
+                    {"code": "missing_quota_no"}]})
+            new_fields = await _quota_fields_or_400(db, req.quota_no)
+
+        elif req.sheet == "表四主材":
+            if not req.supply_type:
+                raise HTTPException(400, detail={"rejected": [
+                    {"code": "missing_supply_type"}]})
+            new_fields = {
+                "material_name": "", "material_spec": "", "unit": "",
+                "supply_type": req.supply_type,
+                # 与编辑器新建行一致的默认值（EditableMaterialTable 的默认分类）
+                "material_category": "其他", "remark": "",
+            }
+
+        elif req.sheet == "表四设备":
+            # 继承锚点行的大类；锚点无大类 → 400（spec §7.2，不猜）
+            anchor = grouped[req.sheet].get(req.after_record_id) \
+                if req.after_record_id is not None else None
+            if anchor is None and req.after_record_id is not None:
+                raise HTTPException(400, detail={"rejected": [
+                    {"code": "unknown_record"}]})
+            cat = (getattr(anchor, "equipment_category", "") or "") if anchor else ""
+            if not cat:
+                raise HTTPException(400, detail={"rejected": [
+                    {"code": "unknown_category",
+                     "detail": "锚点行没有大类，无法继承"}]})
+            new_fields = {
+                "equipment_name": "", "equipment_spec": "", "unit": "",
+                "material_code": "", "needs_installation": True,
+                "category_group": getattr(anchor, "category_group", "") or "",
+                "equipment_category": cat, "remark": "",
+            }
+
+        else:
+            raise HTTPException(400, detail={"rejected": [
+                {"code": "insert_not_supported_yet", "sheet": req.sheet}]})
+```
+
+> 集成工作量细表的 insert **本任务先不做**，留给 Task 10 —— 它需要先复用它自己的 `/resolve` 解析"单位工日"，与前三张表的机制不同，单独一步更清楚。
+
+- [ ] **Step 5: 扩展工厂函数**
+
+把 `_make_new_budget_entry` 泛化为按 sheet 分派：
+
+```python
+def _make_new_row(session_id: int, sheet: str, fields: dict):
+    """按 sheet 构造**未保存**的 ORM 实例，供 _bulk_upsert_sheet 读取属性。
+
+    为什么必须是 ORM 实例而不是 SimpleNamespace：_bulk_upsert_sheet 会
+    _detach(rows) → db.expunge(r)，对非映射对象会抛 UnmappedInstanceError。
+    未保存实例不在 identity map 里，expunge 是 no-op，安全。
+    """
+    from app.models import (
+        BudgetEntry, BudgetEquipmentEntry, BudgetMaterialEntry,
+    )
+
+    if sheet in ("表三甲", "表三丙"):
+        return BudgetEntry(
+            agent_session_id=session_id,
+            budget_type=BUDGET_TYPE_BY_SHEET[sheet],
+            quota_no=fields.get("quota_no", ""),
+            quota_name=fields.get("quota_name", ""),
+            unit=fields.get("unit", ""),
+            quantity=0,
+            skilled_days=fields.get("skilled_days", 0),
+            unskilled_days=fields.get("unskilled_days", 0),
+            machine_name="", machine_qty_per_unit=0, machine_unit_price=0,
+        )
+    if sheet == "表四主材":
+        return BudgetMaterialEntry(
+            agent_session_id=session_id,
+            material_name=fields.get("material_name", ""),
+            material_spec=fields.get("material_spec", ""),
+            unit=fields.get("unit", ""),
+            quantity=0, unit_price=0,
+            supply_type=fields.get("supply_type", "甲供材料"),
+            material_category=fields.get("material_category", "其他"),
+            remark=fields.get("remark", ""),
+        )
+    if sheet == "表四设备":
+        return BudgetEquipmentEntry(
+            agent_session_id=session_id,
+            equipment_name=fields.get("equipment_name", ""),
+            equipment_spec=fields.get("equipment_spec", ""),
+            unit=fields.get("unit", ""),
+            quantity=0, unit_price=0,
+            material_code=fields.get("material_code", ""),
+            needs_installation=fields.get("needs_installation", True),
+            category_group=fields.get("category_group", ""),
+            equipment_category=fields.get("equipment_category", ""),
+            remark=fields.get("remark", ""),
+        )
+    raise HTTPException(400, detail={"rejected": [
+        {"code": "insert_not_supported_yet", "sheet": sheet}]})
+```
+
+并把端点里 `row = _make_new_budget_entry(session_id, budget_type, new_fields)` 改为：
+
+```python
+            row = _make_new_row(session_id, req.sheet, new_fields)
+```
+
+（`budget_type` 变量随之不再需要，删掉那一行。）
+
+- [ ] **Step 6: 运行确认通过**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -6
+```
+Expected: `9 passed`
+
+- [ ] **Step 7: 全量测试**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
+```
+Expected: `104 passed`
+
+- [ ] **Step 8: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest
+git add quota/backend/app/api/agent.py quota/backend/tests/test_preview_rows_api.py
+git commit -m "feat(api): /preview/rows 支持表四主材(分段)与表四设备(继承大类)"
+```
+
+---
+
+## Task 10: 集成工作量细表 insert + 拒绝路径与 DB 不变性
+
+**Files:**
+- Modify: `backend/app/api/agent.py`
+- Test: `backend/tests/test_preview_rows_api.py`（追加）
+
+- [ ] **Step 1: 写失败测试**
+
+在 `test_preview_rows_api.py` 末尾追加：
+
+```python
+def test_insert_workload_row_resolves_unit_days():
+    asyncio.run(_insert_workload_resolves())
+
+
+async def _insert_workload_resolves():
+    from sqlalchemy import select
+    from app.agent.models import AgentSession
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import IntegrationWorkQuota, IntegrationWorkloadEntry
+
+    await init_db()
+    async with async_session() as db:
+        # 造一条可解析的集成定额（字段名以 integration_work_quota 模型为准）
+        db.add(IntegrationWorkQuota(
+            stage="实施", category="硬件", item_name="交换机集成",
+            grade="", unit="台", work_item="调测交换机",
+            base_days=2.5, attr_new=1.0, attr_reloc=0.5,
+            attr_expand=None, attr_online=None, rule_notes="", source_doc="",
+        ))
+        sess = AgentSession(user_id=1, project_name="细表", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+        db.add(IntegrationWorkloadEntry(
+            agent_session_id=sess.id, sort_order=1, device_name="设备1",
+            work_item="已有项", attr="新增", unit="台", quantity=1, unit_days=1.0))
+        await db.commit()
+        anchor = (await db.execute(
+            select(IntegrationWorkloadEntry)
+        )).scalars().one()
+
+        await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="insert", sheet="集成工作量细表",
+                                  after_record_id=anchor.id,
+                                  work_item="调测交换机", attr="新增"),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        rows = (await db.execute(
+            select(IntegrationWorkloadEntry)
+            .where(IntegrationWorkloadEntry.agent_session_id == sess.id)
+            .order_by(IntegrationWorkloadEntry.sort_order)
+        )).scalars().all()
+        assert len(rows) == 2
+        assert rows[1].work_item == "调测交换机"
+        assert rows[1].attr == "新增"
+        assert rows[1].unit_days == 2.5, "单位工日应由参照库解析带出"
+
+
+def test_unknown_record_is_400_and_db_unchanged():
+    asyncio.run(_unknown_record_400())
+
+
+async def _unknown_record_400():
+    from sqlalchemy import select
+    from fastapi import HTTPException
+    from app.agent.models import AgentSession
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="拒绝", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+        db.add(BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                           quota_no="A", quota_name="甲", unit="项",
+                           quantity=1, sort_order=1))
+        await db.commit()
+
+        before = [(r.id, r.quota_no, r.sort_order) for r in (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+        )).scalars().all()]
+
+        try:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="delete", sheet="表三甲", record_id=999999),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+            raise AssertionError("应抛 400")
+        except HTTPException as e:
+            assert e.status_code == 400
+            assert e.detail["rejected"][0]["code"] == "unknown_record"
+
+        after = [(r.id, r.quota_no, r.sort_order) for r in (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+        )).scalars().all()]
+        assert after == before, "拒绝路径绝不能改动 DB"
+
+
+def test_unknown_quota_no_is_400():
+    asyncio.run(_unknown_quota_400())
+
+
+async def _unknown_quota_400():
+    from fastapi import HTTPException
+    from app.agent.models import AgentSession
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="无定额", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+        try:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="insert", sheet="表三甲",
+                                      after_record_id=None, quota_no="NOPE-999"),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+            raise AssertionError("应抛 400")
+        except HTTPException as e:
+            assert e.status_code == 400
+            assert e.detail["rejected"][0]["code"] == "quota_not_found"
+
+
+def test_unknown_sheet_is_400():
+    asyncio.run(_unknown_sheet_400())
+
+
+async def _unknown_sheet_400():
+    from fastapi import HTTPException
+    from app.agent.models import AgentSession
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="无表", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+        try:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="delete", sheet="表五", record_id=1),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+            raise AssertionError("应抛 400")
+        except HTTPException as e:
+            assert e.status_code == 400
+            assert e.detail["rejected"][0]["code"] == "unknown_sheet"
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -8
+```
+Expected: 集成细表的用例 FAIL（走到 `insert_not_supported_yet`）；三个拒绝用例应已 PASS（若某个 FAIL，说明端点缺对应校验，补上）
+
+- [ ] **Step 3: 实现集成细表 insert**
+
+`backend/app/api/agent.py`，在 `preview_row_op` 的 `new_fields` 分支里、`表四设备` 之后加：
+
+```python
+        elif req.sheet == "集成工作量细表":
+            if not req.work_item:
+                raise HTTPException(400, detail={"rejected": [
+                    {"code": "missing_work_item"}]})
+            unit, unit_days = await _resolve_workload_or_400(
+                db, req.work_item, req.attr or "")
+            new_fields = {
+                "device_name": "", "work_item": req.work_item,
+                "attr": req.attr or "", "unit": unit,
+                "unit_days": unit_days, "total_days": 0,
+            }
+```
+
+并新增解析函数（**复用该表自己的 resolve 逻辑，不要另写一套**；签名按你在本任务 Step 1 抄下来的 `/resolve` 实际实现适配）：
+
+```python
+async def _resolve_workload_or_400(db: AsyncSession, work_item: str,
+                                   attr: str) -> tuple[str, float]:
+    """按 work_item + attr 解析出（单位, 单位定额值）。解析不出 → 400。
+
+    直接复用集成细表自己的解析实现 —— 该表的"属性系数"语义（新增/利旧搬迁/
+    扩容/现网调测）只应有**一处**定义，另写一套必然漂移。
+    """
+    from app.api.integration_workload import resolve_workload_entry
+
+    hit = await resolve_workload_entry(db, work_item, attr)
+    if hit is None:
+        raise HTTPException(400, detail={"rejected": [
+            {"code": "workload_unresolved",
+             "detail": f"{work_item}/{attr} 解析不出单位工日"}]})
+    return hit["unit"], hit["unit_days"]
+```
+
+> ⚠️ `resolve_workload_entry` 是**占位名** —— 请用 Step 1 查到的**真实函数名与返回结构**替换它，并同步调整上面的取值写法。若既有 `/resolve` 端点是内联实现、没有可复用的函数，则**把它抽成一个模块级函数**后再复用（这属于本任务范围内的重构），并在汇报里说明。
+> 注意 `/resolve` 返回的可能是**列表**（一条 work_item 对应多条），按实际结构取第一条的 `unit_days`。
+
+然后 `_make_new_row` 里补分支：
+
+```python
+    if sheet == "集成工作量细表":
+        from app.models import IntegrationWorkloadEntry
+
+        return IntegrationWorkloadEntry(
+            agent_session_id=session_id,
+            device_name=fields.get("device_name", ""),
+            work_item=fields.get("work_item", ""),
+            attr=fields.get("attr", ""),
+            unit=fields.get("unit", ""),
+            quantity=0,
+            unit_days=fields.get("unit_days", 0),
+            total_days=0,
+        )
+```
+
+- [ ] **Step 4: 运行确认通过**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -6
+```
+Expected: `13 passed`
+
+- [ ] **Step 5: 全量测试**
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
+```
+Expected: `108 passed`
+
+- [ ] **Step 6: 真实数据端到端验证（**关键验收**）**
+
+用 session 13 的真实数据跑一遍五张表的插入，验证坐标与顺序：
+
+```bash
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python - <<'PY'
+"""在临时克隆 session 上验证五张表的插入，避免污染 session 13。"""
+import asyncio, json, shutil, sqlite3, tempfile, os
+# 说明：本脚本只读 session 13、写临时克隆，见 docs/superpowers/specs §10 的数据安全要求
+PY
+```
+
+> **不要**在本步骤直接改 `data/quota.db` 里的 session 13。**复用**此前项目里已验证的做法：把目标 session 逐行克隆成一个临时 session（`agent_sessions` + 四张子表），只在临时 session 上操作，结束删除并做全字段比对证明原 session `IDENTICAL`。
+> 脚本放 `/tmp`，**不要提交**。若你判断这一步成本过高，可退化为**只跑上面的 pytest**，并在汇报里明确写「未做真实数据验证」。
+
+验收判据（若做了真实数据验证）：
+- 每张表插入后，`coord_map[sheet]` 的行号连续、`record_id` 与 DB 记录一一对应
+- 新行的值确实落在它自己的行号上（**不是相邻行** —— 这是"静默写错行"的直接检验）
+- 插入后 `GET /preview` 仍能返回 14+ 张表、无异常
+
+- [ ] **Step 7: 提交**
+
+```bash
+cd /home/clawhelper/telechat-latest
+git add quota/backend/app/api/agent.py quota/backend/tests/test_preview_rows_api.py
+git commit -m "feat(api): /preview/rows 支持集成工作量细表 + 拒绝路径与 DB 不变性测试"
+```
+
+---
+
+## Self-Review（写完后自查，已执行）
+
+**1. Spec coverage（逐条对照 spec §2 目标与 §15 阶段）**
+
+| spec 条目 | 覆盖任务 |
+|---|---|
+G1 插入一行（用户指定位置） | Task 7/8/9/10 |
+G2 关键词检索 + 自动带出（服务端填充） | Task 4（检索接口带定额编号）+ Task 7（`_quota_fields_or_400`）+ Task 10（`_resolve_workload_or_400`） |
+G3 删除一行 | Task 8 |
+G4 调整顺序（上移/下移） | Task 8 |
+G5 覆盖五张表 | Task 7（三甲/三丙）+ Task 9（主材/设备）+ Task 10（细表） |
+G6 交互入口在网格外 | **不在本计划**（前端，计划 2） |
+G7 E2E 入库 | **不在本计划**（前端，计划 2） |
+§5.1 `budget_entries.sort_order` + 迁移 | Task 1 |
+§5.2 D2 修复 | Task 3 |
+§5.4 D1 修复 | Task 4 |
+§6 接口契约（单端点/record_id 定位/服务端流程） | Task 7–10 |
+§7 各表插入语义（分段、继承大类） | Task 5（纯函数）+ Task 9（端点） |
+§9 错误处理 | Task 10（`unknown_record` / `quota_not_found` / `unknown_sheet`）+ Task 9（`unknown_category`） |
+§10.1 测试策略第 1/2/3/4/5/6/7/8/9/11 项 | Task 1/3/4/7/8/9/9/10/6（第 9 项坐标一致性由 Task 6 的对齐测试 + Task 10 Step 6 覆盖） |
+
+**发现的缺口（已在本计划内补上）**：
+- spec §5.3 只说"其余三张表无需 schema 变更"，**漏了"读/写路径必须与 sort_order 对齐"** —— 若不对齐，`/preview/save` 会把手工调过的顺序打乱。已在 **Task 6** 补上。
+- spec §10.1 第 10 项（溢出不回归）**本计划未覆盖** —— 它需要"往大类五插一行"并验算小计公式，属**跨模块**验证，且 spec §13 已列为已知风险（该路径已在跑）。**留给计划 2 的端到端验收**，此处显式记录为未覆盖。
+
+**2. Placeholder scan**
+
+- Task 4 Step 1 与 Task 10 Step 1 要求"先抄真实签名再写代码" —— 这是**刻意的**，因为那两个函数的签名我未逐字核实（`quota_search` 的依赖参数、`/resolve` 的函数名与返回结构）。
+- Task 10 Step 3 的 `resolve_workload_entry` 已**显式标注为占位名**并给出替换要求，不是隐性 TODO。
+- 除以上两处，**无 TBD / "类似 Task N" / "加适当错误处理"**。
+
+**3. Type consistency（跨任务符号一致性）**
+
+| 符号 | 定义处 | 使用处 | 一致 |
+|---|---|---|---|
+`RowOpError.code` | Task 5 | Task 7（`e.code` → 400 rejected） | ✅ |
+`plan_row_op(rows, op, *, new_fields, new_key, segment_field)` | Task 5 | Task 7 | ✅ |
+`SEGMENT_FIELD_BY_SHEET` | Task 5 | Task 7 | ✅ |
+`_NEW_ROW_KEY` | Task 7 | Task 7 | ✅ |
+`_make_new_row(session_id, sheet, fields)` | Task 9 | Task 7（Task 9 改名）、Task 10 | ✅ |
+`PreviewRowRequest` 字段名 | Task 7 | Task 8/9/10 | ✅ |
+`_backfill_budget_entry_sort_order(conn)` | Task 1 | Task 1 | ✅ |
+`BudgetEntryBulkItem.sort_order` | Task 3 | Task 6（`sort_order=i + 1`） | ✅ |
+1 起始约定 | Task 1（回填）/ Task 3（兜底 `i+1`）/ Task 5（`resequence`）/ Task 6（`i+1`） | — | ✅ 四处一致 |
+
+---
+
+## 执行交接
+
+**计划已保存到 `docs/superpowers/plans/2026-09-15-preview-row-editing-backend.md`。两种执行方式：**
+
+**1. Subagent-Driven（推荐）** —— 每个任务派一个全新的子代理，任务之间我来审查，迭代快。
+> ⚠️ 本项目实测：**单个子代理任务超过约 10 分钟 / 40+ 次工具调用容易 idle timeout**。但**超时通常只截断汇报，工作往往已跑完并提交** —— 超时后固定先 `git log --oneline -5` + `git status --porcelain` 再决定，不要重复派发。
+> 建议按 Task 粒度派发（本计划 10 个 Task 天然适合），**不要一次派多个 Task**。
+
+**2. Inline Execution** —— 在本会话内按 `executing-plans` 批量执行，带检查点。
+
+**选哪种？**
+
+> 另：**计划 2（前端）** 需要先做 T0 —— 验证 Univer facade 能否**读取当前选区**（操作条靠它判断"选中行"）。这是计划 2 的第一个任务，也是唯一一个可能反过来影响交互设计的未知数。
+
