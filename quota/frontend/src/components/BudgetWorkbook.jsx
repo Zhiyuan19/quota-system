@@ -15,6 +15,7 @@
  *   - sheet.command.clear-selection-content :12274  Delete 键清除内容
  *   - sheet.mutation.set-range-values       :2364   值变更 mutation（公式重算也走它）
  *     → 只监听不拦截（拦了会冻住公式列），坐标与值直接来自 cellValue 矩阵
+ *   - sheet.operation.set-selections        :5053   设置选区（含程序化 activate；onSelectionChange 不响应它）
  * 取坐标 / 取值用到的 facade 方法（@univerjs/sheets/lib/types/facade）：
  *   f-workbook.d.ts getSheetByName :207 / getSheetBySheetId :194 / getActiveRange :395
  *   f-worksheet.d.ts getRange :229-258
@@ -38,6 +39,7 @@ const { Text } = Typography;
 const CMD_SET_RANGE_VALUES = 'sheet.command.set-range-values';
 const CMD_CLEAR_CONTENT = 'sheet.command.clear-selection-content';
 const MUT_SET_RANGE_VALUES = 'sheet.mutation.set-range-values';
+const CMD_SET_SELECTIONS = 'sheet.operation.set-selections';
 
 /** 只读区底纹色（矩阵外） */
 const READONLY_BG = '#f2f2f2';
@@ -210,12 +212,13 @@ const BudgetWorkbook = ({ sessionId }) => {
    * 当前活动表名 + 选中行（**1 基**，与 coord_map 的键一致；null = 没读到选区）。
    *
    * ⚠️ 行号必须在这里用 facade **现读**，不能取 `onSelectionChange` 的回调参数：
-   * 那个回调给的是裸 `IRange`（`constructor.name === 'Object'`，**没有 `getRow()`**），
-   * 且**不带 sheet 维度**（T0 实测，见本计划 §0.2）。回调只当"选区可能变了"的信号。
+   * 那个回调给的是裸 `IRange[]`（元素是 `constructor.name === 'Object'` 的普通对象、
+   * **没有 `getRow()`**），且**不带 sheet 维度**（T0 实测，见本计划 §0.2）。
+   * 回调只当"选区可能变了"的信号。
    *
    * `selection` 的值由 Task 4 的行操作条消费；本 Task 只负责跟踪，故此刻是"有意的未使用"。
    */
-  // eslint-disable-next-line no-unused-vars
+  // eslint-disable-next-line no-unused-vars -- Task 4 的行操作条消费后删除本指令
   const [selection, setSelection] = useState({ sheetName: null, row: null });
 
   useEffect(() => {
@@ -493,8 +496,7 @@ const BudgetWorkbook = ({ sessionId }) => {
         });
       };
 
-      // 这里有两类选区信号，各自覆盖的路径不同：手势类（onSelectionChange / 切表）与
-      // 命令类（下面的 set-selections），任一条失效都不会让另一些路径跟着失效。
+      // 这里有两类选区信号（手势类 / 命令类），任一条失效都不会让另一些路径跟着失效。
       disposables = [
         univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, handler(false)),
         univerAPI.addEvent(univerAPI.Event.CommandExecuted, handler(true)),
@@ -503,28 +505,28 @@ const BudgetWorkbook = ({ sessionId }) => {
           if (typeof id === 'string') activeSheetIdRef.current = id;
           // 切表**不**触发 onSelectionChange（T0 实测），这里补一次，
           // 否则操作条会一直停留在上一张表的选中行上。
-          // 必须延后一拍：切表瞬间的选区还是 null（Task 3 落地记录有实测数据）。
+          //（延后一拍的原因见 readSelectionDeferred）
           readSelectionDeferred();
         }),
         // 选区变化订阅挂在 FWorkbook 上（不是 FWorksheet），实际是 selectionMoveEnd$。
         // 用可选链保护：拿不到就不订阅，操作条退化为"选中行未知"（按钮禁用），不报错。
         univerAPI.getActiveWorkbook?.()?.onSelectionChange?.(() => readSelection()),
         // 追加的选区刷新信号：命令 `sheet.operation.set-selections` 在**程序化**
-        // `FRange.activate()` 与真实鼠标点击时都会派发，而 `onSelectionChange`
-        // （底层 selectionMoveEnd$）**只响应真实用户手势**（Task 3 的对照实验证伪了
-        // T0 的"程序化 activate 会触发"）。没有它时，E2E 用 facade 设选区后操作条不会刷新。
-        // 仍走延后一拍：命令派发期间选区可能还没落到 service 上。
+        // `FRange.activate()` 与真实鼠标点击时都会派发，而 `onSelectionChange`（底层
+        // selectionMoveEnd$）只响应带 `type=2 (MOVE_END)` 的 `setSelections`（用户手势
+        // 走这条）；程序化 `FWorkbook.setActiveRange` 调 `syncExecuteCommand` 时不传
+        // `type` ⇒ 落 `ONLY_SET`(3)，只推 `_selectionSet$`、不推 `moveEnd`，故不刷新
+        // （Task 3 的对照实验也证伪了 T0 的"程序化 activate 会触发"）。
+        // 没有它时，E2E 用 facade 设选区后操作条不会刷新。
+        // 仍延后一拍：与切表 / 首帧路径同构（实测此处同步读已能拿到新选区）。
         univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
-          if (event?.id === 'sheet.operation.set-selections') readSelectionDeferred();
+          if (event?.id === CMD_SET_SELECTIONS) readSelectionDeferred();
         }),
       ].filter(Boolean);
 
       // 初始状态也要有值，否则用户不改选区就点按钮时，操作条会以为自己没有选中行。
-      // ⚠️ 必须延后一拍 —— 同步读在挂载瞬间同样是 null（实测 `cellNull: true`，
-      // 下一拍才拿到 A1）。
-      // 注：这里**不需要** eslint-disable react-hooks/set-state-in-effect：
-      // 该规则对本项目这种"经函数间接调用 setState"的写法不报错
-      // （实测加上 disable 反而会被报 `Unused eslint-disable directive`）。
+      //（延后一拍的原因见 readSelectionDeferred）
+      // 注：无需 eslint-disable react-hooks/set-state-in-effect（经函数间接调用 setState 不报该规则；加了反被报 Unused eslint-disable directive）。
       readSelectionDeferred();
     } catch (e) {
       console.error('[BudgetWorkbook] Univer 初始化失败:', e);
