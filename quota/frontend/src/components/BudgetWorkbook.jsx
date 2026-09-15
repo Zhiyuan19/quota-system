@@ -427,6 +427,20 @@ const BudgetWorkbook = ({ sessionId }) => {
         ));
       };
 
+      /**
+       * 延后一拍再读选区。
+       *
+       * 为什么需要它：切表与首次挂载这两处，**同步**读会拿到 null —— 实测
+       * `ActiveSheetChanged` 派发期间 `getSelection().getCurrentCell()` 与
+       * `getActiveRange()` 都是 null（用 `params.activeSheet` 直读也一样），
+       * 下一拍才恢复成新表的选区（默认 A1）。不延后就会表现为"切表后选中行未知"。
+       *
+       * 卸载守卫复用 effect 作用域里已有的 `cancelled`，不新增状态。
+       */
+      const readSelectionDeferred = () => {
+        setTimeout(() => { if (!cancelled) readSelection(); }, 0);
+      };
+
       const handler = (record) => (event) => {
         const isMutation = event.id === MUT_SET_RANGE_VALUES;
         if (!record) {
@@ -487,18 +501,21 @@ const BudgetWorkbook = ({ sessionId }) => {
           if (typeof id === 'string') activeSheetIdRef.current = id;
           // 切表**不**触发 onSelectionChange（T0 实测），这里补一次，
           // 否则操作条会一直停留在上一张表的选中行上。
-          readSelection();
+          // 必须延后一拍：切表瞬间的选区还是 null（Task 3 落地记录有实测数据）。
+          readSelectionDeferred();
         }),
         // 选区变化订阅挂在 FWorkbook 上（不是 FWorksheet），实际是 selectionMoveEnd$。
         // 用可选链保护：拿不到就不订阅，操作条退化为"选中行未知"（按钮禁用），不报错。
         univerAPI.getActiveWorkbook?.()?.onSelectionChange?.(() => readSelection()),
       ].filter(Boolean);
 
-      // 初始状态也要有值（T0：工作簿挂载后就已存在选区），
-      // 否则用户不改选区就点按钮时，操作条会以为自己没有选中行。
-      // 同步置状态是刻意的初始化行为，且 setSelection 内部已做了相同值短路。
-      // 实测规则不会对「经函数间接调用」的 setState 报 set-state-in-effect，故无需 disable 指令。
-      readSelection();
+      // 初始状态也要有值，否则用户不改选区就点按钮时，操作条会以为自己没有选中行。
+      // ⚠️ 必须延后一拍 —— 同步读在挂载瞬间同样是 null（实测 `cellNull: true`，
+      // 下一拍才拿到 A1）。
+      // 注：这里**不需要** eslint-disable react-hooks/set-state-in-effect：
+      // 该规则对本项目这种"经函数间接调用 setState"的写法不报错
+      // （实测加上 disable 反而会被报 `Unused eslint-disable directive`）。
+      readSelectionDeferred();
     } catch (e) {
       console.error('[BudgetWorkbook] Univer 初始化失败:', e);
       // createUniverInstance 同步抛错，需同步把失败反映到 UI
