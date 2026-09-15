@@ -1868,7 +1868,64 @@ git commit -m "feat(api): /preview/rows 支持删除行与上移下移"
      ```
      若 Task 9 决定"`move` 也不得跨段"，则该断言应改为"**no-op**"（`[(1,甲),(2,甲),(3,乙),(4,乙)]`）或"抛 `RowOpError`"，届时此断言即为判别断言。
      **本 Task 不改 `plan_row_op` 的分段行为** —— 这是 Task 9 的决策。
+     **⚠️ 可达性订正（I1，本次审查实测）**：这**不是**纯函数层的纸面现象 —— 该行为**经
+     `/preview/rows` 可达**：实测 `sheet=表四主材, op=move, direction=up` 返回
+     **`applied=True`** 且行序被打散（`m1甲, m3乙, m2甲, m4乙`）并真的落库。把它写成
+     "纯函数层的契约" 会让人低估紧迫度，**按端点级缺陷对待**（决策仍在 Task 9）。
+     纯函数层 characterization 用例：`tests/test_preview_rows.py::test_move_across_segment_boundary_swaps_rows`。
 - **未验证项**：跨段 `move` 的**端到端**（经 `/preview/rows` + `_bulk_upsert_sheet` 落库后表四主材的分段是否仍被工作簿渲染视为分段）**未测** —— 按任务要求只做纯函数层调查。`表四设备` / `集成工作量细表` 上的 delete/move 仍未测（计划原文也把它们留在 Task 9）。
+- **C1（Critical，代码质量审查新发现，已修）｜空载荷 bulk-upsert 漏 `budget_type` 过滤 ⇒ 跨段静默数据丢失**：
+  - **事实**：`budget_entries.py` 的 `bulk_upsert` 原有**两条**删除路径。非空载荷先取
+    `entries[0].budget_type` 再按 `(session_id, budget_type)` 删；**空载荷那条只按 `session_id` 删**
+    ⇒ 把同一 session 的**另一段**一起删光（表三甲 `construction` / 表三丙 `instrument` **共用**
+    `budget_entries` 一张表）。
+  - **可达路径**：`POST /preview/rows` 的 `delete` 删掉某段**最后一行** ⇒ `_bulk_upsert_sheet` 的载荷
+    变成空列表 ⇒ 走进该分支；对称方向同样成立。修前实测（判禁用例）：`assert [] == ['instrument']`。
+    这与本文件 `test_delete_row` 的 `assert len(rows) == len(before) - 1`（"delete 后总数没有 -1"）
+    **直接矛盾** —— 那条断言当时没红，是因为它的 session 只有一个段，掩盖了这个缺陷。
+  - **修法**：`BulkUpsertRequest` 增加可选 `budget_type`；两条删除路径**统一成一条**（非空载荷仍取
+    `entries[0].budget_type`，空载荷取 `req.budget_type`；两者皆无 ⇒ 400 `missing_budget_type`，
+    **不猜**）。`agent.py` 的 `_bulk_upsert_sheet` 在表三甲/三丙分支显式带 `budget_type=`；
+    前端 `EditableBudgetTable.handleSave` 的请求体顶层补 `budget_type`（同一空载荷的"把本段行全删光
+    再保存"路径，**仅静态改动、本仓库无前端测试**）。
+    **对既有调用方的影响**：非空载荷行为**完全不变**（仍取 `entries[0].budget_type`）；只有"空载荷"
+    从"静默删两段"变成"按指定段删 / 缺参数时 400"。仓库内无测试直接传空载荷给该端点（`_bulk_upsert_sheet`
+    是唯一调用方）。
+  - **回归用例**：`tests/test_preview_rows_api.py` 的
+    `test_delete_last_row_of_a_segment_keeps_other_segment`、
+    `test_delete_last_row_of_other_segment_keeps_first`（各段唯一一行，删一段后断言**剩下的是哪一段**，
+    不只断言总数）、`test_empty_bulk_upsert_without_budget_type_400_and_db_untouched`（400 +
+    `_budget_fingerprint` 断言 DB 一字未动）。
+  - **另外三个 bulk-upsert 端点核查结论（逐个）**：
+    | 端点 | 空载荷分支是否存在/分段 | 结论 |
+    |---|---|---|
+    | `budget_materials.bulk_upsert_materials` | 无独立空载荷分支（单条删除路径，恒按 session 删全表）；表四主材的 `supply_type` 分段**在同一张 sheet 内** | **不适用**：该表与 sheet 一一对应，"整表覆盖"就是该表全部，无"一张表被两张 sheet 分段共用"的情形 |
+    | `budget_equipment.bulk_upsert_equipment` | 同上（`equipment_category` 只是行内分组，不构成跨 sheet 分段） | **不适用**（理由同上） |
+    | `integration_workload.bulk_upsert_workload` | 同上；唯一额外调用方 `_materialize_workload_prefill` 有 `not rows_by_sheet["集成工作量细表"]` 守卫（表为空时才走） | **不适用**（理由同上） |
+    三者若将来出现"另一张 sheet 复用同一张表"的设计，即会把 C1 的缺陷原样复制过去 —— 届时按同一思路
+    （显式分段字段 + 缺参数 400）修。
+- **I3｜错误 code 清单（本次补齐；区分「端点级」与「纯函数层」两栏）**：
+
+  | 层 | code | 出处 | 触发条件 |
+  |---|---|---|---|
+  | 端点级 | `unknown_sheet` | `agent.py::preview_row_op` | `req.sheet` 不在五张表内（带 `sheet`） |
+  | 端点级 | `missing_quota_no` | 同上 | 表三甲/三丙 `insert` 缺 `quota_no`（带 `sheet`） |
+  | 端点级 | `insert_not_supported_yet` | 同上 | `insert` 落在表四主材/设备/细表上（带 `sheet`） |
+  | 端点级 | `quota_not_found` | `agent.py::_quota_fields_or_400` | `quota_no` 在参照库查不到（带 `quota_no`） |
+  | 端点级 | `missing_record_id` | `preview_row_op` | `delete`/`move` 缺 `record_id`（带 `sheet`，**本次补**） |
+  | 端点级 | `missing_budget_type` | `budget_entries.py::bulk_upsert` | 空载荷且未指定 `budget_type`（**本次新增**，见 C1） |
+  | 纯函数层（`RowOpError.code`，由端点透传为 400 `rejected[0].code`） | `unknown_record` | `preview_rows.py` | `delete`/`move` 的 `record_id`、`insert` 的 `after_record_id` 不存在 |
+  | 纯函数层 | `bad_direction` | 同上 | `direction` 不是 `up`/`down` |
+  | 纯函数层 | `bad_op` | 同上 | `op` 不是 `insert`/`delete`/`move` |
+  | 纯函数层 | `missing_segment` | 同上 | 分段表操作未提供 `segment_field`（或行内无该字段） |
+
+- **M4｜待办（本次不做，登记以免遗忘）：`asyncio.run` 样板收敛**。`tests/test_preview_rows_api.py`
+  里 23 对 `def test_x(): asyncio.run(_x())` 是纯机械样板（`pytest.ini` 已设 `asyncio_mode = auto`，
+  `tests/test_mailer.py` 就是裸 `async def test_`）。**做法**：删掉同步壳、把 `_x` 原地改名为
+  `async def test_x`（docstring 与断言原文照搬），预计减 ~250-300 行；**落地前先跑一次全量**
+  确认没有事件循环相关的新红。**本次不动**（纯重构、面大、与 C1 无关）。
+- **本次（C1 批次）实测计数**：`tests/test_preview_rows_api.py` **26 passed**（C1 前基线 23）、
+  `tests/test_preview_rows.py` **21 passed**（基线 20）、全量 **229 passed**（基线 225）。
 
 ---
 
@@ -2468,7 +2525,7 @@ G7 E2E 入库 | **不在本计划**（前端，计划 2） |
 §5.4 D1 修复 | Task 4 |
 §6 接口契约（单端点/record_id 定位/服务端流程） | Task 7–10 |
 §7 各表插入语义（分段、继承大类） | Task 5（纯函数）+ Task 9（端点） |
-§9 错误处理 | Task 10（`unknown_record` / `quota_not_found` / `unknown_sheet`）+ Task 9（`unknown_category`） |
+§9 错误处理 | Task 10（`unknown_record` / `quota_not_found` / `unknown_sheet`）+ Task 9（`unknown_category`）+ **Task 8「落地记录」的 I3 表（完整 code 清单）**：端点级 6 个 —— `unknown_sheet` / `missing_quota_no` / `insert_not_supported_yet` / `quota_not_found` / `missing_record_id` / `missing_budget_type`；纯函数层 4 个 —— `unknown_record` / `bad_direction` / `bad_op` / `missing_segment` |
 §10.1 测试策略第 1/2/3/4/5/6/7/8/9/11 项 | Task 1/3/4/7/8/9/9/10/6（第 9 项坐标一致性由 Task 6 的对齐测试 + Task 10 Step 6 覆盖） |
 
 **发现的缺口（已在本计划内补上）**：
