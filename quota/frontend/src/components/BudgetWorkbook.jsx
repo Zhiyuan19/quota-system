@@ -206,6 +206,17 @@ const BudgetWorkbook = ({ sessionId }) => {
   const [saving, setSaving] = useState(false);
   /** 递增即重建 Univer 实例（放弃修改时用它把画面还原回当前快照） */
   const [renderKey, setRenderKey] = useState(0);
+  /**
+   * 当前活动表名 + 选中行（**1 基**，与 coord_map 的键一致；null = 没读到选区）。
+   *
+   * ⚠️ 行号必须在这里用 facade **现读**，不能取 `onSelectionChange` 的回调参数：
+   * 那个回调给的是裸 `IRange`（`constructor.name === 'Object'`，**没有 `getRow()`**），
+   * 且**不带 sheet 维度**（T0 实测，见本计划 §0.2）。回调只当"选区可能变了"的信号。
+   *
+   * `selection` 的值由 Task 4 的行操作条消费；本 Task 只负责跟踪，故此刻是"有意的未使用"。
+   */
+  // eslint-disable-next-line no-unused-vars
+  const [selection, setSelection] = useState({ sheetName: null, row: null });
 
   useEffect(() => {
     let cancelled = false;
@@ -403,6 +414,19 @@ const BudgetWorkbook = ({ sessionId }) => {
         Object.entries(snapshot.sheets || {}).map(([id, s]) => [id, s?.name])
       );
 
+      /** 现读当前选区（活动表名 + 主格行号，1 基）。读不到就给 null，绝不猜行号。 */
+      const readSelection = () => {
+        const wb = univerAPI.getActiveWorkbook?.();
+        const ws = wb?.getActiveSheet?.();
+        const sheetName = ws?.getSheetName?.() || null;
+        const cell = ws?.getSelection?.()?.getCurrentCell?.() || null;
+        const row = Number.isInteger(cell?.actualRow) ? cell.actualRow + 1 : null;
+        // 选区移动非常频繁：值没变就返回原对象，React 会跳过这次重渲染
+        setSelection((prev) => (
+          prev.sheetName === sheetName && prev.row === row ? prev : { sheetName, row }
+        ));
+      };
+
       const handler = (record) => (event) => {
         const isMutation = event.id === MUT_SET_RANGE_VALUES;
         if (!record) {
@@ -461,8 +485,20 @@ const BudgetWorkbook = ({ sessionId }) => {
         univerAPI.addEvent(univerAPI.Event.ActiveSheetChanged, (params) => {
           const id = params?.activeSheet?.getSheetId?.();
           if (typeof id === 'string') activeSheetIdRef.current = id;
+          // 切表**不**触发 onSelectionChange（T0 实测），这里补一次，
+          // 否则操作条会一直停留在上一张表的选中行上。
+          readSelection();
         }),
-      ];
+        // 选区变化订阅挂在 FWorkbook 上（不是 FWorksheet），实际是 selectionMoveEnd$。
+        // 用可选链保护：拿不到就不订阅，操作条退化为"选中行未知"（按钮禁用），不报错。
+        univerAPI.getActiveWorkbook?.()?.onSelectionChange?.(() => readSelection()),
+      ].filter(Boolean);
+
+      // 初始状态也要有值（T0：工作簿挂载后就已存在选区），
+      // 否则用户不改选区就点按钮时，操作条会以为自己没有选中行。
+      // 同步置状态是刻意的初始化行为，且 setSelection 内部已做了相同值短路。
+      // 实测规则不会对「经函数间接调用」的 setState 报 set-state-in-effect，故无需 disable 指令。
+      readSelection();
     } catch (e) {
       console.error('[BudgetWorkbook] Univer 初始化失败:', e);
       // createUniverInstance 同步抛错，需同步把失败反映到 UI
