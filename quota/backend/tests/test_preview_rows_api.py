@@ -657,6 +657,35 @@ async def _preview_rows_http_contract():
         assert r.json()["detail"]["rejected"][0]["code"] == "missing_quota_no"
         assert r.json()["detail"]["rejected"][0]["sheet"] == "表三甲"
 
+        # ── delete / move 也走真实路由（Task 8 补：此前 HTTP 契约只覆盖 insert）──
+        # ⚠️ 取 id 必须从**响应里的 coord_map** 现取，不能复用上面缓存的 `anchor_id` ——
+        # 每次行操作都是整表删光重插、主键不可依赖（可能被复用）。这也正是客户端应
+        # 遵循的用法：定位用**当前快照**里的 record_id。
+        ids = [e["record_id"] for e in body["coord_map"]["表三甲"].values()]
+        assert len(ids) == 2, body["coord_map"]["表三甲"]
+
+        r = await client.post(
+            f"{API}/sessions/{sid}/preview/rows", headers=headers,
+            json={"op": "delete", "sheet": "表三甲", "record_id": ids[0]})
+        assert r.status_code == 200, r.json()
+        assert r.json()["applied"] is True
+        left = [e["record_id"] for e in r.json()["coord_map"]["表三甲"].values()]
+        assert len(left) == 1, r.json()["coord_map"]["表三甲"]
+
+        # 单行上的 move 是 no-op（有意契约），但**必须**经路由返回 200。
+        r = await client.post(
+            f"{API}/sessions/{sid}/preview/rows", headers=headers,
+            json={"op": "move", "sheet": "表三甲",
+                  "record_id": left[0], "direction": "up"})
+        assert r.status_code == 200, r.json()
+
+        # 缺 record_id → missing_record_id（Task 8 新增的守卫，同样走真实路由）。
+        r = await client.post(
+            f"{API}/sessions/{sid}/preview/rows", headers=headers,
+            json={"op": "delete", "sheet": "表三甲", "record_id": None})
+        assert r.status_code == 400, r.json()
+        assert r.json()["detail"]["rejected"][0]["code"] == "missing_record_id"
+
 
 # ── Task 8：`delete` / `move` ─────────────────────────────────────────────
 # ⚠️ 执行记录（**别当成 TDD 红灯**）：计划 Task 8 Step 2 预期"这些用例改前会失败"，
@@ -800,7 +829,9 @@ async def _delete_row_instrument():
                 if r.budget_type == "instrument"]
         assert [r.quota_no for r in inst] == ["INST-1", "INST-3"]
         assert [r.sort_order for r in inst] == [1, 2]      # 恒真，见上一条用例说明
-        assert all(r.budget_type == "instrument" for r in inst)
+        # 注：此处曾有一条 `assert all(r.budget_type == "instrument" for r in inst)` ——
+        # 上面的列表推导**已按该字段过滤**，属纯重言式（零判别力），已删。
+        # "没串段"由下面表三甲段的逐字段比对承担。
         assert [(r.quota_no, r.quantity) for r in inst] == [("INST-1", 1), ("INST-3", 3)], \
             "删表三丙写坏了同段相邻行"
 
@@ -1082,9 +1113,11 @@ def test_move_beyond_edge_is_noop():
 
     `plan_row_op` 的 move 分支对越界下标**显式不打乱**并注「边界：原地不动，不算错误」
     —— 用户点第一行的"上移"不该报错。这里把该契约钉住。
-    ⚠️ 但端点**仍会**走 `_bulk_upsert_sheet`（整表删光重插）⇒ 主键会换，
-    所以**不能**断言"DB 一字未动"（`_budget_fingerprint` 含 id，必变）；
-    只能断言**顺序与字段未变**（那才是 no-op 的可观测语义）。
+    ⚠️ 但端点**仍会**走 `_bulk_upsert_sheet`（整表删光重插）⇒ **主键不可依赖**：
+    实测它在 delete 场景会**复用**被删行的 id（`[(1,A),(2,B),(3,C)]` → `[(1,A),(2,C)]`），
+    在 move 场景则**保持不变** —— 所以既不能断言"原 record_id 查不到"，也不能断言
+    "DB 一字未动"（`_budget_fingerprint` 含 id）。只能断言**顺序与字段未变** ——
+    那才是 no-op 的可观测语义。
     """
     asyncio.run(_move_beyond_edge())
 
@@ -1104,7 +1137,7 @@ async def _move_beyond_edge():
         user = type("U", (), {"id": 1})()
 
         for target_no, direction in (("A", "up"), ("C", "down")):
-            # 每次操作后主键会换，必须重新查（见 docstring）
+            # 每次操作后主键**不可依赖**（整表重写、可能被复用），必须重新查（见 docstring）
             target = (await db.execute(
                 select(BudgetEntry).where(
                     BudgetEntry.agent_session_id == sess.id,

@@ -1847,9 +1847,10 @@ git commit -m "feat(api): /preview/rows 支持删除行与上移下移"
   `if req.op in ("delete", "move") and req.record_id is None: raise HTTPException(400, detail={"rejected": [{"code": "missing_record_id"}]})`。
 - **追加覆盖（计划原文之外）**：
   - **A｜表三丙**：`delete` / `move` 各覆盖一次 `sheet="表三丙"`（`budget_type="instrument"`），并断言同 session 的**表三甲段逐字段未动**（复用 `_budget_fingerprint` 按 `budget_type` 过滤）。Task 7「标题写两张表、只测一张」的教训未重犯。
-  - **B｜钉住 DB 结果**：每条成功路径除 `quota_no` 顺序外，还断言 ①被删行**确实不在了**（总数 -1 且本 session 再无该 `quota_no`）、②相邻行 `quota_name` / `quantity` 原样（整表删光重插最易写坏）、③`sort_order` 序列连续 —— 并**在注释里写明 ③ 是恒真的**（Task 6 起 `_bulk_upsert_sheet` 硬写 `i + 1`），判别力由 ① ② 承担。**未**断言"原 `record_id` 查不到"：整表删光重插会换主键、SQLite 还可能复用最小 rowid ⇒ 该断言恒真甚至误报（注释已写明）。
+  - **B｜钉住 DB 结果**：每条成功路径除 `quota_no` 顺序外，还断言 ①被删行**确实不在了**（总数 -1 且本 session 再无该 `quota_no`）、②相邻行 `quota_name` / `quantity` 原样（整表删光重插最易写坏）、③`sort_order` 序列连续 —— 并**在注释里写明 ③ 是恒真的**（Task 6 起 `_bulk_upsert_sheet` 硬写 `i + 1`），判别力由 ① ② 承担。**未**断言"原 `record_id` 查不到"：整表删光重插后**主键不可依赖**（实测 delete 场景会**复用**被删行的 id）⇒ 该断言可能**误报**（注释已写明）。
   - **C｜拒绝路径 + DB 未变**：`delete`/`move` 缺 `record_id` → 400 `missing_record_id`；`record_id` 不存在 → 400 `unknown_record`；`direction="sideways"` → 400 `bad_direction`；**每条都用 `_budget_fingerprint` 断言 DB 一字未动**。
-    边界：`move up` on 首行 / `move down` on 末行 = **no-op，不是 400**（`plan_row_op` 的 move 分支对越界下标显式不打乱，注释「边界：原地不动，不算错误」）—— 这是**有意契约**，已钉住。⚠️ 但端点**仍会**整表重写（主键会换），故该用例只能断言"顺序与字段未变"，**不能**断言 DB 一字未动（`_budget_fingerprint` 含 `id`，必变）——注释已写明。
+    边界：`move up` on 首行 / `move down` on 末行 = **no-op，不是 400**（`plan_row_op` 的 move 分支对越界下标显式不打乱，注释「边界：原地不动，不算错误」）—— 这是**有意契约**，已钉住。⚠️ 但端点**仍会**整表重写，故该用例只能断言"顺序与字段未变"，**不能**断言 DB 一字未动（`_budget_fingerprint` 含 `id`）。
+    **主键不可依赖**：实测 delete 场景会**复用**被删行的 id（`[(1,A),(2,B),(3,C)]` → `[(1,A),(2,C)]`），move 场景则**保持不变** ⇒ 既不能断言"原 `record_id` 查不到"，也不能断言"DB 一字未动"。**注意不要写成"主键必变"**（曾被审查证伪）。
 - **D｜跨段 `move` 的契约（只调查+记录，未改行为）**：
   1. `plan_row_op` 里 `segment_field` **只参与 `insert`**（`preview_rows.py:96-108`）；`delete` 与 `move` 的分支**完全不读它**（`:114-128`）。
   2. **在分段表（表四主材）上 `move` 跨段边界时，当前行为是「把行换到另一段」** —— 不是 no-op、也不报错。`move` 只按下标 `work[i] ↔ work[j]` 交换，`supply_type` 跟着行一起走，于是段的**连续性被破坏**。
