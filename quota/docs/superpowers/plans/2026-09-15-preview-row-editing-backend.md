@@ -556,7 +556,9 @@ async def _preview_rows_order():
 | Task 5 末 | **202** |
 | Task 6 末 | **207**（+5） |
 | Task 7 末 | **209**（+2） |
-| Task 8–10 | **待实测** |
+| Task 8 末（含 C1 批次） | **229**（+20） |
+| Task 9 末 | **233**（+4：三甲/三丙 insert 3 条 + 纯函数层同段正控 1 条） |
+| Task 10 | **待实测** |
 
 **Task 8–10 不要沿用上表**：每个 Task 开跑前先记下**当时**的实测数（`./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3`），把期望写成"实测基线 + 本任务实际新增条数"，验收以实测为准。
 
@@ -2093,6 +2095,7 @@ async def _insert_equipment_400():
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -8
 ```
 Expected: FAIL —— 三张表目前都走到 `insert_not_supported_yet`
+实测（Task 9 落地）：**`3 failed, 26 deselected`**，三条均因 `insert_not_supported_yet` —— 与预期一致（真红）。
 
 - [ ] **Step 4: 实现三张表的 insert 分支**
 
@@ -2213,14 +2216,14 @@ def _make_new_row(session_id: int, sheet: str, fields: dict):
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -6
 ```
-Expected: `9 passed`
+Expected: `29 passed`（🔴 计划原写 `9 passed`，已过期 —— 本 Task 开跑前该文件实测基线 **26**，新增 3 条 ⇒ 29）
 
 - [ ] **Step 7: 全量测试**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `211 passed`
+Expected: `233 passed`（🔴 计划原写 `211 passed`，已过期 —— 基线 **229**，本 Task 净新增 4 条：表四主材/设备 insert 3 条 + 纯函数层同段正控 1 条）
 
 - [ ] **Step 8: 提交**
 
@@ -2229,6 +2232,78 @@ cd /home/clawhelper/telechat-latest
 git add quota/backend/app/api/agent.py quota/backend/tests/test_preview_rows_api.py
 git commit -m "feat(api): /preview/rows 支持表四主材(分段)与表四设备(继承大类)"
 ```
+
+**落地记录（Task 9）**：
+
+- **实际改动文件（多于计划）**：除 `agent.py` / `test_preview_rows_api.py` 外，还改了
+  `app/services/preview_rows.py`（跨段 `move` 契约）与 `tests/test_preview_rows.py`（characterization
+  用例改写 + 同段正控）。两笔提交：代码/测试一笔（`feat`），本计划文档一笔（`docs`）。
+- **Step 3 真红（实测）**：把 `agent.py` 用 `git stash` 退回改前、只跑三条新用例 →
+  `3 failed, 26 deselected`，三条均因 `insert_not_supported_yet`（真红，非"恒绿"）。
+- **三张表 insert 实现摘要**：
+  - **表四主材**：缺 `req.supply_type` → 400 `missing_supply_type`；否则
+    `new_fields = {material_name:"", material_spec:"", unit:"", supply_type:req.supply_type,
+    material_category:"其他", remark:""}`，由 `plan_row_op` 的 `segment_field="supply_type"`
+    落到**目标段末尾**。
+  - **表四设备**：用锚点行（`grouped[sheet].get(after_record_id)`）**继承** `equipment_category`
+    与 `category_group`；`after_record_id` 给了但查不到 → 400 `unknown_record`；锚点无大类
+    → 400 `unknown_category`（spec §7.2，不猜）。新行其余字段走空/默认。
+  - **其它 sheet（含集成工作量细表）** → 400 `insert_not_supported_yet`。细表 insert 留 Task 10。
+  - 工厂函数 `_make_new_budget_entry(session_id, budget_type, fields)` 泛化为
+    `_make_new_row(session_id, sheet, fields)`，按 sheet 分派到三张模型；端点里
+    `budget_type` 局部变量与 `from app.services.preview_edit import BUDGET_TYPE_BY_SHEET` 一并删除
+    （改由 `_make_new_row` 内部按需导入）。
+- **与草稿的偏差清单**：
+  1. **草稿 docstring 的错误断言已改**：草稿写"未保存实例不在 identity map 里，expunge 是
+     no-op，安全"——**已证伪**（SQLAlchemy 2.0 的 `Session.expunge` 对**不在本 session 的实例**
+     抛 `InvalidRequestError`，不是 no-op；只有非映射对象才抛 `UnmappedInstanceError`）。
+     `_make_new_row` 的 docstring 改为 `_detach` 的口径：**必须是映射实例，且未落库实例靠
+     `_detach` 里的 `if r in db` 守卫挡掉**。
+  2. **`missing_supply_type` / `unknown_category` 的 rejected 项都带 `sheet`**（草稿只给了
+     `unknown_category` 带 `detail`）；与 Task 8 落地记录 I2（端点级拒绝一律带 `sheet`）一致。
+  3. **测试种子改用既有 `_seed_session(db, name)`**（草稿手写的 `AgentSession(...)` 不采用）。
+  4. **业务键取全局唯一**（`MAT-甲1` / `MAT-甲2` / `MAT-乙1` / `EQ-二1` / `EQ-三1` / `EQ-裸行`），
+     且**按业务键查行一律带 `agent_session_id` 限定**（本文件模块 docstring 的硬约定；
+     草稿的 `where(material_name == "甲1")` 未限定）。
+  5. 断言在草稿的"顺序"之外，补了"新行为空/分段取自请求、既有行一字未动"（判别力更强）。
+  6. 新增 400 用例断言**拒绝路径不写库**（DB 只有种子一行）。
+- **跨段 `move` 契约（Task 8 遗留，本 Task 决策并实现）**：
+  - **决策**：分段表（`segment_field` 非 None）上，若交换对象的**相邻行与本行不同段**，
+    则 `move` **原地不动**（no-op、不报错）。
+  - **理由**：与 `plan_row_op` 既有的两条约定一致 —— ① `insert` 只在同段内按锚点定位
+    （跨段落到段末尾）；② move 越界下标本就是"边界：原地不动，不算错误"。且"上移/下移"的
+    语义是**段内调序**，跨段换位会**静默改变该行的业务归属**（甲供↔乙供），违反
+    `preview_rows.py` 自己写下的不变量"位置只在同段内有意义"。
+  - **实现**：`plan_row_op` 的 move 分支加**一个守卫**（`same_segment = segment_field is None
+    or work[i].get(segment_field) == work[j].get(segment_field)`，仅 `same_segment` 时才交换），
+    并把该语义写进 `segment_field` 的 docstring。`segment_field is None`（表三甲/三丙）行为
+    **完全不变**；`delete` 分支**未改**。改动 ~10 行、逻辑净增 ~5 行。
+  - **characterization 用例**：`tests/test_preview_rows.py::test_move_across_segment_boundary_swaps_rows`
+    → 改名 **`..._is_noop`**，断言改为原地不动（`[(1,甲),(2,甲),(3,乙),(4,乙)]`），docstring
+    写明"这是 Task 9 定的契约：跨段 move = 原地不动；改前是换段"。
+  - **新增正控（计划外，理由）**：`test_move_within_segment_still_swaps` —— 守住"新 no-op 守卫
+    不吞掉同段调序"。否则把守卫写坏成"分段表一律 no-op"也会让跨段用例通过（现有
+    `test_move_up/down` 用的是 `segment_field=None`，覆盖不到分段表同段路径）。
+  - **`SEGMENT_FIELD_BY_SHEET` 现状**：`{"表四主材": "supply_type"}` —— **只有**表四主材。
+    表四设备**未**加 `equipment_category` 分段（见下）。这是有意的最小面。
+- **表四设备跨大类 `move` 的调查结论（只调查，未改代码）**：**渲染不会错乱**。
+  - **依据**：`write_table_4_equipment_v2` 先按大类分组、再按**固定顺序 一→二→三→四→五** 写
+    （`app/scripts/generate_budget.py:2449-2453` 建 `grouped`，`:2476` 起按 `grouped` 顺序；
+    非"一"类在 `:2565-2566` 用 `TABLE4_EQUIPMENT_ROWS.get(cat)` 按**该类内下标** `i` 落行）。
+    ⇒ 渲染顺序是"大类优先"，**DB 里跨大类交错只影响同大类内部的相对顺序**，不会把大类段落打散。
+  - **推论**：跨大类 `move`（如把大类一的行移到大类二行之间）在 DB 上确实换了位置、`sort_order`
+    也重排了，但因 writer 按大类重排，**渲染结果与移动前完全一致 —— 是一次"视觉 no-op"**。
+    故**不构成待办**（无需给表四设备加 `segment_field` 来保证渲染正确）。
+  - **可选后续（非必须、本 Task 不做）**：若希望"跨大类 move 在 DB 层也保持 no-op"（避免无谓的
+    `sort_order` churn），可给表四设备也声明 `segment_field="equipment_category"` —— 但那是
+    UX/一致性取舍，不是渲染正确性问题。
+- **实测计数**（本 Task 开跑前基线：单文件 26 / 21、全量 229）：
+  `tests/test_preview_rows_api.py` **29 passed**（+3）、`tests/test_preview_rows.py` **22 passed**
+  （+1）、全量 **233 passed**（+4）。
+- **未验证项**：① 跨段 `move` 的**端到端**（经 `/preview/rows` + `_bulk_upsert_sheet` 落库后
+  表四主材分段与工作簿渲染），仍未加端点级用例 —— 按任务要求只把 characterization 用例
+  从纯函数层改写；② 表四设备跨大类 `move` 的渲染结论是**读码 + 推演**，未跑真实工作簿快照比对；
+  ③ 前端（Univer 表格）对 400 `missing_supply_type` / `unknown_category` 的展示未验（本仓库无前端测试）。
 
 ---
 
