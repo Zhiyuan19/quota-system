@@ -741,7 +741,7 @@ async def _bulk_upsert_sheet(db: AsyncSession, session_id: int, user: User,
                             sheet: str, rows: list) -> None:
     """按**既有** bulk-upsert 端点的语义整表重写某张表（删光重插）。
 
-    **后置条件：四张表的 ``sort_order`` 一律按 ``rows`` 的*位置*重写为 1 起始。**
+    **后置条件：五张表的 ``sort_order`` 一律按 ``rows`` 的*位置*重写为 1 起始。**
     调用方必须先把 ``rows`` 按读序排好；``r.sort_order`` 会被**忽略**（不携带旧值）。
 
     为什么直接调用那四个端点函数、而不另写一条写入路径：它们是编辑器整表保存的
