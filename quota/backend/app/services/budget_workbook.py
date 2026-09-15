@@ -56,7 +56,10 @@ async def build_budget_workbook(db: AsyncSession, session, *, coord_out: dict | 
     rows = (await db.execute(
         select(BudgetEntry)
         .where(BudgetEntry.agent_session_id == session_id)
-        .order_by(BudgetEntry.budget_type, BudgetEntry.id)
+        .order_by(BudgetEntry.agent_session_id,
+                  BudgetEntry.budget_type,
+                  BudgetEntry.sort_order,
+                  BudgetEntry.id)
     )).scalars().all()
 
     # 读 BudgetMaterialEntry + BudgetEquipmentEntry

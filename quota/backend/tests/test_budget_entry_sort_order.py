@@ -107,11 +107,16 @@ async def _legacy_migrate_once(tmp_path, monkeypatch):
     import app.models  # noqa: F401  必须：create_all 只建 metadata 已知的表
     import app.database as db
     from sqlalchemy import text
-    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
     # 隔离到本测试自己的库，避免与共用 DATA_DIR 的其它测试相互影响
     new_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/quota.db")
     monkeypatch.setattr(db, "engine", new_engine)   # init_db 用的是模块级 engine
+    # 只换 engine 属"半隔离"：init_db 当前只用 engine 所以干净，但任何经
+    # db.async_session 的写入会静默落到共享 DATA_DIR 库。一并换掉。
+    monkeypatch.setattr(db, "async_session",
+                        async_sessionmaker(new_engine, class_=AsyncSession,
+                                           expire_on_commit=False))
 
     c = sqlite3.connect(f"{tmp_path}/quota.db")
     c.execute("CREATE TABLE budget_entries ("
@@ -141,3 +146,57 @@ async def _legacy_migrate_once(tmp_path, monkeypatch):
     async with new_engine.begin() as conn:
         assert (await conn.execute(text(
             "SELECT sort_order FROM budget_entries WHERE id=1"))).scalar() == 99
+
+    await new_engine.dispose()
+
+
+def test_read_order_follows_sort_order():
+    """sort_order 与 id 相反时，落行顺序必须跟 sort_order 走。"""
+    asyncio.run(_read_order_follows_sort_order())
+
+
+async def _read_order_follows_sort_order():
+    from sqlalchemy import select
+    from app.agent.models import AgentSession
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+    from app.services.budget_workbook import build_budget_workbook
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="T2 读序", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+
+        # 故意让 sort_order 与插入顺序相反
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="A", quota_name="第一条", unit="项",
+                        quantity=1, sort_order=2),
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="B", quota_name="第二条", unit="项",
+                        quantity=1, sort_order=1),
+        ])
+        await db.commit()
+
+        wb = await build_budget_workbook(db, sess, coord_out={})
+        # 表三甲数据区首行是 r9，C 列 = 项目名称
+        assert wb["表三甲"].cell(row=9, column=3).value == "第二条"
+        assert wb["表三甲"].cell(row=10, column=3).value == "第一条"
+
+        # ── 同一条断言也要覆盖 GET /by-session/{id}（Task 2 Step 3b）──
+        # 结构化编辑器按该端点返回数组的原序渲染；它与工作簿顺序必须一致。
+        # 若直接调用端点函数成本高，就用与该端点等价的查询语句（下面这行即等价写法），
+        # 并在汇报里说明你用了哪种方式。
+        listed = (await db.execute(
+            select(BudgetEntry)
+            .where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.agent_session_id,
+                      BudgetEntry.budget_type,
+                      BudgetEntry.sort_order,
+                      BudgetEntry.id)
+        )).scalars().all()
+        assert [r.quota_name for r in listed] == ["第二条", "第一条"], \
+            "GET /by-session 的顺序必须与工作簿一致"

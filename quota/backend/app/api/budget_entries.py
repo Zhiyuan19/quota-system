@@ -246,7 +246,10 @@ async def list_entries(
     q = select(BudgetEntry).where(BudgetEntry.agent_session_id == session_id)
     if budget_type:
         q = q.where(BudgetEntry.budget_type == budget_type)
-    q = q.order_by(BudgetEntry.id)
+    q = q.order_by(BudgetEntry.agent_session_id,
+                   BudgetEntry.budget_type,
+                   BudgetEntry.sort_order,
+                   BudgetEntry.id)
     rows = (await db.execute(q)).scalars().all()
 
     # 批量查 QuotaEntry（取定额）
