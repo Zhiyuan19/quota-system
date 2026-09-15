@@ -261,7 +261,9 @@ async def bulk_upsert_workload(
     for i, ent in enumerate(req.entries):
         row = IntegrationWorkloadEntry(
             agent_session_id=session_id,
-            sort_order=ent.sort_order if ent.sort_order else i,
+            # 用 is not None 而不是真值判断：sort_order=0 是合法值但 0 为 falsy，
+            # 会被误判成"未提供"而静默回落成位置序号 i（D2）。
+            sort_order=ent.sort_order if ent.sort_order is not None else i,
             device_name=ent.device_name or "",
             work_item=ent.work_item or "",
             attr=ent.attr or "",

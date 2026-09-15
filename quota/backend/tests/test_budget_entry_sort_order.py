@@ -201,3 +201,113 @@ async def _read_order_follows_sort_order(monkeypatch):
         listed = await budget_entries.list_entries(sess.id, None, user, db)
         assert [r.quota_name for r in listed] == ["第二条", "第一条"], \
             "GET /by-session 的顺序必须与工作簿一致"
+
+
+def test_preview_rows_by_sheet_follows_sort_order():
+    """_preview_rows_by_sheet 的插入顺序＝查询顺序，必须与 build_budget_workbook 同序。
+
+    该函数是 /preview/save 的读路径：它返回的 dict 顺序决定 bulk-upsert 的载荷顺序，
+    而载荷顺序决定重插后的落行 —— 与工作簿读序不一致就会坐标漂移。
+    """
+    asyncio.run(_preview_rows_order())
+
+
+async def _preview_rows_order():
+    from app.agent.models import AgentSession
+    from app.api.agent import _preview_rows_by_sheet
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="rows_by_sheet 顺序",
+                            file_path="", equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="A", quota_name="第一条", unit="项",
+                        quantity=1, sort_order=2),
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="B", quota_name="第二条", unit="项",
+                        quantity=1, sort_order=1),
+        ])
+        await db.commit()
+
+        grouped = await _preview_rows_by_sheet(db, sess.id)
+        order = [r.quota_name for r in grouped["表三甲"].values()]
+        assert order == ["第二条", "第一条"], \
+            "_preview_rows_by_sheet 的顺序必须跟 sort_order 走"
+
+
+def test_d2_falsy_sort_order_removed_everywhere():
+    """D2：`if ent.sort_order else i` 会把显式传的 0 当成"没给"。
+
+    这是三个模块共有的写法，用源码断言防止漏改任意一处。
+    """
+    import inspect
+    from app.api import budget_equipment, budget_materials, integration_workload
+
+    for mod in (budget_materials, budget_equipment, integration_workload):
+        src = inspect.getsource(mod)
+        assert "if ent.sort_order else i" not in src, (
+            f"{mod.__name__} 仍在用 falsy 判断 sort_order（D2 未修）"
+        )
+        assert "is not None" in src, f"{mod.__name__} 未改成 is not None"
+
+
+def test_bulk_item_accepts_explicit_sort_order():
+    """BudgetEntryBulkItem 必须能接收显式 sort_order。"""
+    from app.api.budget_entries import BudgetEntryBulkItem
+
+    item = BudgetEntryBulkItem(quota_no="A", quota_name="甲", sort_order=7)
+    assert item.sort_order == 7
+    # 不传时为 None（由端点兜底成 i + 1）
+    assert BudgetEntryBulkItem(quota_no="A", quota_name="甲").sort_order is None
+
+
+def test_create_entry_appends_to_segment_end():
+    asyncio.run(_create_entry_appends_to_segment_end())
+
+
+async def _create_entry_appends_to_segment_end():
+    from types import SimpleNamespace
+
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.agent.models import AgentSession
+    from app.api.budget_entries import BudgetEntryCreate, create_entry
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="I4 追加", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="A", quota_name="已有", unit="项", sort_order=1),
+        ])
+        await db.commit()
+
+        # 端点直调：user 只用到 .id（_verify_session 按 AgentSession.user_id 校验）
+        await create_entry(
+            session_id=sess.id,
+            req=BudgetEntryCreate(quota_no="B", quota_name="新行", unit="项"),
+            user=SimpleNamespace(id=1),
+            db=db,
+        )
+
+        rows = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.agent_session_id, BudgetEntry.budget_type,
+                      BudgetEntry.sort_order, BudgetEntry.id)
+        )).scalars().all()
+        assert [r.quota_no for r in rows] == ["A", "B"], "新行必须排在段尾，而不是被 0 顶到段首"

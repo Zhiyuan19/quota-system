@@ -11,7 +11,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -109,6 +109,8 @@ class BudgetEntryBulkItem(BaseModel):
     machine_name: str = ""
     machine_qty_per_unit: float = 0
     machine_unit_price: float = 0
+    # 显式行顺序（1 起始）；不传则由端点按请求位置兜底
+    sort_order: Optional[int] = None
 
 
 class BulkUpsertRequest(BaseModel):
@@ -318,6 +320,19 @@ async def create_entry(
     """在某 agent session 下新增一条预算条目"""
     await _verify_session(session_id, user.id, db)
 
+    # 追加到本 (session, budget_type) 段尾。sort_order 只在段内有意义，而模型 default=0
+    # 会把不写该列的新行顶到段首（0 是合法的"排最前"值）。
+    # 用 max+1 而不是 count+1，两个理由：
+    # ① 老数据可能整段都是 0，count+1 会与已有序号撞车；
+    # ② 段中间删过行会留下空洞（如只剩 1、5），count+1=3 会把新行插进**段中间**，
+    #    而 max+1=6 才是真正的追加。
+    next_order = (await db.execute(
+        select(func.max(BudgetEntry.sort_order)).where(
+            BudgetEntry.agent_session_id == session_id,
+            BudgetEntry.budget_type == req.budget_type,
+        )
+    )).scalar() or 0
+
     row = BudgetEntry(
         agent_session_id=session_id,
         quota_no=req.quota_no,
@@ -333,6 +348,7 @@ async def create_entry(
         total_cost=req.total_cost,
         budget_type=req.budget_type,
         item_match_id=req.item_match_id,
+        sort_order=next_order + 1,
     )
     db.add(row)
     await db.commit()
@@ -410,7 +426,7 @@ async def bulk_upsert(
     )
 
     # 批量插入新条目
-    for ent in req.entries:
+    for i, ent in enumerate(req.entries):
         # skilled_days / unskilled_days 已是"单位工日定额"（与生成脚本回填、
         # 单条 create_entry 的语义一致）。此前这里误把定额 ÷quantity 当作
         # "合计→定额"换算，导致每次整表保存都会把定额再除一次数量、DB 持续
@@ -429,6 +445,7 @@ async def bulk_upsert(
             instrument_cost=ent.instrument_cost,
             total_cost=ent.total_cost,
             budget_type=ent.budget_type,
+            sort_order=ent.sort_order if ent.sort_order is not None else i + 1,
             machine_name=ent.machine_name or "",
             machine_qty_per_unit=ent.machine_qty_per_unit or 0,
             machine_unit_price=ent.machine_unit_price or 0,

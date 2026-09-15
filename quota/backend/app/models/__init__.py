@@ -276,8 +276,9 @@ class BudgetEntry(Base):
     # 两个值必须同时存在：default 管 ORM 插入，server_default 管绕过 ORM 的裸 SQL 插入。
     # server_default 用 text("0") 而非 "0"：后者会被 SQLAlchemy 当成字符串字面量、
     # 生成 `DEFAULT '0'`，与迁移 ALTER 的 `DEFAULT 0` 在 PRAGMA table_info 里对不上。
-    # 不加 index：没有任何查询按 sort_order 过滤或排序（读序是 (budget_type, sort_order, id)，
-    # 单列索引帮不上），而「删光重插」会反复维护它。
+    # 不加 index：没有任何查询按 sort_order 过滤或排序（读序是
+    # (agent_session_id, budget_type, sort_order, id)，单列索引帮不上），
+    # 而「删光重插」会反复维护它。
     sort_order = Column(Integer, default=0, server_default=text("0"), nullable=False)
     item_match_id = Column(Integer, ForeignKey("item_matches.id"), nullable=True)
 

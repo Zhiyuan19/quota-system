@@ -218,7 +218,9 @@ async def bulk_upsert_equipment(
             category_group=ent.category_group or "",
             equipment_category=ent.equipment_category or "",
             remark=ent.remark or "",
-            sort_order=ent.sort_order if ent.sort_order else i,
+            # 用 is not None 而不是真值判断：sort_order=0 是合法值但 0 为 falsy，
+            # 会被误判成"未提供"而静默回落成位置序号 i（D2）。
+            sort_order=ent.sort_order if ent.sort_order is not None else i,
         )
         db.add(row)
     await db.commit()
