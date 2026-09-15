@@ -1685,6 +1685,7 @@ git commit -m "feat(api): POST /preview/rows 插入定额行 (表三甲/三丙, 
   - 经 FastAPI 路由层的端到端行为（HTTP 状态码、依赖注入、401/404 分支）：本 Task 用例直接调 `preview_row_op(...)`（与草稿一致），**未起 `TestClient`**。
   - `detail={"rejected": [...]}` 的 400 响应体形状只由代码确定，**无用例钉住**（`quota_not_found` / `missing_quota_no` / `unknown_sheet` / `insert_not_supported_yet` 四个拒绝路径均未测，属 Task 10 的拒绝路径范围）。
   - 📌 **Task 6 登记的跨 Task 待办仍未核销**：`budget_entries.bulk_upsert` 在**空载荷**下是否按 `budget_type` 过滤（"表三甲空保存"会不会连表三丙一起清）。本 Task 的调用恒为非空载荷 ⇒ 仍区分不出，**留给后续 Task 明确语义**。
+  - 📌 **评审收口补记（Task 7 之后，非 Task 7 当时记录）**：上列"未起 `TestClient` / 400 形状无用例钉住"两条已被本节新增用例部分覆盖 ——`test_preview_rows_api.py` 现含一条 `httpx.ASGITransport(app=app)` + 真 JWT 的 HTTP 契约用例（200 信封键集 + `missing_quota_no` 400 且带 `sheet`），以及 `unknown_record` 的**端点** 400 映射（含"跨 sheet 锚点"变体，断言 DB 一字未动）。上列原文保留为 Task 7 当时的如实记录。
 
 ---
 
