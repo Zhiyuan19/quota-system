@@ -215,6 +215,13 @@ async def _empty_rows_clears():
         ])
         await db.commit()
 
+        # 先钉住"调用前确实有 1 行"：否则"种子压根没插进去"也会让下面 left == 0 为真（弱退化）
+        pre = (await db.execute(
+            select(func.count()).select_from(M)
+            .where(M.agent_session_id == sess.id)
+        )).scalar()
+        assert pre == 1, "用例自身退化：种子行没插进去，left == 0 会恒真"
+
         user = type("U", (), {"id": 1})()
         await _bulk_upsert_sheet(db, sess.id, user, "表三甲", [])
 

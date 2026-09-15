@@ -239,7 +239,9 @@ Expected: FAIL — `ImportError: cannot import name '_backfill_budget_entry_sort
 ```python
     # 显式行顺序（1 起始）。空表/未迁移时回填为按 id 的序号。
     # 为什么不能用 id 表达顺序：整表保存是「删光重插」，id 每次都会换。
-    # 「0 = 未设置」的哨兵语义由写入层（bulk-upsert 的 i+1 兜底）遵守；
+    # 「0 = 未设置」的哨兵语义由写入层遵守：Task 6 起 `_bulk_upsert_sheet` 四处都显式写
+    # `sort_order=i + 1`，不再依赖任何兜底（实测：只有 BudgetEntryBulkItem 的端点兜底
+    # `else i + 1` 可达，另三个 *BulkItem 是 `int = 0`、其 `else i` 是死代码）；
     # 模型这里的 default=0 / server_default 只为兼容尚未升级、不写该列的写入路径，
     # 两个值必须同时存在：default 管 ORM 插入，server_default 管绕过 ORM 的裸 SQL 插入。
     # server_default 用 text("0") 而非 "0"：后者会被 SQLAlchemy 当成字符串字面量、
@@ -1317,8 +1319,9 @@ git commit -m "fix(agent): _bulk_upsert_sheet 按载荷顺序归一化 sort_orde
 - `_bulk_upsert_sheet` 的 docstring 补了**后置条件**（"`sort_order` 一律按 `rows` 的位置重写为 1 起始；`r.sort_order` 被忽略"）—— 为 Task 7-10 的调用方兜底。
 - Step 3 复核通过：`_preview_rows_by_sheet` 的 budget_entries 读序已是四元组（Task 2 落地），本 Task 未再改动它。
 - 全量 **`207 passed`**（基线 202），无回归。新增用例 **5 条**（不是原计划的 1 条）：3 条缺陷复现（已用"改回旧写法"反证会失败）+ 1 条守卫 + 1 条空载荷边界。
-- **两阶段审查**：spec 审查 ✅ 通过（指出 3 处文档不精确，已订正）；代码质量审查首轮 **Not approve** —— 唯一阻塞项是本次新增的一处注释**与代码事实相反**（详见上方 Step 4 的 ⚠️），已订正后再审。
-- 📌 **留给 Task 10 的记录**（非本次职责）：`integration_workload.py` 的 `list_workload` **预填分支**返回 `sort_order=i`（**0 基**），与本项目"1 起始"约定不符。它不经 `_bulk_upsert_sheet`，故本 Task 无影响；Task 10 处理集成细表 insert 时应一并归一。
+- **两阶段审查**：spec 审查 ✅ 通过（指出 3 处文档不精确，已订正）；代码质量审查首轮 **Not approve** —— 唯一阻塞项是本次新增的一处注释**与代码事实相反**（详见上方 Step 4 的 ⚠️），已订正后**重审 Approve**。
+- 📌 **留给 Task 10 的记录**（非本次职责）：`integration_workload.py` 的 `list_workload` **预填分支**返回 `sort_order=i`（**0 基**），与本项目"1 起始"约定不符。它不经 `_bulk_upsert_sheet`，故本 Task 无影响；Task 10 处理集成细表 insert 时应一并归一。**（跨 Task 待办账，落地时必须回头核销）**
+- 📌 **留给 Task 7-10 确认的语义问题**（由代码质量审查指出，本轮未引入也未修）：`budget_entries.bulk_upsert` 在**空载荷**下看起来是**按 session 删、不带 `budget_type` 过滤** ⇒ "表三甲空保存"可能连**表三丙**一起清掉。本 Task 的空载荷用例只种了 `construction` 一行，**区分不出"清该表"与"清该 session"**。`/preview/save` 只遍历 `plan` 中的 sheet，全删场景未必产出空 list ⇒ 当前可能不可达，但 **Task 7-10 必须明确其是否为目标语义**，否则会成为一个埋点。
 - 未新增未验证项。
 
 ---
@@ -2404,7 +2407,7 @@ G7 E2E 入库 | **不在本计划**（前端，计划 2） |
 `PreviewRowRequest` 字段名 | Task 7 | Task 8/9/10 | ✅ |
 `_backfill_budget_entry_sort_order(conn)` | Task 1 | Task 1 | ✅ |
 `BudgetEntryBulkItem.sort_order` | Task 3 | Task 6（`sort_order=i + 1`） | ✅ |
-1 起始约定 | Task 1（回填）/ Task 3（兜底 `i+1`）/ Task 5（`resequence`）/ Task 6（`i+1`） | — | ✅ 四处一致 |
+1 起始约定 | Task 1（回填）/ Task 3（仅 `BudgetEntryBulkItem` 兜底可达 `i+1`；另三个 `*BulkItem` 是 `int=0`、其 `else i` 为死代码）/ Task 5（`resequence`）/ Task 6（四处显式 `i+1`） | — | ✅ 四处一致（Task 6 起写入侧不再依赖任何兜底） |
 
 ---
 
