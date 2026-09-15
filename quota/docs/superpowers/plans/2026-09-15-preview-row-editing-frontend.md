@@ -177,17 +177,47 @@ spec §8.1 要求"不是数据行则按钮禁用"，而 §6.2 用 `after_record_
   const univerAPI = FUniver.newAPI(univer);
   univerAPI.createWorkbook(snapshotUniverData);
 
-  // 仅供自动化测试（quota/e2e）读取 facade —— 例如"读当前选区"「读某格的值」。
-  // 用 import.meta.env.DEV 包裹：Vite 在生产构建时把它静态替换为 false，
-  // 整块被 tree-shake 掉，产物里不含 __univerAPI（spec §8.3 / D11）。
-  // 为什么常驻而不是每次临时挂：本项目已多次因"忘记 checkout 还原临时钩子"
-  // 而险些把调试代码提交上去；常驻 DEV-only 才是能长期守住的做法。
+  // 仅供自动化测试（quota/e2e）读取 facade：读当前选区、读某格的值。DEV-only ——
+  // 生产构建把 import.meta.env.DEV 静态替换为 false，整块被消除（spec §8.3 / D11）。
+  // 为什么常驻而不是每次临时挂：本项目已多次因"忘记 checkout 还原临时钩子"而险些提交调试代码。
   if (import.meta.env.DEV) {
+    devExposedUniver = univer;
     window.__univerAPI = univerAPI;
   }
 
   return { univer, univerAPI };
 ```
+
+同时在**模块作用域**（`createUniverInstance` 的 JSDoc 之前）加：
+
+```js
+/** DEV 观测面：最后一次挂到 window 的那个 Univer 实例（用于判断该不该清指针） */
+let devExposedUniver = null;
+```
+
+并把 `disposeUniver` 改成：
+
+```js
+/** 销毁实例，释放 canvas 与事件监听 */
+export function disposeUniver(univer) {
+  if (univer && typeof univer.dispose === 'function') {
+    univer.dispose();
+  }
+  // DEV 观测面：按**实例**判身份，不是比全局指针 —— 指针变量与实例变量永远同进同出，
+  // 那样的判据等价于 Boolean(window.__univerAPI)，晚到的 dispose 会误删新实例的指针。
+  if (import.meta.env.DEV && devExposedUniver === univer) {
+    delete window.__univerAPI;
+    devExposedUniver = null;
+  }
+}
+```
+
+> 🔴 **上面"按实例判身份"不是可有可无的讲究**：本计划初稿写的是 `devExposedAPI === window.__univerAPI`，
+> 而这两个变量永远成对赋值、成对清空 ⇒ 那个判据**恒等于 `Boolean(window.__univerAPI)`**，
+> **不含"是哪一个实例"的信息**，晚到的 dispose 会删掉新实例的指针。
+> 详见文末「落地记录 · Task 1」的审查发现。
+> 另外 JSDoc 里的 DEV 说明要放在**第一个 `@param` 之前**（夹在 `@param` 与 `@returns` 之间会被
+> 多数 JSDoc 解析器当作上一个 `@param` 的行内续行）。
 
 - [ ] **Step 2: 让 vite 的 `/api` 代理 target 可被环境变量覆盖**
 
@@ -216,6 +246,12 @@ spec §8.1 要求"不是数据行则按钮禁用"，而 §6.2 用 `after_record_
     },
 ```
 
+同时在 `vite.config.js` **文件顶部**加一行（`vite.config.js` 由 Node 加载，`process` 在此合法）：
+
+```js
+/* global process */    // eslint.config.js 只声明了 globals.browser，这里显式放行 process
+```
+
 - [ ] **Step 3: 静态检查**
 
 Run:
@@ -223,6 +259,8 @@ Run:
 cd /home/clawhelper/telechat-latest/quota/frontend && npx eslint src/lib/univer/setup.js vite.config.js
 ```
 Expected: 无输出（eslint 成功即静默）。
+
+⚠️ **若报 `'process' is not defined (no-undef)`**：`frontend/eslint.config.js:10-19` 对 `**/*.{js,jsx}` 只声明了 `globals.browser`，而 `vite.config.js` 是 Node 加载的。按上面那行 `/* global process */` 做**文件级**豁免即可；**不要去改 `eslint.config.js`**（那会给所有前端文件放开 node globals，代价大于收益）。（本计划初稿漏了这一步，Task 1 实测才发现 —— 见文末「落地记录 · Task 1」。）
 
 - [ ] **Step 4: 运行时确认钩子生效（真浏览器）**
 
@@ -1298,6 +1336,8 @@ cd /home/clawhelper/telechat-latest && git add quota/frontend/src/components/Wor
 
 🔴 **隔离靠 `DATA_DIR` 环境变量，不是 `DATABASE_URL`**：`backend/app/config.py:7,22` 里 `DATABASE_URL` 是由 `DATA_DIR` 派生的**常量**，运行时设 `DATABASE_URL` 环境变量**完全无效**（有人因为设了它而把测试数据写进了真实开发库）。
 
+🔴 **E2E 必须跑 dev server，不能用 `vite preview`**：`vite preview` 提供的是**生产构建**，`import.meta.env.DEV` 为 `false` ⇒ `window.__univerAPI` **不存在**，表现为 `wait_for_function` 超时而非明确报错（Task 1 的代码质量审查 Minor-7 提出的）。而本目录已经接了 `VITE_API_TARGET`，本来也必须用 `vite`（dev）才能生效。⇒ 在 `README.md` 里写明这一点，并给 `open_workbook` / `reload_workbook` 里的 `wait_for_function("!!window.__univerAPI")` **加清晰的失败文案**（例如用 `page.wait_for_function(..., timeout=…)` 包一层 try 后抛出"钩子不存在：请确认跑的是 dev server，而不是 `vite preview`"）。
+
 **Files:**
 - Create: `quota/e2e/pytest.ini`
 - Create: `quota/e2e/conftest.py`
@@ -2088,4 +2128,68 @@ cd /home/clawhelper/telechat-latest && git add quota/e2e/test_row_ops.py quota/e
 - spec §10.1 第 11 项「溢出不回归」（往表四设备大类五插一行后验算小计公式）—— 属**后端**覆盖范围，计划 1 未做、本计划也不做；但 Task 6 的手动验证会往设备表插行（大类三已溢出，必然走 `insert_rows`），可作为一次人工观察。**是否补成后端 pytest 由用户决定。**
 - 后端遗留 **I-3**（`/tmp/q13_e2e.py` 真实数据 E2E 未入库、"五张表真实坐标"无自动化护栏）与 **M4**（`test_preview_rows_api.py` 1823 行模板收敛）—— 本计划的 E2E **部分**覆盖了 I-3 的意图（真实数据坐标），但那是在副本库上、且只覆盖会话 13；是否把 I-3 彻底核销仍是独立决定。
 - spec §11 第 1–4 项（数据验证是否 mock / 右键菜单 / 编辑态事件 / 格内浮层）—— 属第二版，本计划不做。
+
+---
+
+# 落地记录
+
+> 与计划 1 同样的用法：每个 Task 完成后在这里追加一段**实际发生了什么**（含与计划不符之处与被证伪的判断），
+> 供后续 Task 接手。**Step 的勾选框不维护**，进度以本节为准。
+
+## 落地记录 · Task 1（`ae71dac`）
+
+**状态**：DONE_WITH_CONCERNS → 经两阶段审查后收口（spec 审查：逐条相符；代码质量审查见下）
+
+**改动**：`quota/frontend/src/lib/univer/setup.js`（DEV-only 钩子）、`quota/frontend/vite.config.js`（`/api` 代理 target 支持 `VITE_API_TARGET`），共 2 文件。
+
+### ⚠️ 计划缺陷（实测才发现，已订正本文档 Step 2/Step 3）
+
+`vite.config.js` 里用 `process` 会触发 eslint `no-undef`：`frontend/eslint.config.js:10-19` 对该项目 `**/*.{js,jsx}` 只声明了 `globals.browser`。**计划初稿写的「Expected: 无输出」是错的**（写计划时没真正跑过这一步）。处置：在该文件顶部加文件级豁免 `/* global process */` 并写明原因；**不去改 `eslint.config.js`**（给所有前端文件放开 node globals 的代价大于收益）。
+
+审查者用 `npx eslint --no-inline-config vite.config.js` 复现了 `no-undef`（exit=1），确认那行指令**真的在起作用**、位置有效。
+
+### 顺带拿到的证据（比计划要求的更强）
+
+- 「生产构建不含 `__univerAPI`」这一条，计划因禁止 `vite build` 而列为未验证。审查者用**同一套原语**给了强旁证：
+  `npx esbuild src/lib/univer/setup.js --define:import.meta.env.DEV=false --minify` → 产物里 `__univerAPI` **出现 0 次**；对照组（`--define:...=true` 或不 define）→ **1 次**。
+  机制依据是 Vite 官方文档的明确表述（这些常量 "statically replaced at build time to make tree-shaking effective"）+ 默认 `build.minify: 'esbuild'` 的 DCE。
+  ⚠️ **不要引用 vite dist 的具体行号**：我（编排者）最初记的 `node_modules/vite/dist/node/chunks/node.js:34573/22876-22879` 经第二位审查者实测**不可复现**（`grep -rc "import\.meta\.env" node_modules/vite/dist/` → 0 命中，而同目录 `grep -rc loadEnv` 有命中，说明搜索有效）——推测 Vite 8 已把这段下沉到 rolldown/oxc 依赖。结论不变，但那两个行号**不是有效证据**。
+  **局限要说清**：这是间接证据，不覆盖整个打包图（动态属性访问会把字符串带进产物）。要终局确定性仍需 `vite build` + `grep -r __univerAPI dist/`。
+- 运行时验证由审查者**独立重跑**（自写只读探针 `/tmp/rev_hook_probe.py`）：`hasAPI: true`、15 张表、**53 个请求全是 GET、零写请求** ⇒ 该验证没有污染 `quota/data/quota.db`。
+
+### 修复轮（两轮，均由同一执行者 + 审查者把关）
+
+| 提交 | 内容 | 触发 |
+|---|---|---|
+`a1aada8` | DEV 钩子加清理 + 契约写入 docstring + 注释收敛 | 代码质量审查 Minor-1/2/5 |
+`e38be93` | **按实例判身份**（`devExposedUniver === univer`）+ JSDoc 说明移位到 `@param` 之前 | 复审 Minor-A/B/C |
+
+### 🔴 本 Task 最有价值的发现：一个"名不副实的守卫"
+
+计划初稿（我写的）给 DEV 指针设了一个"身份守卫"：
+
+```js
+let devExposedAPI = null;
+// create：  devExposedAPI = univerAPI;  window.__univerAPI = univerAPI;
+// dispose： if (devExposedAPI === window.__univerAPI) { delete window.__univerAPI; … }
+```
+
+复审者指出并证明：这两个变量**永远成对赋值、成对清空**（唯一写入点就那几行），不变式恒成立 ⇒ 该判据**等价于 `Boolean(window.__univerAPI)`**，**根本不携带"是哪一个实例"的信息**。后果：一旦出现"晚到的 `disposeUniver(旧实例)`"（此时指针已指向新实例 B），守卫仍为真 ⇒ **照样会删掉 B 的指针** —— 正是注释声称要避免的事。**结果对、理由不成立。**
+
+修法：判据挂到 **`univer` 实例**上（`devExposedUniver === univer`）。执行者随后写了决定性探针（`/tmp/minor2_probe.py`）自证新判据真的按实例判：
+- **S3**：指针指向 B 时记录"**旧判据此刻为 `true`**"（即旧写法必删）；
+- **S4**：对**另一个**实例调 `disposeUniver` ⇒ 指针**仍在、仍指向 B、仍可用**（且入参的 `dispose()` 确实被调用）；
+- **S5**：对当前实例调 ⇒ 指针被删（证明判据不是"永不删"）。
+
+> **教训（可迁移）**：写"守卫"时先问一句「**这条判据在两个变量上做比较，它们会独立变化吗？**」
+> 若两个变量只在同一处成对读写，这个比较就是恒真式，**等于没写**。真正的身份判断必须锚在**独立来源**上。
+
+### 📌 遗留
+
+- **未做终局验证**：`vite build` + `grep -r __univerAPI dist/`。是否要做由用户定（成本：一次带 Univer 的完整构建）。
+- **给 `frontend/.gitignore` 补 `.env`**（审查 Minor-3）：现在只有 `*.local`，而 `frontend/.env` 若存在会被提交；且因 Vite 把 `.env` 的加载推迟到 config 求值之后，写进 `.env` 的 `VITE_API_TARGET` 会**静默不生效**（`vite.config.js` 里已加注释提醒）。需动第三个文件 —— **待用户裁定**。
+- **不采纳 `import process from 'node:process'`**（审查 Minor-4）：lint 实测可通过，但审查者**没有**实跑验证 Vite 8 的 config 加载能否处理该内置模块 import；现写法（`/* global process */`）已由计划明确授权且有复现证据（去掉即 `no-undef`），**改动的风险大于收益**。
+- **`BudgetWorkbook.jsx` 的 `cancelled` 分支**（执行者顺带报的既有瑕疵）：`createUniverInstance` 后立刻 `disposeUniver`，DEV 指针会被删又建。**推理上不可达** —— 该 effect body 全同步（`createUniverInstance` 是同步函数），cleanup 不可能在 body 中途运行。**不处理**，仅记录。
+- **Task 7 必须写明**（审查 Minor-7）：E2E 启动器要注明**必须跑 dev server**（`vite preview` 是生产构建、`import.meta.env.DEV` 为 false、钩子不存在，届时表现为超时而非明确报错）；并给 `wait_for_function("!!window.__univerAPI")` 加清晰的失败文案。**已写入下方 Task 7 的补充要求。**
+- 执行者报告有两处失真（不影响代码，记录以备参考）：称工作区只剩 `quota.db` 一个 ` M`（实际当时还有本计划文档的 ` M`，那是**我（编排者）**改的）；称 `vite.config.js` 新增 3 行（实际 4 行，含一个空行）。
 
