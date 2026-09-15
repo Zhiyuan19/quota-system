@@ -17,8 +17,8 @@ import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
 import UniverPresetSheetsCoreZhCN from '@univerjs/preset-sheets-core/locales/zh-CN';
 import '@univerjs/preset-sheets-core/lib/index.css';
 
-/** DEV 观测面：最后一次挂到 window 的那个 facade（仅供下面的清理判断用） */
-let devExposedAPI = null;
+/** DEV 观测面：最后一次挂到 window 的那个 Univer 实例（用于判断该不该清指针） */
+let devExposedUniver = null;
 
 /**
  * 在给定容器上创建 Univer 实例。
@@ -30,10 +30,12 @@ let devExposedAPI = null;
  *   - 已显式传 logLevel=WARN（与上游一致，避免 INFO 日志打到生产 console）
  *   - 传 footer.addSheetButtonConfig.show=false：本页是只读预览，不提供
  *     「新建工作表」入口（上游 createUniver 默认展示该按钮）
- * @param {HTMLElement} container 挂载节点（必须已有确定尺寸）
- * @param {object} snapshotUniverData IWorkbookData
+ *
  * DEV 下额外把 facade 挂到 window.__univerAPI（供 E2E 读取；生产构建被 DCE 掉），
  * 多次创建时以最后一次为准。调用方无需处理。
+ *
+ * @param {HTMLElement} container 挂载节点（必须已有确定尺寸）
+ * @param {object} snapshotUniverData IWorkbookData
  * @returns {{ univer: object, univerAPI: object }} 调用方负责在卸载时 dispose()
  */
 export function createUniverInstance(container, snapshotUniverData) {
@@ -89,7 +91,7 @@ export function createUniverInstance(container, snapshotUniverData) {
   // 生产构建把 import.meta.env.DEV 静态替换为 false，整块被消除（spec §8.3 / D11）。
   // 为什么常驻而不是每次临时挂：本项目已多次因"忘记 checkout 还原临时钩子"而险些提交调试代码。
   if (import.meta.env.DEV) {
-    devExposedAPI = univerAPI;
+    devExposedUniver = univer;
     window.__univerAPI = univerAPI;
   }
 
@@ -101,10 +103,10 @@ export function disposeUniver(univer) {
   if (univer && typeof univer.dispose === 'function') {
     univer.dispose();
   }
-  // DEV 观测面：只清掉自己挂上去的那个，避免误删"后建实例"的指针
-  // （重建顺序是 cleanup(旧) → create(新)，所以在 dispose 时它通常仍指向被销毁的这一个）
-  if (import.meta.env.DEV && devExposedAPI === window.__univerAPI) {
+  // DEV 观测面：按**实例**判身份，不是比全局指针 —— 指针变量与实例变量永远同进同出，
+  // 那样的判据等价于 Boolean(window.__univerAPI)，晚到的 dispose 会误删新实例的指针。
+  if (import.meta.env.DEV && devExposedUniver === univer) {
     delete window.__univerAPI;
-    devExposedAPI = null;
+    devExposedUniver = null;
   }
 }
