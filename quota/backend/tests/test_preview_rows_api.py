@@ -1482,7 +1482,18 @@ async def _insert_material_without_supply_type():
                 BudgetMaterialEntry.material_name == "MAT-甲")
         )).scalars().one()
 
-        before = await _budget_fingerprint(db, sess.id)
+        # ⚠️ 必须按**被操作的那张表**取快照：`_budget_fingerprint` 只查 `BudgetEntry`，
+        # 而本 session 里全是主材行 ⇒ 用它比对会 `[] == []` **恒真**、零判别力（审查 I-1）。
+        async def _snapshot():
+            rows = (await db.execute(
+                select(BudgetMaterialEntry)
+                .where(BudgetMaterialEntry.agent_session_id == sess.id)
+                .order_by(BudgetMaterialEntry.sort_order, BudgetMaterialEntry.id)
+            )).scalars().all()
+            return [(r.material_name, r.unit, r.quantity, r.supply_type,
+                     r.material_category, r.remark, r.sort_order) for r in rows]
+
+        before = await _snapshot()
         with pytest.raises(HTTPException) as e:
             await preview_row_op(
                 session_id=sess.id,
@@ -1493,8 +1504,10 @@ async def _insert_material_without_supply_type():
         assert e.value.status_code == 400
         assert e.value.detail["rejected"][0]["code"] == "missing_supply_type"
         assert e.value.detail["rejected"][0]["sheet"] == "表四主材"
-        assert await _budget_fingerprint(db, sess.id) == before, \
-            "被 400 拒绝的 insert 却改了 DB"
+        # 下面这条**不是**恒真：右侧写死了种子行，被写坏/被多插一行都会红。
+        assert await _snapshot() == before == [
+            ("MAT-甲", "条", 1, "甲供材料", "光缆", "", 1)], \
+            "被 400 拒绝的 insert 却改了 DB（或种子行被写坏）"
 
 
 def test_insert_equipment_at_head_without_anchor_is_400():
@@ -1529,7 +1542,18 @@ async def _insert_equipment_at_head():
             remark="", sort_order=1))
         await db.commit()
 
-        before = await _budget_fingerprint(db, sess.id)
+        # ⚠️ 同主材那条：必须按被操作的表取快照。`_budget_fingerprint` 只查
+        # `BudgetEntry`，在只有设备行的 session 上会 `[] == []` 恒真（审查 I-1）。
+        async def _snapshot():
+            rows = (await db.execute(
+                select(BudgetEquipmentEntry)
+                .where(BudgetEquipmentEntry.agent_session_id == sess.id)
+                .order_by(BudgetEquipmentEntry.sort_order, BudgetEquipmentEntry.id)
+            )).scalars().all()
+            return [(r.equipment_name, r.unit, r.quantity, r.equipment_category,
+                     r.category_group, r.sort_order) for r in rows]
+
+        before = await _snapshot()
         with pytest.raises(HTTPException) as e:
             await preview_row_op(
                 session_id=sess.id,
@@ -1539,5 +1563,53 @@ async def _insert_equipment_at_head():
             )
         assert e.value.status_code == 400
         assert e.value.detail["rejected"][0]["code"] == "unknown_category"
-        assert await _budget_fingerprint(db, sess.id) == before, \
+        # 右侧写死了种子行 ⇒ 非恒真（被多插一行或被写坏都会红）。
+        assert await _snapshot() == before == [("EQ-二1", "台", 1, "二", "", 1)], \
+            "被 400 拒绝的 insert 却改了 DB（或种子行被写坏）"
+
+
+def test_insert_equipment_unknown_anchor_400_and_db_untouched():
+    """表四设备的**端点级** `unknown_record`：锚点 id 不在本表 ⇒ 400。
+
+    与既有 `unknown_record` 用例的区别：那条走**纯函数层**（`plan_row_op._find_index`
+    在表三丙上抛）；这条是 `preview_row_op` **自己在端点里 raise** 的分支
+    （`grouped[sheet].get(after_record_id)` 取不到锚点），此前无覆盖（审查 I-2）。
+    """
+    asyncio.run(_insert_equipment_unknown_anchor())
+
+
+async def _insert_equipment_unknown_anchor():
+    from fastapi import HTTPException
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEquipmentEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "设备锚点不存在")
+        db.add(BudgetEquipmentEntry(
+            agent_session_id=sess.id, equipment_name="EQ-唯一", equipment_spec="",
+            unit="台", quantity=1, unit_price=0, material_code="",
+            needs_installation=True, category_group="", equipment_category="一",
+            remark="", sort_order=1))
+        await db.commit()
+
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="insert", sheet="表四设备",
+                                      after_record_id=99999999),   # 不存在的锚点
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "unknown_record"
+
+        after = (await db.execute(
+            select(BudgetEquipmentEntry)
+            .where(BudgetEquipmentEntry.agent_session_id == sess.id)
+        )).scalars().all()
+        assert [r.equipment_name for r in after] == ["EQ-唯一"], \
             "被 400 拒绝的 insert 却改了 DB"

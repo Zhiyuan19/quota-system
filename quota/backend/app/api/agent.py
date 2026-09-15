@@ -1107,6 +1107,8 @@ async def preview_row_op(
     # ── 构造 plan_row_op 需要的行视图（含分段字段；分段表靠它划定"同段"）──
     plain = [
         {"id": r.id, "sort_order": r.sort_order or 0,
+         # 分段字段。`SEGMENT_FIELD_BY_SHEET` 目前只声明了表四主材的 supply_type，
+         # 所以 `equipment_category` 现阶段**不会被读到**（为"给表四设备也声明分段"预留）。
          "supply_type": getattr(r, "supply_type", None),
          "equipment_category": getattr(r, "equipment_category", None)}
         for r in current
@@ -1143,7 +1145,8 @@ async def preview_row_op(
             if anchor is None and req.after_record_id is not None:
                 raise HTTPException(400, detail={"rejected": [
                     {"code": "unknown_record", "sheet": req.sheet}]})
-            cat = (getattr(anchor, "equipment_category", "") or "") if anchor else ""
+            # anchor 是 BudgetEquipmentEntry 映射实例，字段必然存在 —— 直接取即可
+            cat = (anchor.equipment_category or "") if anchor else ""
             if not cat:
                 raise HTTPException(400, detail={"rejected": [
                     {"code": "unknown_category", "sheet": req.sheet,
@@ -1151,7 +1154,7 @@ async def preview_row_op(
             new_fields = {
                 "equipment_name": "", "equipment_spec": "", "unit": "",
                 "material_code": "", "needs_installation": True,
-                "category_group": getattr(anchor, "category_group", "") or "",
+                "category_group": anchor.category_group or "",
                 "equipment_category": cat, "remark": "",
             }
 

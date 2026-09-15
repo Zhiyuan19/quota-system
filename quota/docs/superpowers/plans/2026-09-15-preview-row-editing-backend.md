@@ -557,7 +557,7 @@ async def _preview_rows_order():
 | Task 6 末 | **207**（+5） |
 | Task 7 末 | **209**（+2） |
 | Task 8 末（含 C1 批次） | **229**（+20） |
-| Task 9 末 | **233**（+4：表四主材/设备 insert 3 条 + 纯函数层同段正控 1 条） |
+| Task 9 末 | **235**（+6：表四主材/设备 insert 3 条 + 纯函数层同段正控 1 条 + 审查补测 2 条） |
 | Task 10 | **待实测** |
 
 **Task 8–10 不要沿用上表**：每个 Task 开跑前先记下**当时**的实测数（`./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3`），把期望写成"实测基线 + 本任务实际新增条数"，验收以实测为准。
@@ -1921,10 +1921,15 @@ git commit -m "feat(api): /preview/rows 支持删除行与上移下移"
   | 端点级 | `missing_budget_type` | `budget_entries.py::bulk_upsert` | 空载荷且未指定 `budget_type`（**Task 8 新增**，见 C1） |
   | 端点级 | `missing_supply_type` | `agent.py::preview_row_op` | 表四主材 `insert` 缺 `supply_type`（带 `sheet`，**Task 9 新增**） |
   | 端点级 | `unknown_category` | 同上 | 表四设备 `insert` 的锚点行无大类、无法继承（带 `sheet` + `detail`，**Task 9 新增**） |
-  | 纯函数层（`RowOpError.code`，由端点透传为 400 `rejected[0].code`） | `unknown_record` | `preview_rows.py` | `delete`/`move` 的 `record_id`、`insert` 的 `after_record_id` 不存在 |
+  | 纯函数层（`RowOpError.code`，由端点透传为 400 `rejected[0].code`） | `unknown_record` | `preview_rows.py` **＋ 端点直抛**：`preview_row_op` 里表四设备取锚点失败也 raise 同一个 code（`agent.py`） | `delete`/`move` 的 `record_id`、`insert` 的 `after_record_id` 不存在 |
   | 纯函数层 | `bad_direction` | 同上 | `direction` 不是 `up`/`down` |
   | 纯函数层 | `bad_op` | 同上 | `op` 不是 `insert`/`delete`/`move` |
   | 纯函数层 | `missing_segment` | 同上 | 分段表操作未提供 `segment_field`（或行内无该字段） |
+
+  > **分类口径（Task 9 审查 M-2 订正）**：上表按 **raise 站点所在层** 分栏，而**有 code 跨层** —— 订正后：
+  > **端点级 raise 站点 9 个**（`agent.py` 8 个：`unknown_sheet` / `missing_quota_no` / `insert_not_supported_yet` / `quota_not_found` / `missing_record_id` / `missing_supply_type` / `unknown_category` / **`unknown_record`**；另 1 个在 `budget_entries.py`：`missing_budget_type`）；
+  > **纯函数层 4 个**（`unknown_record` / `bad_direction` / `bad_op` / `missing_segment`）。
+  > **按 code 去重后共 12 个**（`unknown_record` 两端各有 raise 点，故 9 + 4 = 13 个站点但只有 12 个 code）。
 
 - **M4｜待办（本次不做，登记以免遗忘）：`asyncio.run` 样板收敛**。`tests/test_preview_rows_api.py`
   里 23 对 `def test_x(): asyncio.run(_x())` 是纯机械样板（`pytest.ini` 已设 `asyncio_mode = auto`，
@@ -2617,7 +2622,7 @@ G7 E2E 入库 | **不在本计划**（前端，计划 2） |
 §5.4 D1 修复 | Task 4 |
 §6 接口契约（单端点/record_id 定位/服务端流程） | Task 7–10 |
 §7 各表插入语义（分段、继承大类） | Task 5（纯函数）+ Task 9（端点） |
-§9 错误处理 | Task 10（`unknown_record` / `quota_not_found` / `unknown_sheet`）+ Task 9（`unknown_category`）+ **Task 8「落地记录」的 I3 表（完整 code 清单，已随 Task 9 更新）**：端点级 **8** 个 —— `unknown_sheet` / `missing_quota_no` / `insert_not_supported_yet` / `quota_not_found` / `missing_record_id` / `missing_budget_type` / `missing_supply_type` / `unknown_category`；纯函数层 4 个 —— `unknown_record` / `bad_direction` / `bad_op` / `missing_segment` |
+§9 错误处理 | Task 10（`unknown_record` / `quota_not_found` / `unknown_sheet`）+ Task 9（`unknown_category`）+ **Task 8「落地记录」的 I3 表（完整 code 清单，已随 Task 9 更新）**：端点级 raise 站点 **9** 个 / 纯函数层 **4** 个 / **按 code 去重共 12 个**（`unknown_record` 两端各有 raise 点）—— 详见 I3 表的分类口径注 |
 §10.1 测试策略第 1/2/3/4/5/6/7/8/9/11 项 | Task 1/3/4/7/8/9/9/10/6（第 9 项坐标一致性由 Task 6 的对齐测试 + Task 10 Step 6 覆盖） |
 
 **发现的缺口（已在本计划内补上）**：
