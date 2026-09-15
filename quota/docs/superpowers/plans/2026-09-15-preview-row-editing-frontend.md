@@ -33,7 +33,8 @@
 
 1. **能读选区**：`FWorksheet.getSelection() → FSelection | null`（真实实现，非 mock）；`FSelection.getActiveRange()` / `getCurrentCell()` 可用
 2. **行号全是 0 基**：`getRange('A20').getRow() === 19`
-3. 🔴 **`onSelectionChange` 挂在 `FWorkbook` 上**（不在 `FWorksheet`），回调参数是**裸 `IRange`**（`constructor.name === 'Object'`，**没有 `getRow()`**），且**不带 sheet 维度**
+3. 🔴 **`onSelectionChange` 挂在 `FWorkbook` 上**（不在 `FWorksheet`），回调参数是**裸 `IRange[]`**（元素是 `constructor.name === 'Object'` 的普通对象，**没有 `getRow()`**），且**不能用来定表**：
+   - ⚠️ **订正**：原写"不带 sheet 维度"**不准确**。Task 3 实测：**鼠标点击**路径下元素**带** `unitId` / `sheetId`（形如 `{startRow, startColumn, endRow, endColumn, rangeType, unitId, sheetId}`），**方向键**路径下则不带。但即便带着，它是 **`sheetId`（如 `sheet7`）不是表名**，而 `coord_map` 是按**表名**索引的 ⇒ **仍然必须用 `getActiveSheet().getSheetName()` 现读**。（这正是"回调只当'选区可能变了'的信号"的理由。）
 4. 🔴 `getRange` 多参签名是 **`(row, column, numRows, numColumns)`**，不是 end 语义
 5. **触发条件（Task 3 已用对照实验修正 T0 的误判）**：只有**真实用户交互**（鼠标点击、方向键）与**订阅注册时的初始补发**会触发；**程序化 `activate()` 不触发**。
    - T0 当时把 `P4a_afterActivate: 1` 读成"程序化 activate 会触发"，实际那次是**订阅自身在注册后补发的一次**。Task 3 的对照实验：订阅后**静置无交互** → `after=1`（补发）；随后 `getRange('B33').activate()` → `count=0`（**不触发**）。
@@ -129,7 +130,14 @@ spec §8.1 要求"不是数据行则按钮禁用"，而 §6.2 用 `after_record_
 
 ⚠️ **表四设备任何情况下都不接受 `null`**：后端要继承锚点行的大类，无锚点直接 400 `unknown_category`（spec §7.2 的"不猜"）。所以该表在"一行都没有"时**也不可插入**，提示"表四设备需要先有一行已有设备"。
 
-⇒ 由此定下一条判断规则：**"能不能插入"看 `hasAnchor || 整表为空`（表四设备除外）；"能不能删/移"看 `hasAnchor`。**
+⇒ 由此定下一条判断规则：**"能不能插入"看 `hasAnchor || 该表没有 DB 记录`（表四设备除外）；"能不能删/移"看 `hasAnchor`。**
+
+🔴 **订正（Task 4 实测发现）："整表为空"的判据必须是"有没有 `record_id` 非 null 的行"，不是"`coord_map` 有没有键"。**
+`coord_map` 里会有 **`record_id: null` 的预填显示行** —— session 13 的**集成工作量细表在 DB 里是 0 行**，但 `coord_map['集成工作量细表']` **有 10 行、`record_id` 全是 `null`**（生成器派生的展示行）。若用"`coord_map` 有键"当判据，`hasAnyRow` 为真、`hasAnchor` 为假 ⇒ **插入被永久禁用**，上面那条"无锚点插入"的分支**永远走不到**（Task 6 的细表插入会直接卡死）。
+⇒ 判据改为 **`hasAnyRecord(coordMap, sheet)` = 「存在 `record_id` 为整数的条目」**，插入条件 = `hasAnchor || !hasAnyRecord(...)`。
+⇢ **对 Task 6 的连带影响**：(a) 细表插入的锚点只能是 `null`（预填行没有 `record_id`，不能当锚点）；(b) ✅ **已实测（Task 4 修复轮）：预填行与 DB 行是 either/or，不叠加** —— 见文末「落地记录 · Task 4」的探查结果。
+
+🔴 **产品级现象（Task 6 必须先处置）**：细表在 DB 空时有 **10 条预填显示行**；插入**第一条**真实记录后，这 10 行**整体消失**，表里只剩那 1 条真实行（根因 `budget_workbook.py:222-235`：`_wl_payload = 真 DB 行 if _wl_rows else prefill_workload_entries(...)`）。用户视角是"我插了一行，另外 9 行没了" —— Task 6 需要给出处置（至少要有明确提示），或作为产品决策上报。
 
 **决策 B —— 错误提示的展示形态。**
 按钮**真的 `disabled`**，同时把禁用原因用**常显的次要文字**写在操作条右侧（不用 Tooltip：E2E 要断言这段文案，常显文本最稳、也更容易被用户看到）。
@@ -674,6 +682,21 @@ cd /home/clawhelper/telechat-latest && git add quota/frontend/src/components/Bud
 
 ## Task 4: 操作条（删除 / 上移 / 下移 + 脏数据拦截）
 
+> ### ⚠️ 落地补充（Task 3 的代码质量审查带出，**必须做**）
+>
+> **1）`selection` 与 `coordMap` 存在"一 tick 不一致"窗口 ⇒ 可能删错记录。**
+> 行操作成功后同一批渲染里 `coordMap` 变新、而 `selection.row` 仍是旧的（新实例的延后读要等一个宏任务），此时 `rowEntryOf(新 coordMap, sheet, 旧行-1)` 会取到**另一个 record_id**。审查者判"实际不可达"（窗口 ≈ 一个宏任务 + 一帧），但这是**数据丢失级**的一类错，且解法只要**一行**：
+> 在 `handleRowOp` 的成功路径里（`setSnapshot` 那一批）**同时清空选区**：
+> ```js
+>       // 行操作后工作簿整体重建 ⇒ 旧的"选中行 ↔ record_id"对应关系已失效。
+>       // 立刻把选区置空，让操作条在本帧就禁用；新实例就绪后的延后读会给出真实选区。
+>       // 不置空的话，会出现"coordMap 已是新的、selection 还是旧的"的窗口 ——
+>       // 那期间点删除会按新坐标表取到**相邻行的 record_id**（数据丢失级）。
+>       setSelection({ sheetName: null, row: null });
+> ```
+> **2）`Task 3` 留在 state 上的那行 lint 指令要在本 Task 删掉**：`// eslint-disable-next-line no-unused-vars` 是 Task 3 的过渡（当时 `selection` 还没人消费）。本 Task 开始消费 `selection` 后，**该指令必须删除**，否则 eslint 会报 `Unused eslint-disable directive`。
+> **3）操作条必须按"当前激活表名"开关**（Task 3 的既知事实）：初始激活的是「参数表」，不在五张表内 ⇒ 四个按钮都要禁用并给出原因。
+
 **Files:**
 - Create: `quota/frontend/src/components/PreviewRowToolbar.jsx`
 - Modify: `quota/frontend/src/components/BudgetWorkbook.jsx`
@@ -940,7 +963,8 @@ Expected: 无输出。
 1. 打开 `http://localhost:5173/agent/13/workbook`
 2. 切到「表三甲」，点一个**数据行** → 操作条四个按钮应可用，右侧无原因文案
 3. 点「删除行」→ 该行消失、下方行上移、提示「已删除」；点「上移」→ 相邻两行互换、提示「已调整顺序」
-4. 点「保存修改」以外的地方先改一格（产生脏数据）→ 操作条应有禁用并显示「有未保存的修改，请先保存或放弃」，且点按钮会弹同文案的 warning
+4. 点「保存修改」以外的地方先改一格（产生脏数据）→ 操作条应有禁用并显示「有未保存的修改，请先保存或放弃」。
+   ⚠️ **订正（Task 4 实测）**：计划初稿这里还写了"点按钮会弹同文案的 warning" —— **复现不了，也不该期望**：四个按钮此时都是 `disabled`，而 **antd 的 disabled 按钮吞掉 click**，`onClick` 根本不触发（实测 `/preview/rows` 请求数 0、无 toast）。`handleRowOp` 里那条 `hasDirty → message.warning` 守卫**从操作条路径不可达**，它真正的调用方是 Task 5/6 的对话框（`onAdd`）。**保留该守卫是对的**（对话框路径需要它），但**断言只能断言"按钮 disabled + 原因文案"**，不能断言 toast（Task 7/8 的 E2E 已按此订正）。
 5. 点表头或空白行 → 禁用并显示「请先选中一行数据（表头 / 合计行 / 空白行不能作为操作行）」
 
 - [ ] **Step 4: 提交**
@@ -1984,10 +2008,11 @@ def test_dirty_blocks_row_ops(workbook, api):
         assert workbook.get_by_role("button", name=label).is_disabled(), f"{label} 应被脏数据禁用"
     assert workbook.get_by_role("button", name="添加定额").is_disabled()
 
-    # 直接点（绕过 disabled）也必须被拦：按钮 disabled 时 Playwright 点不动，
-    # 所以这里用 force 点击验证 handleRowOp 自己的脏数据守卫也在
-    workbook.get_by_role("button", name="删除行").click(force=True, timeout=5_000)
-    workbook.get_by_text(DIRTY_REASON).wait_for(timeout=10_000)
+    # ⚠️ 不要在这里断言 "点按钮弹 warning toast"：四个按钮此时都是 disabled，
+    # 而 antd 的 disabled 按钮吞掉 click ⇒ onClick 不触发（Task 4 实测：请求数 0、无 toast）。
+    # `handleRowOp` 里的 hasDirty 守卫真正的调用方是 Task 5/6 的对话框（onAdd 路径）——
+    # 若要在 E2E 里覆盖它，应走"打开对话框 → 提交"的路径，而不是点禁用按钮。
+    assert workbook.get_by_test_id("row-op-reason").inner_text().strip() == DIRTY_REASON
 
 
 def test_discard_restores_grid(workbook, api):
@@ -2283,4 +2308,51 @@ spec 审查者认为 `rowEntryOf` "只认字符串键，Python 侧构造的字�
 - **本 Task 无仓库内回归保护**：上述验证全在 `/tmp` 一次性探针里（`quota/e2e/` 属 Task 7）。**Task 7 应把"覆盖矩阵"至少固化成 2 条用例**（程序化 activate → 操作条可用；切表 → 选区跟随），否则这轮踩到的坑没有护栏。
 - `doc.operation.set-selections` 是否需要一并订阅**未探明**（当前只订阅 `sheet.` 那条，已满足需求）。
 - 提醒后续 Task：删 TEMP 钩子时**不要用 `grep -c "__wb"` 判净** —— 文件里本就有既存的 `__wbSentinel`（离开拦截的正式代码）会误报；用临时钩子专名。
+
+## 落地记录 · Task 4（`2bffff6` → `7b5d044`）
+
+**状态**：DONE_WITH_CONCERNS → 执行者自己的实测报出两条问题，其中一条是真缺陷 → 修复后收口。
+
+**改动**：新建 `quota/frontend/src/components/PreviewRowToolbar.jsx`；修改 `BudgetWorkbook.jsx`（挂操作条 + `supplyType` state + `handleRowOp` + 删 Task 3 的临时 lint 指令 + 订正 `IRange[]` 注释）。
+
+### 🔴 真缺陷（已修，`7b5d044`）：`hasAnyRow` 让细表插入**永久禁用**
+
+`coord_map['集成工作量细表']` 在 session 13 里**有 10 行、`record_id` 全是 `null`**（生成器派生的**预填显示行**；DB 表 `integration_workload_entries` 是 0 行）⇒ 旧判据 `hasAnyRow`（"有没有键"）为真、`hasAnchor` 为假 ⇒ `canInsert` **恒为假**，而它本该走"无锚点插入"。**§0.5 决策 A 那条分支永远走不到，Task 6 会直接卡死。**
+
+**根因是判据选错**：该看"有没有 **`record_id` 非 null 的条目**"（＝有没有真正的 DB 记录），不是"`coord_map` 有没有键"。修法：`hasAnyRow` → **`hasAnyRecord`**（`Object.values(...).some(e => Number.isInteger(e?.record_id))`），插入条件 = `hasAnchor || !hasAnyRecord(...)`。
+
+修复后实测（隔离副本库 + 真实浏览器，**四条路径全部只读断言**）：
+
+| 情形 | 结果 |
+|---|---|
+细表（选中预填行） | 插入 **enabled**、原因文案空；删/移仍 disabled ✅ |
+表三甲（表头行） | 插入 disabled +「请先选中一行数据…」 ✅ |
+表四设备（无锚点） | 插入 disabled +「表四设备需要先有一行已有设备（新行继承它的大类）」 ✅ |
+参数表（不在五张表内） | 四按钮 disabled +「当前工作表不支持行操作（…）」 ✅ |
+
+### 🔴 探查结论：细表的预填行与 DB 行 **either/or，不叠加**
+
+直接打隔离后端 `{"op":"insert","sheet":"集成工作量细表","after_record_id":null,"work_item":"高端服务器","attr":"新增"}`：
+
+- **HTTP 200**、`applied: true`
+- 重建后 `coord_map['集成工作量细表']` **只剩 1 行（第 11 行）**、`record_id` 整数 1 个 / `null` **0 个**
+- 副本库确有 1 行（`id=10, sort_order=1, unit='台', unit_days=8.0`），再拉 `GET /preview` 复核稳定
+- **原 10 条预填行整体消失**。根因：`budget_workbook.py:222-235` 的 `_wl_payload = 真 DB 行 if _wl_rows else prefill_workload_entries(...)`
+- ⇒ Task 6 的锚点只能是 `null`；且**必须处置"插一行后另外 9 条预填行消失"这个用户可见现象**
+
+### 计划缺陷（已订正）
+
+1. **`hasAnyRow` 的判据** —— 见上（真正的缺陷，不是文档问题）。
+2. **"脏数据时点按钮会弹 warning"是错的**：四个按钮此时都 `disabled`，而 **antd 的 disabled 按钮吞掉 click** ⇒ `onClick` 不触发（实测 `/preview/rows` 请求数 0、无 toast）。`handleRowOp` 里那条 `hasDirty → message.warning` **从操作条路径不可达**，真正调用方是 Task 5/6 的对话框（`onAdd`）。**保留该守卫是对的**，但 Task 7/8 的 E2E **不能断言 toast**（计划里那条已订正为断言 `data-testid="row-op-reason"` 的文案）。
+3. `IRange[]` 注释订正（"不带 sheet 维度"不准确）。
+
+### 验收方式值得沿用
+
+执行者**没有直接写真实库**，而是复制 `quota/data/quota.db` 到 `/tmp`、用 `DATA_DIR` 起第二个后端（8011）+ 第二个 dev server（5175，`VITE_API_TARGET` 指过去），在**副本上做真实点击**，并核验真库 md5/mtime/行数**前后一致**。⇒ 这套"隔离双实例"就是 Task 7 要固化进 `quota/e2e/` 的做法，`vite.config.js` 的 `VITE_API_TARGET` 支持（Task 1）在这里第一次真正被用上。
+
+### 技术细节（记下来省得再踩）
+
+- **antd v6 的 message DOM 是 `.ant-message` / `.ant-message-notice-title`**（不是 v5 的 `.ant-message-notice-content`）—— 用旧选择器抓不到 toast 文案。
+- 行操作后 `record_id` **每次都变**（bulk-upsert 整表重插，实测 83… → 158…）—— 这正是"操作后立刻清空选区"那条落地补充要防的窗口。
+- 执行者用 `button.disabled`（DOM 属性）判 disabled 比 `get_by_role` 更稳。
 
