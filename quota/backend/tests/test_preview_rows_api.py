@@ -1445,3 +1445,99 @@ async def _insert_equipment_400():
         )).scalars().all()
         assert [r.equipment_name for r in left] == ["EQ-裸行"], \
             "被 400 拒绝的 insert 却改了 DB"
+
+
+# ── Task 9 审查补：两个端点级拒绝路径的覆盖 + 一处已知限制 ────────────────────
+
+def test_insert_material_without_supply_type_400_and_db_untouched():
+    """表四主材 `insert` 缺 `supply_type` → 400 `missing_supply_type`，且 DB 一字未动。
+
+    Task 9 新增的三个端点级 code 里，只有这条此前**没有任何用例覆盖**
+    （另两个已由 `test_insert_equipment_without_category_anchor_is_400` 与
+    正常路径用例钉住）。
+    """
+    asyncio.run(_insert_material_without_supply_type())
+
+
+async def _insert_material_without_supply_type():
+    from fastapi import HTTPException
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetMaterialEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "主材缺分段")
+        db.add(BudgetMaterialEntry(
+            agent_session_id=sess.id, material_name="MAT-甲", material_spec="",
+            unit="条", quantity=1, unit_price=0, supply_type="甲供材料",
+            material_category="光缆", remark="", sort_order=1))
+        await db.commit()
+        anchor = (await db.execute(
+            select(BudgetMaterialEntry).where(
+                BudgetMaterialEntry.agent_session_id == sess.id,
+                BudgetMaterialEntry.material_name == "MAT-甲")
+        )).scalars().one()
+
+        before = await _budget_fingerprint(db, sess.id)
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="insert", sheet="表四主材",
+                                      after_record_id=anchor.id),   # 刻意不给 supply_type
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "missing_supply_type"
+        assert e.value.detail["rejected"][0]["sheet"] == "表四主材"
+        assert await _budget_fingerprint(db, sess.id) == before, \
+            "被 400 拒绝的 insert 却改了 DB"
+
+
+def test_insert_equipment_at_head_without_anchor_is_400():
+    """⚠️ 钉住当前行为（**已知限制**，不是缺陷复现）。表四设备"插到最前"被 400 拒。
+
+    表四设备的新行必须**继承锚点行的大类**；而 `after_record_id=None`（"插到最前"）
+    没有锚点 ⇒ 无可继承的大类 ⇒ 按 spec §7.2「不猜」返回 400 `unknown_category`。
+    **代价**：表四设备目前**无法插到整表最前**（即使表里已有带大类的行）。
+    **不对称**：同为分段表的表四主材，`after_record_id=None` 是**合法**的（落到该
+    `supply_type` 段末尾）。两表行为不对称属**已知产品行为**；若要改成"无锚点时继承
+    首行大类"，须先做产品决策 —— 那时这条用例应当变红，正是它的作用。
+    """
+    asyncio.run(_insert_equipment_at_head())
+
+
+async def _insert_equipment_at_head():
+    from fastapi import HTTPException
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEquipmentEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "设备插到最前")
+        db.add(BudgetEquipmentEntry(
+            agent_session_id=sess.id, equipment_name="EQ-二1", equipment_spec="",
+            unit="台", quantity=1, unit_price=0, material_code="",
+            needs_installation=True, category_group="", equipment_category="二",
+            remark="", sort_order=1))
+        await db.commit()
+
+        before = await _budget_fingerprint(db, sess.id)
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="insert", sheet="表四设备",
+                                      after_record_id=None),      # "插到最前"
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "unknown_category"
+        assert await _budget_fingerprint(db, sess.id) == before, \
+            "被 400 拒绝的 insert 却改了 DB"

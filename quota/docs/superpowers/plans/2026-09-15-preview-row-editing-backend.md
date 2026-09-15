@@ -557,7 +557,7 @@ async def _preview_rows_order():
 | Task 6 末 | **207**（+5） |
 | Task 7 末 | **209**（+2） |
 | Task 8 末（含 C1 批次） | **229**（+20） |
-| Task 9 末 | **233**（+4：三甲/三丙 insert 3 条 + 纯函数层同段正控 1 条） |
+| Task 9 末 | **233**（+4：表四主材/设备 insert 3 条 + 纯函数层同段正控 1 条） |
 | Task 10 | **待实测** |
 
 **Task 8–10 不要沿用上表**：每个 Task 开跑前先记下**当时**的实测数（`./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3`），把期望写成"实测基线 + 本任务实际新增条数"，验收以实测为准。
@@ -1568,9 +1568,11 @@ async def preview_row_op(
     for item in planned:
         if item["id"] == _NEW_ROW_KEY:
             # 必须构造**未保存的 ORM 实例**（不是 SimpleNamespace）：
-            # _bulk_upsert_sheet 内部会 _detach(rows) 调 db.expunge(r)，
-            # 而 expunge 对非映射对象会抛 UnmappedInstanceError。
-            # 未保存实例不在 identity map 里，expunge 是 no-op，安全。
+            # _bulk_upsert_sheet 内部会 _detach(rows) 调 db.expunge(r)，而 expunge
+            # 只接受**映射实例**（非映射对象抛 UnmappedInstanceError）；对"未落库"
+            # 的映射实例则抛 InvalidRequestError —— **不是 no-op**，由 _detach 里的
+            # `if r in db` 守卫挡掉。
+            # ⚠️ 本段初稿曾写"未保存实例……expunge 是 no-op，安全"——已被 Task 7 审查实测证伪。
             row = _make_new_budget_entry(session_id, budget_type, new_fields)
         else:
             row = by_id[item["id"]]
@@ -1913,10 +1915,12 @@ git commit -m "feat(api): /preview/rows 支持删除行与上移下移"
   |---|---|---|---|
   | 端点级 | `unknown_sheet` | `agent.py::preview_row_op` | `req.sheet` 不在五张表内（带 `sheet`） |
   | 端点级 | `missing_quota_no` | 同上 | 表三甲/三丙 `insert` 缺 `quota_no`（带 `sheet`） |
-  | 端点级 | `insert_not_supported_yet` | 同上 | `insert` 落在表四主材/设备/细表上（带 `sheet`） |
+  | 端点级 | `insert_not_supported_yet` | 同上 | `insert` 落在**集成工作量细表**上（带 `sheet`）。Task 9 起只剩这一张表；**Task 10 落地细表 insert 后，此 code 应不再可达** |
   | 端点级 | `quota_not_found` | `agent.py::_quota_fields_or_400` | `quota_no` 在参照库查不到（带 `quota_no`） |
-  | 端点级 | `missing_record_id` | `preview_row_op` | `delete`/`move` 缺 `record_id`（带 `sheet`，**本次补**） |
-  | 端点级 | `missing_budget_type` | `budget_entries.py::bulk_upsert` | 空载荷且未指定 `budget_type`（**本次新增**，见 C1） |
+  | 端点级 | `missing_record_id` | `preview_row_op` | `delete`/`move` 缺 `record_id`（带 `sheet`，**Task 8 补**） |
+  | 端点级 | `missing_budget_type` | `budget_entries.py::bulk_upsert` | 空载荷且未指定 `budget_type`（**Task 8 新增**，见 C1） |
+  | 端点级 | `missing_supply_type` | `agent.py::preview_row_op` | 表四主材 `insert` 缺 `supply_type`（带 `sheet`，**Task 9 新增**） |
+  | 端点级 | `unknown_category` | 同上 | 表四设备 `insert` 的锚点行无大类、无法继承（带 `sheet` + `detail`，**Task 9 新增**） |
   | 纯函数层（`RowOpError.code`，由端点透传为 400 `rejected[0].code`） | `unknown_record` | `preview_rows.py` | `delete`/`move` 的 `record_id`、`insert` 的 `after_record_id` 不存在 |
   | 纯函数层 | `bad_direction` | 同上 | `direction` 不是 `up`/`down` |
   | 纯函数层 | `bad_op` | 同上 | `op` 不是 `insert`/`delete`/`move` |
@@ -2156,8 +2160,11 @@ def _make_new_row(session_id: int, sheet: str, fields: dict):
     """按 sheet 构造**未保存**的 ORM 实例，供 _bulk_upsert_sheet 读取属性。
 
     为什么必须是 ORM 实例而不是 SimpleNamespace：_bulk_upsert_sheet 会
-    _detach(rows) → db.expunge(r)，对非映射对象会抛 UnmappedInstanceError。
-    未保存实例不在 identity map 里，expunge 是 no-op，安全。
+    _detach(rows) → db.expunge(r)，而 expunge 只接受**映射实例**（非映射对象抛
+    UnmappedInstanceError）；对"未落库 / 不在本 session"的实例则抛
+    InvalidRequestError —— **不是 no-op**，由 _detach 里的 `if r in db` 守卫挡掉。
+    ⚠️ 本段初稿曾写"未保存实例……expunge 是 no-op，安全"——已被 Task 7 审查实测证伪；
+    落地代码（`agent.py::_make_new_row`）已按上面的正确口径写。
     """
     from app.models import (
         BudgetEntry, BudgetEquipmentEntry, BudgetMaterialEntry,
@@ -2304,6 +2311,15 @@ git commit -m "feat(api): /preview/rows 支持表四主材(分段)与表四设�
   表四主材分段与工作簿渲染），仍未加端点级用例 —— 按任务要求只把 characterization 用例
   从纯函数层改写；② 表四设备跨大类 `move` 的渲染结论是**读码 + 推演**，未跑真实工作簿快照比对；
   ③ 前端（Univer 表格）对 400 `missing_supply_type` / `unknown_category` 的展示未验（本仓库无前端测试）。
+
+**Task 9 的 spec 审查补记（控制器落地）**：
+- **F2｜⚠️ 已知产品限制（已钉住当前行为）**：表四设备 `after_record_id=None`（"插到最前"）→ **400 `unknown_category`**（无锚点 ⇒ 无大类可继承）。
+  **代价：表四设备目前无法插到整表最前**，即使表里已有带大类的行。
+  **不对称**：表四主材的 `after_record_id=None` 是**合法**的（落到该 `supply_type` 段末尾）。
+  已由 `test_insert_equipment_at_head_without_anchor_is_400` 钉住；若将来改为"无锚点时继承首行大类"，该用例应当变红。
+  **是否改属产品决策，本计划未做。**
+- **F3｜补测**：`missing_supply_type` 此前**无用例覆盖**，已补 `test_insert_material_without_supply_type_400_and_db_untouched`（含 DB 一字未动断言）。
+- **F1/F4/F5｜已订正**：I3 code 清单补入 `missing_supply_type` / `unknown_category`（端点级 6 → **8**）并修正 `insert_not_supported_yet` 的过期描述；计数表笔误（"三甲/三丙 insert 3 条" → **表四主材/设备**）已改；**计划里两处草稿（Task 7 Step 3 / Task 9 Step 5）残留的"expunge 是 no-op，安全"已改为正确口径**并标注曾被证伪。
 
 ---
 
@@ -2601,7 +2617,7 @@ G7 E2E 入库 | **不在本计划**（前端，计划 2） |
 §5.4 D1 修复 | Task 4 |
 §6 接口契约（单端点/record_id 定位/服务端流程） | Task 7–10 |
 §7 各表插入语义（分段、继承大类） | Task 5（纯函数）+ Task 9（端点） |
-§9 错误处理 | Task 10（`unknown_record` / `quota_not_found` / `unknown_sheet`）+ Task 9（`unknown_category`）+ **Task 8「落地记录」的 I3 表（完整 code 清单）**：端点级 6 个 —— `unknown_sheet` / `missing_quota_no` / `insert_not_supported_yet` / `quota_not_found` / `missing_record_id` / `missing_budget_type`；纯函数层 4 个 —— `unknown_record` / `bad_direction` / `bad_op` / `missing_segment` |
+§9 错误处理 | Task 10（`unknown_record` / `quota_not_found` / `unknown_sheet`）+ Task 9（`unknown_category`）+ **Task 8「落地记录」的 I3 表（完整 code 清单，已随 Task 9 更新）**：端点级 **8** 个 —— `unknown_sheet` / `missing_quota_no` / `insert_not_supported_yet` / `quota_not_found` / `missing_record_id` / `missing_budget_type` / `missing_supply_type` / `unknown_category`；纯函数层 4 个 —— `unknown_record` / `bad_direction` / `bad_op` / `missing_segment` |
 §10.1 测试策略第 1/2/3/4/5/6/7/8/9/11 项 | Task 1/3/4/7/8/9/9/10/6（第 9 项坐标一致性由 Task 6 的对齐测试 + Task 10 Step 6 覆盖） |
 
 **发现的缺口（已在本计划内补上）**：
