@@ -562,7 +562,7 @@ async def _preview_rows_order():
 
 Task 3 的**单文件**期望同步 `8 → 9`。
 
-> 🔴 **计数已漂移（Task 6 执行后订正）**：Task 5 结束时实测基线是 **202**（不是上表的 197/199），Task 6 结束时是 **206**。原因是各 Task 实际新增的用例数多于预测（Task 6 一个 Task 就新增了 **4** 条而非 1 条 —— 四条写入分支各一条）。
+> 🔴 **计数已漂移（Task 6 执行后订正）**：Task 5 结束时实测基线是 **202**（不是上表的 197/199），Task 6 结束时是 **207**。原因是各 Task 实际新增的用例数多于预测（Task 6 一个 Task 就新增了 **4** 条而非 1 条 —— 四条写入分支各一条）。
 > **Task 7–10 请勿沿用上表。** 每个 Task 开跑前先记下**当时**的实测数（`./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3`），期望写成"实测基线 + 本任务实际新增条数"，验收以实测为准。
 
 > 说明：`create_entry`（审查 I1）的 `max+1` 修复**已在本 Task Step 5 的清单里**，无需另加。
@@ -1665,6 +1665,21 @@ git commit -m "feat(api): POST /preview/rows 插入定额行 (表三甲/三丙, 
 - ⚠️ **`op` 没有白名单守卫 ⇒ `delete` / `move` 事实上已经可用**（**spec 审查用隔离探针实测**：`op="delete"` 返回成功、并**真的从库里删掉了行**）。
   **这不是执行者越界** —— 计划 Step 3 的骨架本身就没有 op 守卫，执行者是照抄并如实登记的。
   ⇒ **Task 8 的性质因此改变：不是"从零实现 delete/move"，而是"给已经生效的路径补测试 + 定契约"**（分段边界、跨段语义）。**在此之前 delete/move 没有任何测试保护。**
+- 📌 **登记待办（本 Task 只登记 + 写明判据，不做数据层面的断言）**：
+  - **`quota_no` 没有唯一约束**：`models/__init__.py` 的 `QuotaEntry.quota_no` 是
+    `Column(String(32), index=True, nullable=False)` —— **index 不是 unique**，仓库里
+    也没有建唯一索引的迁移。而多处**都假设它全局唯一**：`_quota_fields_or_400` 的
+    `.limit(1)`、`app/scripts/import_quota_data.py`（`quota_no -> quota_id` 建 dict）、
+    `app/scripts/generate_budget.py`。⇒ **若参照库里真有重复编号，"按编号插入"会
+    静默带出错误的那一条**（取到哪行由查询顺序决定）。
+    **判据**：在参照库上跑 `SELECT quota_no, COUNT(*) FROM quota_entries
+    GROUP BY quota_no HAVING COUNT(*) > 1`，返回非空即命中。
+  - **新行的成本列恒为 0**：`_make_new_budget_entry` 只带出
+    `quota_no / quota_name / unit / skilled_days / unskilled_days`，`labor_cost /
+    material_cost / machine_cost / instrument_cost / total_cost` 全走模型默认 0；而
+    `app/services/budget_workbook.py` 对表三甲是"保留模板表头/占位行/H/I 公式"。
+    **待确认（属已知限制的候选）**：新行填了数量后，成本列（H/I 及合计）会不会自更新？
+    **判据**：对含新行的表三甲下载 xlsx，检查该行 H/I 是否为公式、且按数量求值后非 0。
 - **未验证项**：
   - `表四主材` / `表四设备` / `集成工作量细表` 的 insert → 400 `insert_not_supported_yet`（spec 审查已实测通过）；但这三张表上的 **delete / move** 未测 —— 留 Task 9。
   - 经 FastAPI 路由层的端到端行为（HTTP 状态码、依赖注入、401/404 分支）：本 Task 用例直接调 `preview_row_op(...)`（与草稿一致），**未起 `TestClient`**。
