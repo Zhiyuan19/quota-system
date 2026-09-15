@@ -239,6 +239,9 @@ const EditableBudgetTable = ({ sessionId, budgetType = 'construction', height })
     setSaving(true);
     try {
       await api.post(`/agent/budget-entries/by-session/${sessionId}/bulk-upsert`, {
+        // 空载荷（把本段行全删光再保存）无法从 entries 推断分段 ⇒ 必须显式给，
+        // 否则后端会连另一段（表三甲/表三丙共用一张表）一起删光。
+        budget_type: budgetType,
         entries: data.map(r => ({
           quota_no: r.quota_no,
           quota_name: r.quota_name,

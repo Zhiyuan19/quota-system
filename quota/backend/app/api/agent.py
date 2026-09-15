@@ -846,7 +846,11 @@ async def _bulk_upsert_sheet(db: AsyncSession, session_id: int, user: User,
             # `Optional[int] = None` + 端点兜底 `i + 1`。这里统一成 1 起始。
             sort_order=i + 1,
         ) for i, r in enumerate(rows)
-    ])
+    ],
+        # 显式带上分段：本分支的载荷**可能为空**（删掉该段最后一行），此时端点无法从
+        # entries 推断分段，漏给就会把同 session 的另一段（表三甲/表三丙）一起删光。
+        budget_type=budget_type,
+    )
     _detach(db, rows)
     await be_api.bulk_upsert(session_id, request, user, db)
 
@@ -1087,7 +1091,7 @@ async def preview_row_op(
     # "记录不存在"（`_find_index(work, None)` → unknown_record），而是明确的参数缺失。
     if req.op in ("delete", "move") and req.record_id is None:
         raise HTTPException(400, detail={"rejected": [
-            {"code": "missing_record_id"}]})
+            {"code": "missing_record_id", "sheet": req.sheet}]})
 
     try:
         planned = plan_row_op(

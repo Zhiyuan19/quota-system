@@ -116,6 +116,9 @@ class BudgetEntryBulkItem(BaseModel):
 class BulkUpsertRequest(BaseModel):
     """整张表覆盖 — 编辑器保存用"""
     entries: list[BudgetEntryBulkItem]
+    # 空载荷时无法从 entries 推断分段 ⇒ 必须显式给；
+    # 否则会误删该 session 的**两段**（表三甲 + 表三丙共用一张表）。
+    budget_type: Optional[str] = None
 
 
 # ──────────────────────
@@ -404,18 +407,13 @@ async def bulk_upsert(
     """
     await _verify_session(session_id, user.id, db)
 
-    if not req.entries:
-        # 空列表 → 删除全部
-        await db.execute(
-            delete(BudgetEntry).where(
-                BudgetEntry.agent_session_id == session_id,
-            )
-        )
-        await db.commit()
-        return {"ok": True, "count": 0}
-
-    # 推断 budget_type（取 entries 中第一个）
-    budget_type = req.entries[0].budget_type
+    # 分段：非空载荷沿用"取 entries[0]"的既有契约；空载荷必须显式指定。
+    # 表三甲（construction）与表三丙（instrument）**共用** budget_entries，只按 session
+    # 删会把另一段一起删光（用户删掉某段最后一行时，那段载荷就是空的）。
+    budget_type = req.entries[0].budget_type if req.entries else req.budget_type
+    if budget_type is None:
+        raise HTTPException(400, detail={"rejected": [
+            {"code": "missing_budget_type"}]})
 
     # 删除该 session + budget_type 的全部
     await db.execute(
@@ -424,6 +422,10 @@ async def bulk_upsert(
             BudgetEntry.budget_type == budget_type,
         )
     )
+
+    if not req.entries:
+        await db.commit()
+        return {"ok": True, "count": 0}
 
     # 批量插入新条目
     for i, ent in enumerate(req.entries):

@@ -299,6 +299,9 @@ async def _insert_construction_row_fills_from_quota():
                                   after_record_id=anchor.id, quota_no="TSY9-001"),
             user=user, db=db,
         )
+        # ⚠️ **冒烟检查、非判别断言**（本文件所有用例同理）：`applied` 在端点里**硬编码
+        # True**、`snapshot.sheetOrder` 恒非空 ⇒ 两条都不会因行为错误而红。它们只证明
+        # "响应信封没散架"。判别力在下面的 DB 回查。
         assert out["applied"] is True
         assert out["snapshot"]["sheetOrder"], "响应必须带完整 snapshot"
         assert "表三甲" in out["coord_map"]
@@ -661,6 +664,9 @@ async def _preview_rows_http_contract():
         # ⚠️ 取 id 必须从**响应里的 coord_map** 现取，不能复用上面缓存的 `anchor_id` ——
         # 每次行操作都是整表删光重插、主键不可依赖（可能被复用）。这也正是客户端应
         # 遵循的用法：定位用**当前快照**里的 record_id。
+        # ⚠️ `body` 是上面 **insert** 的响应，中间还夹了一次 400 调用。今天成立是因为
+        # 那次 400（缺 quota_no）**不碰 DB** ⇒ 行集合未变；但这是顺序敏感的隐式依赖 ——
+        # 若将来往中间再插一个会改行的调用，这里必须就地重取（再发一次 insert/GET）。
         ids = [e["record_id"] for e in body["coord_map"]["表三甲"].values()]
         assert len(ids) == 2, body["coord_map"]["表三甲"]
 
@@ -671,6 +677,14 @@ async def _preview_rows_http_contract():
         assert r.json()["applied"] is True
         left = [e["record_id"] for e in r.json()["coord_map"]["表三甲"].values()]
         assert len(left) == 1, r.json()["coord_map"]["表三甲"]
+        # ↓ 只剩 1 行 != 删对了行。`coord_map` 只带 `record_id` / `cols`、不带业务键
+        # ⇒ 必须回查 DB 才知道**剩的是哪一行**（删错行同样是 1 行）。
+        async with async_session() as db:
+            rest = (await db.execute(
+                select(BudgetEntry).where(BudgetEntry.agent_session_id == sid)
+            )).scalars().all()
+        assert [x.quota_no for x in rest] == ["TSY9-006"], \
+            f"delete 删错了行（应为插入的那行留下 HTTP-1 之外的那条），实际剩 {rest}"
 
         # 单行上的 move 是 no-op（有意契约），但**必须**经路由返回 200。
         r = await client.post(
@@ -685,6 +699,9 @@ async def _preview_rows_http_contract():
             json={"op": "delete", "sheet": "表三甲", "record_id": None})
         assert r.status_code == 400, r.json()
         assert r.json()["detail"]["rejected"][0]["code"] == "missing_record_id"
+        # I2（同层其它端点级拒绝都带 `sheet`）：这条也补上，
+        # 否则前端拿到 missing_record_id 无法知道是哪个 sheet 的操作。
+        assert r.json()["detail"]["rejected"][0]["sheet"] == "表三甲"
 
 
 # ── Task 8：`delete` / `move` ─────────────────────────────────────────────
@@ -1114,7 +1131,9 @@ def test_move_beyond_edge_is_noop():
     `plan_row_op` 的 move 分支对越界下标**显式不打乱**并注「边界：原地不动，不算错误」
     —— 用户点第一行的"上移"不该报错。这里把该契约钉住。
     ⚠️ 但端点**仍会**走 `_bulk_upsert_sheet`（整表删光重插）⇒ **主键不可依赖**：
-    实测它在 delete 场景会**复用**被删行的 id（`[(1,A),(2,B),(3,C)]` → `[(1,A),(2,C)]`），
+    在某一时刻的隔离库上曾实测 delete 场景**可能复用**被删行的 id
+    （`[(1,A),(2,B),(3,C)]` → `[(1,A),(2,C)]`）—— 这依赖 rowid 上界，在共享 `DATA_DIR`
+    里未必逐位复现，**因此不可依赖**（结论不变），
     在 move 场景则**保持不变** —— 所以既不能断言"原 record_id 查不到"，也不能断言
     "DB 一字未动"（`_budget_fingerprint` 含 id）。只能断言**顺序与字段未变** ——
     那才是 no-op 的可观测语义。
@@ -1156,3 +1175,110 @@ async def _move_beyond_edge():
                 f"越界 {direction} 不该改变顺序"
             assert {r.quota_no: r.quantity for r in rows} == \
                 {"A": 1, "B": 2, "C": 3}, f"越界 {direction} 写坏了字段"
+
+
+# ── C1（Critical）：空载荷 bulk-upsert 漏 `budget_type` 过滤 → 静默删掉另一段 ──────
+# 表三甲（construction）与表三丙（instrument）**共用一张** `budget_entries` 表，
+# 靠 `budget_type` 分段。空载荷时无法从 `entries` 推断分段 ⇒ 修前只按 session 删，
+# 把同 session 的**另一段**一起删光。可达路径：`/preview/rows` 的 delete 删掉某段
+# **最后一行** ⇒ 该段载荷变空。
+
+
+async def _seed_two_segments(db, name):
+    """一个 session、两条**不同段**的行（各段唯一一行），返回 (sess, {budget_type: row})。
+
+    `quota_no` 取本文件唯一的值（模块 docstring：种子业务键必须全局唯一）。
+    """
+    from sqlalchemy import select
+
+    from app.models import BudgetEntry
+
+    sess = await _seed_session(db, name)
+    db.add_all([
+        BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                    quota_no="C1甲", quota_name="甲段唯一行", unit="项",
+                    quantity=1, sort_order=1),
+        BudgetEntry(agent_session_id=sess.id, budget_type="instrument",
+                    quota_no="C1丙", quota_name="丙段唯一行", unit="台",
+                    quantity=1, sort_order=1),
+    ])
+    await db.commit()
+    rows = (await db.execute(
+        select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+    )).scalars().all()
+    assert len(rows) == 2, "用例自身退化：两段种子行没插进去"
+    return sess, {r.budget_type: r for r in rows}
+
+
+def test_delete_last_row_of_a_segment_keeps_other_segment():
+    asyncio.run(_delete_last_row_of_a_segment("表三甲"))
+
+
+def test_delete_last_row_of_other_segment_keeps_first():
+    """对称方向：删表三丙的唯一一行 ⇒ 表三甲段必须还在。"""
+    asyncio.run(_delete_last_row_of_a_segment("表三丙"))
+
+
+async def _delete_last_row_of_a_segment(sheet):
+    import app.models  # noqa: F401
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+
+    doomed = {"表三甲": "construction", "表三丙": "instrument"}[sheet]
+    survivor = "instrument" if doomed == "construction" else "construction"
+
+    await init_db()
+    async with async_session() as db:
+        sess, by_type = await _seed_two_segments(db, f"删末行{sheet}")
+        # delete 掉该段的**唯一**一行 ⇒ 该段载荷变成空列表（C1 的入口）
+        out = await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="delete", sheet=sheet,
+                                  record_id=by_type[doomed].id),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        # ⚠️ 冒烟检查、非判别断言（`applied` 在端点里硬编码 True）——
+        # 判别力在下面的 DB 回查。
+        assert out["applied"] is True
+
+        left = await _budget_rows(db, sess.id)
+        # ↓ 判别断言：不只总数，还要断言**剩的是哪一段**
+        assert [r.budget_type for r in left] == [survivor], (
+            f"删 {sheet} 的最后一行把同 session 的 {survivor} 段一并删了"
+            "（空载荷分支漏了 budget_type 过滤）")
+        assert [r.quota_no for r in left] == \
+            [{"construction": "C1甲", "instrument": "C1丙"}[survivor]], \
+            "剩下的行不是另一段那一行"
+
+
+def test_empty_bulk_upsert_without_budget_type_400_and_db_untouched():
+    """空载荷 + 未指定分段 ⇒ 400 `missing_budget_type`，且 DB 一字未动。
+
+    空载荷无法从 `entries` 推断分段，宁可拒绝也不能猜 —— 猜错就是静默删掉另一段。
+    """
+    asyncio.run(_empty_bulk_upsert_without_budget_type())
+
+
+async def _empty_bulk_upsert_without_budget_type():
+    import app.models  # noqa: F401
+    from fastapi import HTTPException
+
+    from app.api.budget_entries import BulkUpsertRequest, bulk_upsert
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        sess, _ = await _seed_two_segments(db, "空载荷缺分段")
+        before = await _budget_fingerprint(db, sess.id)
+
+        with pytest.raises(HTTPException) as e:
+            await bulk_upsert(
+                session_id=sess.id,
+                req=BulkUpsertRequest(entries=[], budget_type=None),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "missing_budget_type"
+        assert await _budget_fingerprint(db, sess.id) == before, \
+            "被 400 拒绝的空载荷却改了 DB"
