@@ -1077,7 +1077,7 @@ async def preview_row_op(
         if req.sheet in ("表三甲", "表三丙"):
             if not req.quota_no:
                 raise HTTPException(400, detail={"rejected": [
-                    {"code": "missing_quota_no"}]})
+                    {"code": "missing_quota_no", "sheet": req.sheet}]})
             new_fields = await _quota_fields_or_400(db, req.quota_no)
         else:
             raise HTTPException(400, detail={"rejected": [
@@ -1096,14 +1096,18 @@ async def preview_row_op(
     # ── 把计划后的顺序映射回「要交给 bulk-upsert 的对象列表」──
     # 顺序即落行：_bulk_upsert_sheet 按列表位置重写 sort_order，不读 r.sort_order。
     by_id = {r.id: r for r in current}
-    budget_type = BUDGET_TYPE_BY_SHEET.get(req.sheet)
     ordered: list = []
     for item in planned:
         if item["id"] == _NEW_ROW_KEY:
             # 必须是**未保存的 ORM 实例**（不能用 SimpleNamespace）：_detach 会对它调
             # db.expunge()，那要求参数是映射实例；而 expunge 对"未落库 / 已 detach"
             # 的实例会抛 InvalidRequestError —— 由 _detach 里的 `if r in db` 守卫挡掉。
-            row = _make_new_budget_entry(session.id, budget_type, new_fields)
+            #
+            # budget_type 就地求值：只有新行需要它（既有行自带 DB 原值），且非表三的
+            # sheet 在上面已经 400 早退 —— 提到循环外无条件求值会得到 None，只靠上游
+            # 早退兜着，属隐式耦合。
+            row = _make_new_budget_entry(
+                session.id, BUDGET_TYPE_BY_SHEET.get(req.sheet), new_fields)
         else:
             row = by_id[item["id"]]
         ordered.append(row)

@@ -11,8 +11,18 @@
 `after == before` **在改前也成立**（顺序本来就没被动过，被动的只是序号值）。
 它守住的是另一件事：归一化**不得**改变顺序（即 `i + 1` 必须按载荷顺序给）。
 删掉 `orders` 断言会让本文件四条用例**全部退化成恒真** —— 别删。
+
+**测试隔离约定（本文件必读）**：`tests/conftest.py` 只在**进程**级隔离一个临时
+`DATA_DIR`（`os.environ.setdefault` 在 conftest 导入时执行一次）⇒ 本文件与其余测试
+文件**共享**同一套表（`quota_entries` 尤其）。因此：
+- 往 `quota_entries` 种子数据时**编号必须全局唯一** —— 同名会让他文件"只命中一条"
+  的断言凭空多出一条，也会让 `_quota_fields_or_400` 的 `.limit(1)` 取到哪行为偶然。
+- 按业务键（如 `quota_no`）查 `budget_entries` 时**必须**用 `agent_session_id` 限定，
+  否则本文件内部就会 `MultipleResultsFound`（多条用例都用了 `quota_no="A"`）。
 """
 import asyncio
+
+import pytest
 
 
 async def _seed_session(db, name: str):
@@ -24,6 +34,20 @@ async def _seed_session(db, name: str):
     await db.commit()
     await db.refresh(sess)
     return sess
+
+
+async def _budget_fingerprint(db, session_id):
+    """某 session 的 BudgetEntry 全行指纹（"DB 未变"必须整行比，不能只看行数）。"""
+    from sqlalchemy import select
+
+    from app.models import BudgetEntry
+
+    rows = (await db.execute(
+        select(BudgetEntry).where(BudgetEntry.agent_session_id == session_id)
+        .order_by(BudgetEntry.id)
+    )).scalars().all()
+    return [(r.id, r.budget_type, r.quota_no, r.quota_name, r.unit, r.quantity,
+             r.skilled_days, r.unskilled_days, r.sort_order) for r in rows]
 
 
 async def _save_and_read_back(model, name_attr, sheet, build_rows, project):
@@ -262,8 +286,7 @@ async def _insert_construction_row_fills_from_quota():
         ])
         await db.commit()
 
-        # 必须按 session 限定：本文件其余用例也插了 quota_no="A"（同一个临时
-        # DATA_DIR，库不隔离），只按 quota_no 查会 MultipleResultsFound。
+        # 按 session 限定：quota_no="A" 被本文件多条用例共用（见模块 docstring）。
         anchor = (await db.execute(
             select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id,
                                       BudgetEntry.quota_no == "A")
@@ -285,10 +308,20 @@ async def _insert_construction_row_fills_from_quota():
             .order_by(BudgetEntry.sort_order)
         )).scalars().all()
         assert [r.quota_no for r in rows] == ["A", "TSY9-001", "B"]
+        # ↑ 位置正误由 quota_no 顺序承担。下面的 [1,2,3] 在 Task 6 之后**恒真**
+        #（`_bulk_upsert_sheet` 硬写 `i + 1`），零判别力，保留只为钉住"序列连续"。
         assert [r.sort_order for r in rows] == [1, 2, 3]
         assert rows[1].unit == "台"
         assert rows[1].skilled_days == 3.5
         assert rows[1].unskilled_days == 1.25
+        # ↓ 真正有判别力的断言：新行是「空的，等用户填」，且既有行一字未动
+        #（整表删光重插最容易把别的行写坏）。
+        assert rows[1].quantity == 0, "新行必须是空的，数量等用户填"
+        assert rows[1].budget_type == "construction"
+        assert (rows[0].quota_name, rows[0].quantity) == ("甲项", 1), \
+            "插行不得改动既有行 A"
+        assert (rows[2].quota_name, rows[2].quantity) == ("乙项", 1), \
+            "插行不得改动既有行 B"
 
 
 def test_insert_at_head_uses_null_anchor():
@@ -312,23 +345,312 @@ async def _insert_at_head():
             BudgetEntry(agent_session_id=sess.id, budget_type="construction",
                         quota_no="A", quota_name="甲项", unit="项",
                         quantity=1, sort_order=1),
-            # quota_entries 在整个测试进程里共享（同一个临时 DATA_DIR，库不隔离），
-            # 所以编号必须**全局唯一**：同名会让 `_quota_fields_or_400` 取到哪一行成为
-            # 偶然，也会让 test_quota_search_by_no 的"只命中一条"断言凭空多出一条。
+            # 编号必须全局唯一（见模块 docstring）。
             QuotaEntry(book="TSY", quota_no="TSY9-002", name="新项",
                        unit="台", skilled_labor_days=1.0, unskilled_labor_days=0.5,
                        index=""),
         ])
         await db.commit()
 
-        await preview_row_op(
+        out = await preview_row_op(
             session_id=sess.id,
             req=PreviewRowRequest(op="insert", sheet="表三甲",
                                   after_record_id=None, quota_no="TSY9-002"),
             user=type("U", (), {"id": 1})(), db=db,
         )
+        assert out["applied"] is True
+        assert out["snapshot"]["sheetOrder"], "响应必须带完整 snapshot"
+        assert "表三甲" in out["coord_map"]
         rows = (await db.execute(
             select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
             .order_by(BudgetEntry.sort_order)
         )).scalars().all()
         assert [r.quota_no for r in rows] == ["TSY9-002", "A"]
+
+
+def test_insert_instrument_row_into_表三丙():
+    """表三丙（``budget_type="instrument"``）插入：新行落在本段、顺序正确、不碰表三甲。
+
+    Task 7 的标题是"表三甲 / 表三丙"，但原先两条新用例的 `sheet` 都是表三甲 ——
+    `instrument` 这条分支**从未被执行过**。这条补上。
+    """
+    asyncio.run(_insert_instrument_row())
+
+
+async def _insert_instrument_row():
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry, QuotaEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "三丙插入")
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="CONS-1", quota_name="施工甲", unit="项",
+                        quantity=7, sort_order=1),
+            BudgetEntry(agent_session_id=sess.id, budget_type="instrument",
+                        quota_no="INST-1", quota_name="仪表甲", unit="台",
+                        quantity=1, sort_order=1),
+            BudgetEntry(agent_session_id=sess.id, budget_type="instrument",
+                        quota_no="INST-2", quota_name="仪表乙", unit="台",
+                        quantity=1, sort_order=2),
+            # 编号必须全局唯一（见模块 docstring）。
+            QuotaEntry(book="TSY", quota_no="TSY9-003", name="装仪表",
+                       unit="台", skilled_labor_days=2.0, unskilled_labor_days=0.75,
+                       index=""),
+        ])
+        await db.commit()
+
+        cons_before = await _budget_fingerprint(db, sess.id)
+        anchor = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id,
+                                      BudgetEntry.quota_no == "INST-1")
+        )).scalars().one()
+
+        out = await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="insert", sheet="表三丙",
+                                  after_record_id=anchor.id, quota_no="TSY9-003"),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        assert out["applied"] is True
+        assert "表三丙" in out["coord_map"]
+
+        inst = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id,
+                                      BudgetEntry.budget_type == "instrument")
+            .order_by(BudgetEntry.sort_order, BudgetEntry.id)
+        )).scalars().all()
+        assert [r.quota_no for r in inst] == ["INST-1", "TSY9-003", "INST-2"]
+        assert [r.sort_order for r in inst] == [1, 2, 3]
+        assert all(r.budget_type == "instrument" for r in inst), \
+            "表三丙的新行必须落在 instrument 段"
+        assert (inst[1].unit, inst[1].skilled_days, inst[1].unskilled_days) == \
+            ("台", 2.0, 0.75)
+
+        # 表三甲段（同 session）必须逐字段未动：插表三丙不得重排/污染 construction。
+        cons_after = [row for row in await _budget_fingerprint(db, sess.id)
+                      if row[1] == "construction"]
+        assert cons_after == [row for row in cons_before if row[1] == "construction"], \
+            "插表三丙污染了表三甲段"
+
+
+def test_insert_with_unknown_anchor_400_and_db_untouched():
+    """`after_record_id` 指向不存在的 id → 400 unknown_record，且 DB 一字未动。
+
+    纯函数层测过 `unknown_record`，但**端点把 RowOpError 映射成 400** 这条链没测。
+    """
+    asyncio.run(_insert_with_unknown_anchor())
+
+
+async def _insert_with_unknown_anchor():
+    import app.models  # noqa: F401
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry, QuotaEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "未知锚点")
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="UA-1", quota_name="甲", unit="项",
+                        quantity=1, sort_order=1),
+            QuotaEntry(book="TSY", quota_no="TSY9-004", name="锚点缺失用",
+                       unit="台", skilled_labor_days=1.0, unskilled_labor_days=0.5,
+                       index=""),
+        ])
+        await db.commit()
+        before = await _budget_fingerprint(db, sess.id)
+
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="insert", sheet="表三甲",
+                                      after_record_id=99999999, quota_no="TSY9-004"),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "unknown_record"
+        # 最重要的一条：拒绝路径绝不能写库。
+        assert await _budget_fingerprint(db, sess.id) == before, \
+            "被 400 拒绝的 insert 却改了 DB"
+
+
+def test_insert_with_cross_sheet_anchor_400_unknown_record():
+    """拿**另一张 sheet** 的行 id 当锚点 → 同样 400 unknown_record（抓"坐标串表"回归）。"""
+    asyncio.run(_cross_sheet_anchor())
+
+
+async def _cross_sheet_anchor():
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry, QuotaEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "跨表锚点")
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="XS-C", quota_name="施工", unit="项",
+                        quantity=1, sort_order=1),
+            BudgetEntry(agent_session_id=sess.id, budget_type="instrument",
+                        quota_no="XS-I", quota_name="仪表", unit="台",
+                        quantity=1, sort_order=1),
+            QuotaEntry(book="TSY", quota_no="TSY9-007", name="跨表用",
+                       unit="台", skilled_labor_days=1.0, unskilled_labor_days=0.5,
+                       index=""),
+        ])
+        await db.commit()
+
+        cons_row = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id,
+                                      BudgetEntry.quota_no == "XS-C")
+        )).scalars().one()
+        before = await _budget_fingerprint(db, sess.id)
+
+        # 用表三甲行的 id 去插表三丙：该 id 不在表三丙的行集合里 ⇒ unknown_record
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="insert", sheet="表三丙",
+                                      after_record_id=cons_row.id, quota_no="TSY9-007"),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "unknown_record"
+        assert await _budget_fingerprint(db, sess.id) == before, \
+            "串表的锚点被接受并写库了"
+
+
+def test_insert_into_empty_sheet():
+    """空表插入：该 session 表三甲 0 行，`after_record_id=None` → 插 1 行、序号 1。
+
+    这是用户"生成后补一行"的第一次操作，路径最需保护。
+    """
+    asyncio.run(_insert_into_empty_sheet())
+
+
+async def _insert_into_empty_sheet():
+    from sqlalchemy import func, select
+
+    import app.models  # noqa: F401
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry, QuotaEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "空表插入")
+        db.add(QuotaEntry(book="TSY", quota_no="TSY9-005", name="空表补行", unit="台",
+                          skilled_labor_days=1.0, unskilled_labor_days=0.5, index=""))
+        await db.commit()
+
+        # 前置：确认该 session 表三甲确实是 0 行，否则下面 len == 1 会退化。
+        pre = (await db.execute(
+            select(func.count()).select_from(BudgetEntry)
+            .where(BudgetEntry.agent_session_id == sess.id,
+                   BudgetEntry.budget_type == "construction")
+        )).scalar()
+        assert pre == 0, "用例自身退化：表三甲不是空的"
+
+        out = await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="insert", sheet="表三甲",
+                                  after_record_id=None, quota_no="TSY9-005"),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        assert out["applied"] is True
+
+        rows = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.sort_order)
+        )).scalars().all()
+        assert len(rows) == 1, "空表插入应恰好落 1 行"
+        assert rows[0].quota_no == "TSY9-005"
+        assert rows[0].sort_order == 1
+        assert rows[0].budget_type == "construction"
+
+
+# ── HTTP 契约（真实 ASGI 路由 / 依赖注入 / Pydantic / 响应信封）───────────────
+# 上面全部用例都**直接调** `preview_row_op(...)`，绕过了 FastAPI 路由层 —— 路径/
+# 方法、依赖注入、请求体校验、响应信封一概未验。这里照抄 tests/test_preview_save.py
+# 的 httpx.ASGITransport(app=app) + 真 JWT 写法补一条。
+API = "/api/agent"
+
+
+def test_preview_rows_http_contract():
+    asyncio.run(_preview_rows_http_contract())
+
+
+async def _preview_rows_http_contract():
+    import httpx
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.agent.models import AgentSession
+    from app.database import async_session, init_db
+    from app.main import app
+    from app.models import BudgetEntry, QuotaEntry, User
+    from app.services.auth import create_access_token
+
+    await init_db()
+    transport = httpx.ASGITransport(app=app)
+    async with async_session() as db:
+        user = User(username="rows-http-user", hashed_password="", display_name="rows")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+
+        sess = AgentSession(user_id=user.id, project_name="rows HTTP 契约",
+                            file_path="", equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="HTTP-1", quota_name="HTTP 甲", unit="项",
+                        quantity=1, sort_order=1),
+            QuotaEntry(book="TSY", quota_no="TSY9-006", name="HTTP 带出", unit="台",
+                       skilled_labor_days=1.0, unskilled_labor_days=0.5, index=""),
+        ])
+        await db.commit()
+        anchor = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id,
+                                      BudgetEntry.quota_no == "HTTP-1")
+        )).scalars().one()
+        sid, anchor_id = sess.id, anchor.id
+        token = create_access_token({"sub": str(user.id)})
+
+    headers = {"Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r = await client.post(
+            f"{API}/sessions/{sid}/preview/rows", headers=headers,
+            json={"op": "insert", "sheet": "表三甲",
+                  "after_record_id": anchor_id, "quota_no": "TSY9-006"})
+        body = r.json()
+        assert r.status_code == 200, body
+        assert set(body) == {"snapshot", "editable", "coord_map", "applied",
+                             "generated_at"}
+        assert body["applied"] is True
+        assert "表三甲" in body["coord_map"]
+
+        # 400 走同一条真实路由：缺 quota_no → missing_quota_no（并带 sheet，见 M2）。
+        r = await client.post(
+            f"{API}/sessions/{sid}/preview/rows", headers=headers,
+            json={"op": "insert", "sheet": "表三甲",
+                  "after_record_id": anchor_id, "quota_no": None})
+        assert r.status_code == 400, r.json()
+        assert r.json()["detail"]["rejected"][0]["code"] == "missing_quota_no"
+        assert r.json()["detail"]["rejected"][0]["sheet"] == "表三甲"
