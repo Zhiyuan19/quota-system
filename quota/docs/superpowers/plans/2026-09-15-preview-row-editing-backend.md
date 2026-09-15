@@ -432,13 +432,31 @@ Expected: `176 passed`
 
 > ⚠️ 若有既有测试失败，先看是不是 `test_coord_map.py` 等造数据处没设 `sort_order` —— 那些行 `sort_order` 全为 0，同组内会退化成按 id 排，**结果应与改动前一致**。若确实失败，说明测试依赖了 id 序，在造数据处补 `sort_order=i + 1`（**如实报告，不要改断言绕过**）。
 
-- [ ] **Step 6: 提交**
+- [ ] **Step 6: 顺手加固新测试的隔离（代码评审 Minor）**
+
+`test_migrate_on_legacy_db_backfills_and_never_rescrambles` 目前只 `monkeypatch` 了 `db.engine`，**没替换 `db.async_session`** —— 属"半隔离"：当前 `init_db` 只用 `engine` 所以干净，但将来 `init_db`（或测试自身）任何经 `async_session` 的写入会**静默落到共享 `DATA_DIR` 库**。
+
+在同一个测试里补一行（`async_sessionmaker` 指向同一个 `new_engine`），或在测试开头断言当前 `DATABASE_URL` 指向 `tmp_path`：
+
+```python
+    monkeypatch.setattr(db, "async_session",
+                        async_sessionmaker(new_engine, class_=AsyncSession,
+                                           expire_on_commit=False))
+```
+
+（`async_sessionmaker` / `AsyncSession` 从 `sqlalchemy.ext.asyncio` 导入；顺带把 `new_engine.dispose()` 放进测试收尾。）
+
+> 这一条不新增测试，故不影响本 Task 的计数。
+
+- [ ] **Step 7: 提交**
 
 ```bash
 cd /home/clawhelper/telechat-latest
-git add quota/backend/app/services/budget_workbook.py quota/backend/tests/test_budget_entry_sort_order.py
-git commit -m "feat(workbook): budget_entries 读序改为 (budget_type, sort_order, id)"
+git add quota/backend/app/services/budget_workbook.py quota/backend/app/api/budget_entries.py quota/backend/tests/test_budget_entry_sort_order.py
+git commit -m "feat(workbook): budget_entries 读序改为 (agent_session_id, budget_type, sort_order, id) [禁止单独部署]"
 ```
+
+> ⚠️ **本提交禁止单独部署**。它与 **Task 3 是一个部署单元**：本 Task 把读序切到 `sort_order`，而 `sort_order=0` 是合法的"排最前"值 —— 只要还有写入路径不写该列（见 Task 3 Step 5 的清点表），单独上线本 Task 会立刻表现为"新增的行跑到段首"。commit message 里的 `[禁止单独部署]` 就是这个意思，**请保留**。
 
 ---
 
@@ -602,7 +620,10 @@ Expected（未修之前）：FAIL —— 实测 `assert ['B', 'A'] == ['A', 'B']
 ```python
     # 追加到本 (session, budget_type) 段尾。sort_order 只在段内有意义，而模型 default=0
     # 会把不写该列的新行顶到段首（0 是合法的"排最前"值）。
-    # 用 max+1 而不是 count+1：老数据可能整段都是 0，count+1 会与已有序号撞车。
+    # 用 max+1 而不是 count+1，两个理由：
+    # ① 老数据可能整段都是 0，count+1 会与已有序号撞车；
+    # ② 段中间删过行会留下空洞（如只剩 1、5），count+1=3 会把新行插进**段中间**，
+    #    而 max+1=6 才是真正的追加（评审补充，比理由 ① 更硬）。
     next_order = (await db.execute(
         select(func.max(BudgetEntry.sort_order)).where(
             BudgetEntry.agent_session_id == session_id,
