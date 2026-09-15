@@ -1248,7 +1248,7 @@ Expected: **`3 failed, 1 passed`** —— 表四主材/表四设备/集成工作
 > 四个分支的**性质不同，别混为一谈**：表四主材 / 表四设备 / 集成工作量细表是**真缺陷修复**（原先携带 `r.sort_order or 0`）；表三甲 / 表三丙是**行为等价的显式化**（原先不传、由端点兜底 `i + 1`）。
 > 后者仍要做：另外三个 `*BulkItem` 的兜底是 **0 基的 `i`**，与 `BudgetEntryBulkItem` 的 `i + 1` 本就不一致 —— 显式写死才能不依赖各端点各自的兜底值。
 
-表四主材（`:755-767`）：
+表四主材分支：
 
 ```python
         request = bm_api.BulkUpsertRequest(entries=[
@@ -1268,11 +1268,11 @@ Expected: **`3 failed, 1 passed`** —— 表四主材/表四设备/集成工作
         ])
 ```
 
-表四设备（`:773-788`）：同样把 `for r in rows` → `for i, r in enumerate(rows)`，`sort_order=r.sort_order or 0` → `sort_order=i + 1`。
+表四设备分支：同样把 `for r in rows` → `for i, r in enumerate(rows)`，`sort_order=r.sort_order or 0` → `sort_order=i + 1`。
 
-集成工作量细表（`:795-806`）：同样处理。
+集成工作量细表分支：同样处理。
 
-表三甲/三丙（`:813-831`）：把 `for r in rows` → `for i, r in enumerate(rows)`，并在 `machine_unit_price=...` 之后**新增**一行：
+表三甲/三丙分支：把 `for r in rows` → `for i, r in enumerate(rows)`，并在 `machine_unit_price=...` 之后**新增**一行：
 
 ```python
             sort_order=i + 1,
@@ -1296,7 +1296,11 @@ Expected: **`206 passed`**（基线 202 + 本 Task 新增 4 条）
 
 > ⚠️ `test_preview_save.py` 若断言了 `sort_order` 的绝对值，会在这里失败。**正确做法是把断言改成"相对顺序不变"**（这是本次改动的语义：顺序由载荷决定），并在汇报里说明改了哪一条、为什么。**不要**把 `i + 1` 改回 `r.sort_order or 0`。
 >
-> **实测结果：无需改动**（原计划的这条预警是多余的）—— 它的 `_fingerprint` 虽然含 `sort_order` 列，但只用在"不该写库"的拒绝路径上；合法保存路径上本来就没有整行比对（也做不了：保存是删光重插、主键会变）。全量一次性 `206 passed`。
+> **实测结果：无需改动**（原计划的这条预警是多余的）。**准确的理由**（原稿曾写成"只用在拒绝路径上"，那是错的）：
+> - `_fingerprint` 用在**两处**：拒绝路径的"DB 未变"比对，**以及** `test_preview_save.py:371-373` 处**合法保存成功之后**的比对 —— 但那里比的是**表四设备**，而该次保存动的是**表四主材**（设备表压根没被 `_bulk_upsert_sheet` 碰）。
+> - 对被保存的表本身，`test_preview_save.py:358-369` 走的是**逐字段**断言（quantity / material_category / remark / name），**不含 `sort_order`**；`_rows()` 按 `id` 读，天然不感知序号变化。
+> - ⚠️ **留给后人的坑**：`MAT_COLS` / `EQ_COLS` / `WL_COLS` **三个列清单里都含 `sort_order`**，所以一旦有人在"合法保存**某表**之后"对**同一张表**做指纹比对，就会因本次归一化而失败。届时正确做法是把断言改成"**相对顺序不变**"。
+> - 全量一次性 `206 passed`。
 
 - [ ] **Step 7: 提交**
 

@@ -5,6 +5,12 @@
 不变量：`_bulk_upsert_sheet` 是 `/preview/save` 的唯一写入路径，它必须把行按
 **载荷顺序**（即读出来的顺序）重写成 1 起始的连续 `sort_order`，且不得改变顺序。
 四条分支各自独立、只改一条不算改完 —— 所以下面每个分支各钉一条用例。
+
+⚠️ **判别断言是「`orders == [1, 2]`」这一条，不是 `after == before`。**
+改前的写法（`sort_order=r.sort_order or 0`）会把读序原样写回，所以
+`after == before` **在改前也成立**（顺序本来就没被动过，被动的只是序号值）。
+它守住的是另一件事：归一化**不得**改变顺序（即 `i + 1` 必须按载荷顺序给）。
+删掉 `orders` 断言会让本文件四条用例**全部退化成恒真** —— 别删。
 """
 import asyncio
 
@@ -26,7 +32,9 @@ async def _save_and_read_back(model, name_attr, sheet, build_rows, project):
     输入刻意做两件事，否则断言会退化：
     ① `sort_order` **不是** 1 起始的连续序号（改前传旧值、改后归一，结果才可分）；
     ② `sort_order` 的顺序与 `id` 的顺序**相反**（否则"按 id 排"与"按 sort_order 排"
-       结果一致，`before == after` 恒真，抓不到任何顺序回归）。
+      结果一致，`before == after` 恒真，抓不到任何顺序回归）。
+
+    返回 `(before, after, orders)`。**判别旧/新代码的是 `orders`**（见模块 docstring）。
     """
     from sqlalchemy import select
 
@@ -92,6 +100,7 @@ async def _materials_normalises():
 
     assert before == ["乙", "甲"]
     assert after == before, "保存不得改变行顺序（必须跟着读序，而不是 id）"
+    # ↓ 判别断言：旧代码（携带旧值）下 `after == before` 也成立，只有这条会 FAIL
     assert orders == [1, 2], (
         "保存后 sort_order 必须归一为 1 起始的连续序号；"
         "留下 0 或间隔会让后续插入/调序的'位置'无定义"
@@ -121,6 +130,7 @@ async def _equipment_normalises():
 
     assert before == ["乙", "甲"]
     assert after == before, "保存不得改变行顺序（必须跟着读序，而不是 id）"
+    # ↓ 判别断言：旧代码（携带旧值）下 `after == before` 也成立，只有这条会 FAIL
     assert orders == [1, 2], "保存后 sort_order 必须归一为 1 起始的连续序号"
 
 
@@ -145,6 +155,7 @@ async def _workload_normalises():
 
     assert before == ["乙", "甲"]
     assert after == before, "保存不得改变行顺序（必须跟着读序，而不是 id）"
+    # ↓ 判别断言：旧代码（携带旧值）下 `after == before` 也成立，只有这条会 FAIL
     assert orders == [1, 2], "保存后 sort_order 必须归一为 1 起始的连续序号"
 
 
@@ -174,4 +185,5 @@ async def _budget_entries_normalises():
 
     assert before == ["乙", "甲"]
     assert after == before, "保存不得改变行顺序（必须跟着读序，而不是 id）"
+    # ↓ 判别断言：旧代码（携带旧值）下 `after == before` 也成立，只有这条会 FAIL
     assert orders == [1, 2], "保存后 sort_order 必须归一为 1 起始的连续序号"
