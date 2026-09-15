@@ -17,6 +17,9 @@ import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
 import UniverPresetSheetsCoreZhCN from '@univerjs/preset-sheets-core/locales/zh-CN';
 import '@univerjs/preset-sheets-core/lib/index.css';
 
+/** DEV 观测面：最后一次挂到 window 的那个 facade（仅供下面的清理判断用） */
+let devExposedAPI = null;
+
 /**
  * 在给定容器上创建 Univer 实例。
  *
@@ -29,6 +32,8 @@ import '@univerjs/preset-sheets-core/lib/index.css';
  *     「新建工作表」入口（上游 createUniver 默认展示该按钮）
  * @param {HTMLElement} container 挂载节点（必须已有确定尺寸）
  * @param {object} snapshotUniverData IWorkbookData
+ * DEV 下额外把 facade 挂到 window.__univerAPI（供 E2E 读取；生产构建被 DCE 掉），
+ * 多次创建时以最后一次为准。调用方无需处理。
  * @returns {{ univer: object, univerAPI: object }} 调用方负责在卸载时 dispose()
  */
 export function createUniverInstance(container, snapshotUniverData) {
@@ -80,12 +85,11 @@ export function createUniverInstance(container, snapshotUniverData) {
   const univerAPI = FUniver.newAPI(univer);
   univerAPI.createWorkbook(snapshotUniverData);
 
-  // 仅供自动化测试（quota/e2e）读取 facade —— 例如"读当前选区"「读某格的值」。
-  // 用 import.meta.env.DEV 包裹：Vite 在生产构建时把它静态替换为 false，
-  // 整块被 tree-shake 掉，产物里不含 __univerAPI（spec §8.3 / D11）。
-  // 为什么常驻而不是每次临时挂：本项目已多次因"忘记 checkout 还原临时钩子"
-  // 而险些把调试代码提交上去；常驻 DEV-only 才是能长期守住的做法。
+  // 仅供自动化测试（quota/e2e）读取 facade：读当前选区、读某格的值。DEV-only ——
+  // 生产构建把 import.meta.env.DEV 静态替换为 false，整块被消除（spec §8.3 / D11）。
+  // 为什么常驻而不是每次临时挂：本项目已多次因"忘记 checkout 还原临时钩子"而险些提交调试代码。
   if (import.meta.env.DEV) {
+    devExposedAPI = univerAPI;
     window.__univerAPI = univerAPI;
   }
 
@@ -96,5 +100,11 @@ export function createUniverInstance(container, snapshotUniverData) {
 export function disposeUniver(univer) {
   if (univer && typeof univer.dispose === 'function') {
     univer.dispose();
+  }
+  // DEV 观测面：只清掉自己挂上去的那个，避免误删"后建实例"的指针
+  // （重建顺序是 cleanup(旧) → create(新)，所以在 dispose 时它通常仍指向被销毁的这一个）
+  if (import.meta.env.DEV && devExposedAPI === window.__univerAPI) {
+    delete window.__univerAPI;
+    devExposedAPI = null;
   }
 }
