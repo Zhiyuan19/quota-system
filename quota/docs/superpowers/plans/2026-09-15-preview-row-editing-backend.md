@@ -1796,6 +1796,11 @@ cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytes
 ```
 Expected: FAIL —— delete/move 目前会走到 `insert_not_supported_yet` 之外的路径并因 `new_fields` 为空而报错；`plan_row_op` 实际能处理，但端点里 `budget_type` 与 `ordered` 的组装对 delete/move 需同样生效（若已生效则只有断言差异）
 
+🔴 **上述 Expected 已被实测推翻**（执行时订正）：Task 7 的端点**没有 `op` 白名单守卫**，`plan_row_op` 本来就能处理 delete/move，端点原样放行并**真的落库** ⇒ **delete/move 的成功路径用例直接通过**（回归钉住，**不是 TDD 红灯**）。
+**实测**（本 Task 新增 11 条用例后、改端点前）：`2 failed, 21 passed` —— 只有两条 `record_id is None` 的用例红，且失败原因是
+`AssertionError: assert 'unknown_record' == 'missing_record_id'`（`plan_row_op._find_index(work, None)` 抛的是 `unknown_record`）。
+⇒ **本 Task 唯一"先红后绿"的是 `missing_record_id` 那条**（delete / move 各一条），其余 delete/move 用例是**回归钉住**。
+
 - [ ] **Step 3: 改端点 —— insert 专属校验只对 insert 做**
 
 `backend/app/api/agent.py` 的 `preview_row_op` 内，把「新行字段」段落包成只在 insert 时执行（当前实现已经如此），并确认 `delete` / `move` 的 `req.record_id` 缺失时报 400：
@@ -1814,14 +1819,15 @@ Expected: FAIL —— delete/move 目前会走到 `insert_not_supported_yet` 之
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -6
 ```
-Expected: `6 passed`
+Expected: `6 passed` —— 🔴 **已作废**。实测（Task 8 新增 11 条用例，开跑前本文件 12 条）：
+改端点后**单文件 `23 passed`**。见文末「落地记录」。
 
 - [ ] **Step 5: 全量测试**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `208 passed`
+Expected: `208 passed` —— 🔴 **已作废**。实测全量 **`225 passed`**（开跑前实测基线 **214**，本 Task 新增 **11** 条）。
 
 - [ ] **Step 6: 提交**
 
@@ -1830,6 +1836,38 @@ cd /home/clawhelper/telechat-latest
 git add quota/backend/app/api/agent.py quota/backend/tests/test_preview_rows_api.py
 git commit -m "feat(api): /preview/rows 支持删除行与上移下移"
 ```
+> message 按实际改动订正为 `fix(api): /preview/rows 的 delete/move 缺 record_id 时返回 400 missing_record_id（+ 契约测试）`
+> —— 因为 delete/move 的**成功路径本来就通**（见 Step 2 的订正），实际改动只有那一处 400 守卫 + 测试。
+
+**落地记录**：
+
+- **性质订正（最重要）**：本 Task **不是**"从零实现 delete/move"，而是"**给已经生效的路径补测试 + 定契约 + 补一处缺失的参数校验**"。Task 7 的端点没有 `op` 白名单守卫，`plan_row_op` 本来就能处理 delete/move 且端点会原样放行并真的落库 ⇒ 本 Task 的 delete/move 成功路径用例**直接通过**（回归钉住）。
+- **实测**：新增 11 条用例后、改端点前 `**2 failed, 21 passed**`；改端点后 **单文件 `23 passed` / 全量 `225 passed`**（基线 214）。**唯一"先红后绿"**的是 `missing_record_id` 两条（delete / move 各一条）—— 改前落 `unknown_record`。
+- **唯一的行为改动**：`agent.py` 的 `preview_row_op` 在 `plan_row_op` **之前**插入
+  `if req.op in ("delete", "move") and req.record_id is None: raise HTTPException(400, detail={"rejected": [{"code": "missing_record_id"}]})`。
+- **追加覆盖（计划原文之外）**：
+  - **A｜表三丙**：`delete` / `move` 各覆盖一次 `sheet="表三丙"`（`budget_type="instrument"`），并断言同 session 的**表三甲段逐字段未动**（复用 `_budget_fingerprint` 按 `budget_type` 过滤）。Task 7「标题写两张表、只测一张」的教训未重犯。
+  - **B｜钉住 DB 结果**：每条成功路径除 `quota_no` 顺序外，还断言 ①被删行**确实不在了**（总数 -1 且本 session 再无该 `quota_no`）、②相邻行 `quota_name` / `quantity` 原样（整表删光重插最易写坏）、③`sort_order` 序列连续 —— 并**在注释里写明 ③ 是恒真的**（Task 6 起 `_bulk_upsert_sheet` 硬写 `i + 1`），判别力由 ① ② 承担。**未**断言"原 `record_id` 查不到"：整表删光重插会换主键、SQLite 还可能复用最小 rowid ⇒ 该断言恒真甚至误报（注释已写明）。
+  - **C｜拒绝路径 + DB 未变**：`delete`/`move` 缺 `record_id` → 400 `missing_record_id`；`record_id` 不存在 → 400 `unknown_record`；`direction="sideways"` → 400 `bad_direction`；**每条都用 `_budget_fingerprint` 断言 DB 一字未动**。
+    边界：`move up` on 首行 / `move down` on 末行 = **no-op，不是 400**（`plan_row_op` 的 move 分支对越界下标显式不打乱，注释「边界：原地不动，不算错误」）—— 这是**有意契约**，已钉住。⚠️ 但端点**仍会**整表重写（主键会换），故该用例只能断言"顺序与字段未变"，**不能**断言 DB 一字未动（`_budget_fingerprint` 含 `id`，必变）——注释已写明。
+- **D｜跨段 `move` 的契约（只调查+记录，未改行为）**：
+  1. `plan_row_op` 里 `segment_field` **只参与 `insert`**（`preview_rows.py:96-108`）；`delete` 与 `move` 的分支**完全不读它**（`:114-128`）。
+  2. **在分段表（表四主材）上 `move` 跨段边界时，当前行为是「把行换到另一段」** —— 不是 no-op、也不报错。`move` 只按下标 `work[i] ↔ work[j]` 交换，`supply_type` 跟着行一起走，于是段的**连续性被破坏**。
+     实测（纯函数探针，无 DB）：`[1甲,2甲,3乙,4乙]` 上 `move up id=3`（乙段首行）→ `[1甲,3乙,2甲,4乙]`；`move down id=2`（甲段末行）→ 同样得到 `[1甲,3乙,2甲,4乙]`。`delete id=2` → `[1甲,3乙,4乙]`（delete 无此问题：删的就是用户指的那行，其余行字段不动）。`insert`（带 `segment_field`）→ 正确落在同段内。
+  3. **判据（Task 9 用，最小可复现）**：
+     ```python
+     from app.services.preview_rows import plan_row_op
+     rows = [dict(id=1, sort_order=1, supply_type='甲供材料'),
+             dict(id=2, sort_order=2, supply_type='甲供材料'),
+             dict(id=3, sort_order=3, supply_type='乙供材料'),
+             dict(id=4, sort_order=4, supply_type='乙供材料')]
+     out = plan_row_op(rows, dict(op='move', record_id=3, direction='up'))
+     assert [(r['id'], r['supply_type']) for r in out] == \
+         [(1, '甲供材料'), (3, '乙供材料'), (2, '甲供材料'), (4, '乙供材料')]  # ← 段被跨越
+     ```
+     若 Task 9 决定"`move` 也不得跨段"，则该断言应改为"**no-op**"（`[(1,甲),(2,甲),(3,乙),(4,乙)]`）或"抛 `RowOpError`"，届时此断言即为判别断言。
+     **本 Task 不改 `plan_row_op` 的分段行为** —— 这是 Task 9 的决策。
+- **未验证项**：跨段 `move` 的**端到端**（经 `/preview/rows` + `_bulk_upsert_sheet` 落库后表四主材的分段是否仍被工作簿渲染视为分段）**未测** —— 按任务要求只做纯函数层调查。`表四设备` / `集成工作量细表` 上的 delete/move 仍未测（计划原文也把它们留在 Task 9）。
 
 ---
 
