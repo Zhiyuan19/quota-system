@@ -31,3 +31,4 @@ async def _search_matches_quota_no():
                                   limit=30, db=db)
         names = [h.quota_name for h in hits]
         assert "安装低端局域网交换机" in names, "按定额编号搜不到（D1 未修复）"
+        assert [h.quota_no for h in hits] == ["TSY3-031"], "应只命中该定额编号"
