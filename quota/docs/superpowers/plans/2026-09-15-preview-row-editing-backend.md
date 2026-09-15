@@ -1333,7 +1333,7 @@ git commit -m "fix(agent): _bulk_upsert_sheet 按载荷顺序归一化 sort_orde
 - Step 3 复核通过：`_preview_rows_by_sheet` 的 budget_entries 读序已是四元组（Task 2 落地），本 Task 未再改动它。
 - 全量 **`207 passed`**（基线 202），无回归。新增用例 **5 条**（不是原计划的 1 条）：3 条缺陷复现（已用"改回旧写法"反证会失败）+ 1 条守卫 + 1 条空载荷边界。
 - **两阶段审查**：spec 审查 ✅ 通过（指出 3 处文档不精确，已订正）；代码质量审查首轮 **Not approve** —— 唯一阻塞项是本次新增的一处注释**与代码事实相反**（详见上方 Step 4 的 ⚠️），已订正后**重审 Approve**。
-- 📌 **留给 Task 10 的记录**（非本次职责）：`integration_workload.py` 的 `list_workload` **预填分支**返回 `sort_order=i`（**0 基**），与本项目"1 起始"约定不符。它不经 `_bulk_upsert_sheet`，故本 Task 无影响；Task 10 处理集成细表 insert 时应一并归一。**（跨 Task 待办账，落地时必须回头核销）**
+- ✅ **已核销（Task 10，commit `00bea5d`）**：`integration_workload.py` 的 `list_workload` **预填分支**返回 `sort_order=i`（**0 基**），与本项目"1 起始"约定不符。它不经 `_bulk_upsert_sheet`，故当时无影响。Task 10 已归一为 `sort_order=i + 1` 并补断言 `test_workload_prefill_sort_order_is_one_based`（消费方核查：唯一读取该返回值的 `frontend/src/components/EditableIntegrationWorkloadTable.jsx` 用 `r.sort_order ?? i` 只是兜底，预填恒有值 ⇒ 无行为影响）。
 - 📌 **留给 Task 7-10 确认的语义问题**（由代码质量审查指出，本轮未引入也未修）：`budget_entries.bulk_upsert` 在**空载荷**下看起来是**按 session 删、不带 `budget_type` 过滤** ⇒ "表三甲空保存"可能连**表三丙**一起清掉。本 Task 的空载荷用例只种了 `construction` 一行，**区分不出"清该表"与"清该 session"**。`/preview/save` 只遍历 `plan` 中的 sheet，全删场景未必产出空 list ⇒ 当前可能不可达，但 **Task 7-10 必须明确其是否为目标语义**，否则会成为一个埋点。
 - 未新增未验证项。
 
@@ -1915,21 +1915,23 @@ git commit -m "feat(api): /preview/rows 支持删除行与上移下移"
   |---|---|---|---|
   | 端点级 | `unknown_sheet` | `agent.py::preview_row_op` | `req.sheet` 不在五张表内（带 `sheet`） |
   | 端点级 | `missing_quota_no` | 同上 | 表三甲/三丙 `insert` 缺 `quota_no`（带 `sheet`） |
-  | 端点级 | `insert_not_supported_yet` | 同上 | `insert` 落在**集成工作量细表**上（带 `sheet`）。Task 9 起只剩这一张表；**Task 10 落地细表 insert 后，此 code 应不再可达** |
+  | 端点级 | `insert_not_supported_yet` | `_resolve_new_fields` 末尾 / `_make_new_row` 末尾（`agent.py`） | **防御性分支，现不可达**（五张表全部支持 `insert`；`unknown_sheet` 守卫已挡掉其它值）。**Task 10 起保留不删**：将来新增一张表却漏配分支时，它仍是一处显式 400（而非静默落空行） |
   | 端点级 | `quota_not_found` | `agent.py::_quota_fields_or_400` | `quota_no` 在参照库查不到（带 `quota_no`） |
   | 端点级 | `missing_record_id` | `preview_row_op` | `delete`/`move` 缺 `record_id`（带 `sheet`，**Task 8 补**） |
   | 端点级 | `missing_budget_type` | `budget_entries.py::bulk_upsert` | 空载荷且未指定 `budget_type`（**Task 8 新增**，见 C1） |
   | 端点级 | `missing_supply_type` | `agent.py::preview_row_op` | 表四主材 `insert` 缺 `supply_type`（带 `sheet`，**Task 9 新增**） |
   | 端点级 | `unknown_category` | 同上 | 表四设备 `insert` 的锚点行无大类、无法继承（带 `sheet` + `detail`，**Task 9 新增**） |
+  | 端点级 | `missing_work_item` | `agent.py::_resolve_new_fields` | 集成工作量细表 `insert` 缺 `work_item`（带 `sheet`，**Task 10 新增**） |
+  | 端点级 | `workload_unresolved` | `agent.py::_resolve_workload_or_400` | 细表 `insert` 的 `work_item` + `attr` 解析不出单位工日（含多命中无法消歧）（带 `work_item`，**Task 10 新增**） |
   | 纯函数层（`RowOpError.code`，由端点透传为 400 `rejected[0].code`） | `unknown_record` | `preview_rows.py` **＋ 端点直抛**：`preview_row_op` 里表四设备取锚点失败也 raise 同一个 code（`agent.py`） | `delete`/`move` 的 `record_id`、`insert` 的 `after_record_id` 不存在 |
   | 纯函数层 | `bad_direction` | 同上 | `direction` 不是 `up`/`down` |
   | 纯函数层 | `bad_op` | 同上 | `op` 不是 `insert`/`delete`/`move` |
   | 纯函数层 | `missing_segment` | 同上 | 分段表操作未提供 `segment_field`（或行内无该字段） |
 
   > **分类口径（Task 9 审查 M-2 订正）**：上表按 **code 的归属层** 分栏，而**有 code 跨层**。**订正后一律按 code（去重）计**：
-  > **端点级 9 个** —— `agent.py` 8 个：`unknown_sheet` / `missing_quota_no` / `insert_not_supported_yet` / `quota_not_found` / `missing_record_id` / `missing_supply_type` / `unknown_category` / **`unknown_record`**（表四设备取锚点失败时由**端点直抛**）；另 1 个在 `budget_entries.py`：`missing_budget_type`。
+  > **端点级 11 个**（Task 10 由 9 增至 11）—— `agent.py` **10** 个：`unknown_sheet` / `missing_quota_no` / `insert_not_supported_yet` / `quota_not_found` / `missing_record_id` / `missing_supply_type` / `unknown_category` / **`missing_work_item`** / **`workload_unresolved`**（后两个 **Task 10 新增**）/ `unknown_record`（表四设备取锚点失败时由**端点直抛**）；另 1 个在 `budget_entries.py`：`missing_budget_type`。
   > **纯函数层 4 个** —— `unknown_record` / `bad_direction` / `bad_op` / `missing_segment`。
-  > **按 code 去重共 12 个**（`unknown_record` 两端都有 raise 点）。
+  > **按 code 去重共 14 个**（Task 10 由 12 增至 14；`unknown_record` 两端都有 raise 点）。
   > ⚠️ **不要把 9 + 4 当成"raise 站点数"** —— 同一 code 在同一文件里也可能有多处 raise（例如 `insert_not_supported_yet` 在 `agent.py` 的端点与工厂各有一处）。**站点数 ≠ code 数**，本文档一律按 code 计。
 
 - **M4｜待办（本次不做，登记以免遗忘）：`asyncio.run` 样板收敛**。`tests/test_preview_rows_api.py`
@@ -1937,6 +1939,9 @@ git commit -m "feat(api): /preview/rows 支持删除行与上移下移"
   `tests/test_mailer.py` 就是裸 `async def test_`）。**做法**：删掉同步壳、把 `_x` 原地改名为
   `async def test_x`（docstring 与断言原文照搬），预计减 ~250-300 行；**落地前先跑一次全量**
   确认没有事件循环相关的新红。**本次不动**（纯重构、面大、与 C1 无关）。
+  > **时机决定（控制器，Task 9 三轮审查后）**：两轮审查给的建议相反 —— 一轮说"**Task 10 开跑前**做，免得写完再迁"，另一轮说"**优先级最低，放到 Task 10 落地、全量回归稳定后再做**"。
+  > **采纳后者**：大范围纯重构紧挨着功能任务会让 Task 10 的 diff 叠在重构之上、难以复核；而 Task 10 新增的用例数有限，事后再迁的返工很小。
+  > ⇒ **顺序：Task 10 先落地 → 全量回归稳定 → 再单独做 M4（纯重构、单独一笔、验收 `236 → 236 passed` 且用例数不减）**。
 - **本次（C1 批次）实测计数**：`tests/test_preview_rows_api.py` **26 passed**（C1 前基线 23）、
   `tests/test_preview_rows.py` **21 passed**（基线 20）、全量 **229 passed**（基线 225）。
 
@@ -2566,14 +2571,14 @@ async def _resolve_workload_or_400(db: AsyncSession, work_item: str,
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -6
 ```
-Expected: `13 passed`
+Expected: `37 passed`（🔴 计划原写 `13 passed` 已过期 —— 本 Task 开跑前该文件**实测基线 32**，本 Task 净新增 **5** 条：4 条本 Task 规格 + 1 条跨 Task 待办核销）
 
 - [ ] **Step 5: 全量测试**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `215 passed`
+Expected: `241 passed`（🔴 计划原写 `215 passed` 已过期 —— 基线 **236**，本 Task 净新增 5 条）
 
 - [ ] **Step 6: 真实数据端到端验证（**关键验收**）**
 
@@ -2603,6 +2608,41 @@ git add quota/backend/app/api/agent.py quota/backend/tests/test_preview_rows_api
 git commit -m "feat(api): /preview/rows 支持集成工作量细表 + 拒绝路径与 DB 不变性测试"
 ```
 
+**落地记录（Task 10）**：
+
+- **实际改动文件**：`backend/app/api/agent.py`、`backend/tests/test_preview_rows_api.py`（计划内）＋ **`backend/app/api/integration_workload.py`**（计划外、但必需：提取解析实现 + 预填序号归一）。两笔提交：代码/测试 `00bea5d`（`feat`），本计划文档一笔（`docs`）。
+- **Step 2 真红（实测，未粉饰）**：`pytest tests/test_preview_rows_api.py` → **`2 failed, 35 passed`**：
+  - `test_insert_workload_row_resolves_unit_days` → **`HTTPException: 400 {'rejected':[{'code':'insert_not_supported_yet','sheet':'集成工作量细表'}]}`**（`agent.py:1162`）—— 即计划预期的"走到 `insert_not_supported_yet`"，**真红**。
+  - `test_workload_prefill_sort_order_is_one_based` → **`assert [0, 1] == [1, 2]`**（跨 Task 待办的红灯）。
+  - **三个拒绝用例（`unknown_record` / `quota_not_found` / `unknown_sheet`）改前即 PASS** —— 端点早已有这三处校验，本 Task **未**新增拒绝代码。
+- **与草稿的偏差清单**：
+  1. **`IntegrationWorkQuota` 真实字段**：`stage/category/item_name/grade/unit/work_item/base_days/attr_new/attr_reloc/attr_expand/attr_online/rule_notes/source_doc`（`app/models/__init__.py:348-365`）—— 与草稿**一致**。
+  2. **解析函数的真实名字与返回结构（关键偏差）**：草稿的 `resolve_workload_entry` 是**占位名**，且草稿 `hit["unit"]` 在真实 `/resolve` 里**不存在**（`ResolveOut` 只有 `ok/base_days/coef/unit_days/message`）。做法：把 `/resolve` 端点的内联实现**原样提取**为模块级 `async def resolve_workload_entry(db, work_item, attr, item_name=None) -> ResolveOut`（`integration_workload.py`），`/resolve` 改为薄包装（**唯一实现处**）；并给 `ResolveOut` **增补 `unit: Optional[str]`**（additive；前端 `resolveWorkloadDays` 只读已知键，不受影响）。`_resolve_workload_or_400` 取 `hit.unit` / `hit.unit_days`。
+  3. **"取第一条"的语义已被证伪 —— 不取第一条**：草稿写"解析结果可能是列表，取第一条的 `unit_days`"。**真实实现不猜**：`/resolve` 在「同一 `work_item` 命中多行且未传 `item_name`」时显式返回 `ok=False`（message「多个匹配,请传item_name消歧」）。`_resolve_workload_or_400` **照抄该语义** ⇒ **多命中时 400，而非静默取第一行**。**判据**：① 与既有端点公开契约一致（spec §7.2「不猜」）；② `PreviewRowRequest` **没有** `item_name` 字段可消歧 ⇒ 取第一行会把**另一 item_name 的系数**静默写进用户的表，比 400 更糟。测试用全局唯一 `work_item="调测交换机"` 保证唯一命中。
+  4. **`missing_work_item` 带 `sheet`**（草稿也带，已照做）；**`workload_unresolved` 带 `work_item`（不带 `sheet`）** —— 与同层 `quota_not_found`（带 `quota_no`）同构：端点级拒绝携带"定位用业务键"。草稿的 `workload_unresolved` 同样不带 `sheet`，此处**保留该取舍并显式登记**（见 I3 表）。
+  5. **测试种子改用既有 `_seed_session(db, name)`**（草稿手写 `AgentSession(...)` 未采用 —— 遵本文件模块 docstring）；业务键全局唯一、查行带 `agent_session_id` 限定。
+  6. **"DB 未变"改用 `_sheet_snapshot(db, BudgetEntry, BE_COLS, ...)`**（新增模块级 `BE_COLS` 常量），**不用** `_budget_fingerprint`（任务要求；后者在只有细表行的 session 上恒真）。
+  7. **新增第 5 条用例** `test_workload_prefill_sort_order_is_one_based`（核销待办 1 的断言，见下）。
+  8. `_make_new_row` 的 `集成工作量细表` 分支字段以模型为准（`device_name/work_item/attr/unit`，`quantity=0`、`total_days=0`）—— 与草稿一致。
+  9. `insert_not_supported_yet` 的**两处 raise 均保留**为防御性分支（原 `new_fields` 链末尾 → 提取后落在 `_resolve_new_fields` 末尾；`_make_new_row` 末尾一处）。**未删**，理由见待办 4。
+
+**跨 Task 待办核销（4 条，本 Task 全做）**：
+
+1. ✅ **`list_workload` 预填分支 0 基序号** → 归一为 `sort_order=i + 1`（`integration_workload.py`），断言 `test_workload_prefill_sort_order_is_one_based`（改前 `[0,1]` 红 → 改后 `[1,2]` 绿）。**消费方核查**：唯一读取方 `frontend/src/components/EditableIntegrationWorkloadTable.jsx` 用 `r.sort_order ?? i`（仅兜底），预填恒有值 ⇒ 无行为影响。commit `00bea5d`。⚠️ **相邻观察（未改，仅登记）**：`agent.py::_materialize_workload_prefill`（D3 落库路径）独立地传 `sort_order=i`（**0 基**）给 `bulk_upsert_workload` ⇒ 落库行的 `sort_order` 是 0 基。读序是 `(sort_order, id)`，**顺序不受影响**，故功能无害；但与本项目"1 起始"约定仍不一致。**它是 Task 6 待办范围之外的另一处**，本 Task 未擅自改（改了会动 D3 落库值、且无测试保护）—— **登记为后续待办**。
+2. ✅ **M-5：抽 `_resolve_new_fields`** —— `preview_row_op` 里 `new_fields` 的 if/elif 链**纯提取**为模块级 `async def _resolve_new_fields(db, req, grouped) -> dict`（`agent.py`），端点主体只剩"校验 → `new_fields = await _resolve_new_fields(...)` → plan → ordered → 写库 → 重建"。提取的行：原 `# ── 新行字段：按 sheet 决定 ──` 起到 `insert_not_supported_yet` 的 `else` 分支（原 47 行），连同其全部注释；`req.op == "insert"` 守卫一并移入（非 insert 返回 `{}`）。**零行为变更**（既有 37+22+全量 241 全绿，包含三条拒绝用例与五张表的 insert 成功路径）。
+3. ✅ **新 code 入册**：I3 表补入端点级 `missing_work_item`（带 `sheet`）与 `workload_unresolved`（带 `work_item`）。按 **code（去重）口径**更新：端点级 **9 → 11**、按 code 去重 **12 → 14**（纯函数层仍 4）。§9 追踪行同步。
+4. ✅ **`insert_not_supported_yet` 现彻底不可达**（五张表全部支持 insert；`unknown_sheet` 守卫已挡掉其它值）。**判断：保留，不删**。理由：它是**防御性分支** —— 将来 `_preview_rows_by_sheet` 新增一张表却忘了在 `_resolve_new_fields` / `_make_new_row` 配分支时，它仍是一处**显式 400**，而不是静默走空 `new_fields` 落一行空数据。I3 表描述已更新为"防御性分支、不可达"。
+
+**Step 6 真实数据端到端（已做）** —— 采用**更安全**的等价变体（原库零写入）：
+
+- **做法**：把真实 `quota/data/quota.db` 整文件**复制**到临时 `DATA_DIR`（原库仅被读一次用于复制），在**副本**里用裸 SQL 逐行克隆 session 13（`agent_sessions` + 四张子表）为临时会话，只在临时会话上对五张表各 `insert` 一行，最后删除临时会话。
+- **实测输出**（`/tmp/q13_e2e.py`，不提交）：
+  - `表三甲: 20 行、行号 9..28`、`表三丙: 15 行、行号 10..24`、`表四主材: 35 行、行号 10..44`、`表四设备: 11 行、行号 44..133`、`集成工作量细表: 1 行、行号 11`；**每张表 `record_id` ↔ DB 一一对应、且渲染值逐行与 DB 对齐**（用 writer 自己声明的 `coord_map[sheet][row]["cols"]` 反查列字母，逐格核对 ⇒ 直接检验"值落在它自己的行号上、不是相邻行"）。
+  - `preview_budget` 正常返回 **15 张表**、`coord_map` 含 **5 张数据表**。
+  - 结束删除临时会话后，session 13 **全字段（含主键）比对 `IDENTICAL`**（`agent_sessions=1`、`budget_entries=33`、`budget_material_entries=34`、`budget_equipment_entries=10`、`integration_workload_entries=0`）；原库 `sha256` 不变。
+- ⚠️ 一处**修正后的事实**：草稿式的"`coord_map` 行号连续"**只对紧凑落行的表成立**。**表四设备** writer 按**大类分块**落行（模板给每个大类固定行块）⇒ 行号本就有间隔（实测 `44,49,54,...,133`）。该表改用"严格递增"判据。
+- **未验证项**：渲染对齐用的是**进程内**快照（非 HTTP JSON 往返）；快照 `cellData` 键此时是 int（`_snap_cell` 只处理 str）——脚本已两种键兼容，但这是**脚本层**的兼容，非产品代码问题。
+
 ---
 
 ## Self-Review（写完后自查，已执行）
@@ -2623,7 +2663,7 @@ G7 E2E 入库 | **不在本计划**（前端，计划 2） |
 §5.4 D1 修复 | Task 4 |
 §6 接口契约（单端点/record_id 定位/服务端流程） | Task 7–10 |
 §7 各表插入语义（分段、继承大类） | Task 5（纯函数）+ Task 9（端点） |
-§9 错误处理 | Task 10（`unknown_record` / `quota_not_found` / `unknown_sheet`）+ Task 9（`unknown_category`）+ **Task 8「落地记录」的 I3 表（完整 code 清单，已随 Task 9 更新）**：**按 code 去重共 12 个**（端点级 9 / 纯函数层 4，`unknown_record` 两端都有 raise 点）—— 详见 I3 表的分类口径注 |
+§9 错误处理 | Task 10（`unknown_record` / `quota_not_found` / `unknown_sheet` / **`missing_work_item`** / **`workload_unresolved`**）+ Task 9（`unknown_category`）+ **Task 8「落地记录」的 I3 表（完整 code 清单，已随 Task 9 → Task 10 两次更新）**：**按 code 去重共 14 个**（端点级 11 / 纯函数层 4，`unknown_record` 两端都有 raise 点；`insert_not_supported_yet` 现为不可达的防御性分支）—— 详见 I3 表的分类口径注 |
 §10.1 测试策略第 1/2/3/4/5/6/7/8/9/11 项 | Task 1/3/4/7/8/9/9/10/6（第 9 项坐标一致性由 Task 6 的对齐测试 + Task 10 Step 6 覆盖） |
 
 **发现的缺口（已在本计划内补上）**：
