@@ -19,6 +19,26 @@ async def get_db():
             await session.close()
 
 
+def _backfill_budget_entry_sort_order(conn) -> int:
+    """按 (agent_session_id, budget_type) 分组、id 升序，把 sort_order 回填成 1 起始序号。
+
+    为什么用相关子查询而不是 UPDATE...FROM：SQLite 的 UPDATE...FROM 需要 3.33+，
+    相关子查询在更老版本也成立；这里数据量是单表千行级，代价可接受。
+    为什么用 `IS` 而不是 `=`：NULL session_id 归到同一组（`= NULL` 恒为假会把它们各自成组）。
+
+    返回受影响行数（供日志与测试断言用）。
+    """
+    cur = conn.execute(text(
+        "UPDATE budget_entries AS b SET sort_order = ("
+        "  SELECT COUNT(*) FROM budget_entries AS x"
+        "  WHERE x.agent_session_id IS b.agent_session_id"
+        "    AND x.budget_type IS b.budget_type"
+        "    AND x.id <= b.id"
+        ")"
+    ))
+    return cur.rowcount or 0
+
+
 async def init_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -106,6 +126,19 @@ async def init_db():
                         conn.execute(text(
                             f"ALTER TABLE budget_entries ADD COLUMN {col_name} {col_type} DEFAULT ''"
                         ))
+
+                # budget_entries 增加 sort_order（显式行顺序，1 起始）
+                if "sort_order" not in col_names:
+                    conn.execute(text(
+                        "ALTER TABLE budget_entries ADD COLUMN sort_order INTEGER DEFAULT 0"
+                    ))
+                    conn.execute(text(
+                        "CREATE INDEX IF NOT EXISTS ix_budget_entries_sort_order "
+                        "ON budget_entries (sort_order)"
+                    ))
+                    # 仅在本列刚被加上时回填一次，保证迁移前后视觉顺序不变
+                    n = _backfill_budget_entry_sort_order(conn)
+                    print(f"[migration] 回填 {n} 条 budget_entries.sort_order")
 
                 # project_id 改 nullable（SQLite 不能直接 ALTER，必须重建表）
                 # 当前实现仅在表为空时重建（生产有数据要更复杂的迁移）

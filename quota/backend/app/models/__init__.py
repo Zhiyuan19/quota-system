@@ -269,6 +269,10 @@ class BudgetEntry(Base):
     machine_name = Column(String(256), default="")       # 仪表名称
     machine_unit_price = Column(Float, default=0)         # 单价(元)
     machine_qty_per_unit = Column(Float, default=0)       # 台班定额（每台仪表×数量）
+    # 显式行顺序（1 起始）。空表/未迁移时回填为按 id 的序号。
+    # 为什么不能用 id 表达顺序：整表保存是「删光重插」，id 每次都会换。
+    # 约定从 1 起始：0 是这些列的历史默认值，用作"未设置"哨兵。
+    sort_order = Column(Integer, default=0, nullable=False, index=True)
     item_match_id = Column(Integer, ForeignKey("item_matches.id"), nullable=True)
 
     project = relationship("Project", back_populates="budget_entries")
