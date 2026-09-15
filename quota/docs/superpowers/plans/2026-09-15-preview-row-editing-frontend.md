@@ -2356,3 +2356,19 @@ spec 审查者认为 `rowEntryOf` "只认字符串键，Python 侧构造的字�
 - 行操作后 `record_id` **每次都变**（bulk-upsert 整表重插，实测 83… → 158…）—— 这正是"操作后立刻清空选区"那条落地补充要防的窗口。
 - 执行者用 `button.disabled`（DOM 属性）判 disabled 比 `get_by_role` 更稳。
 
+### 收口（`b2bacc0`，代码质量审查 I-1/I-2/M-1）
+
+- **`handleRowOp` 改为返回布尔**（`false` = 被拦截或失败 / `true` = 真成功）⇒ **Task 5/6 的调用点必须写成 `if (await handleRowOp(...)) setPickerOpen(false);`**，否则失败时弹窗也会关掉、用户以为自己取消了。
+- 抽出 `applyServerSnapshot(data)`（保存 / 行操作共用的 4 行落地）；**刻意不含 `setSelection`** —— 保存不移动行，"行号 ↔ record_id" 映射不变，清空只会带来一帧无谓的禁用闪烁。
+- 订正 JSDoc 的事实性错误（原写"成功时只有三步"，实际还有 `setDirty`/`setSelection`）。
+
+### 🔴 我（编排者）给的一条验收判据被证伪（记下来，防止后人重犯）
+
+我要求"保存成功后断言 `row-op-reason` 为空、选中行没变成 1"，用来证明"保存不清选区"。执行者实测发现**这条断言的前提不成立**：`/preview/save` 的响应带 `snapshot` ⇒ `setSnapshot(新对象)` ⇒ 那个依赖 `[snapshot, editable, coordMap, renderKey]` 的 effect 重跑 ⇒ **重建 Univer 实例** ⇒ 新实例选区默认 A1 ⇒ 延后读回 `row=1`。**所以保存后选区必然回到第 1 行，与 `applyServerSnapshot` 清不清选区无关**（改动前的代码同样如此，已用"同脚本同副本库跑 HEAD vs 新版本、观测逐字节相同"证明）。
+
+它的替代做法值得沿用：用**临时钩子记录 `selection` 的每一帧**，并加**反向对照**（故意把 `setSelection` 塞进 `applyServerSnapshot` → 该测试报 `RESULT_2_DISCRIMINATING=False`，证明它真能抓住这个回归；还原后恢复 `True`）。
+
+### 📌 本次新暴露的、**spec 未覆盖**的功能缺口（待用户裁定）
+
+**保存后选区不保留**：由于保存会整体重建，用户改完一格点保存后，选中行会跳回第 1 行（表头行）⇒ 操作条变禁用、要继续操作得重新选行。这不在 spec 范围内（spec 只要求"脏数据拦截"），但**是真实体验缺口**。修法需要"重建后回写原选区"，属独立小改进。
+
