@@ -187,3 +187,39 @@ async def _budget_entries_normalises():
     assert after == before, "保存不得改变行顺序（必须跟着读序，而不是 id）"
     # ↓ 判别断言：旧代码（携带旧值）下 `after == before` 也成立，只有这条会 FAIL
     assert orders == [1, 2], "保存后 sort_order 必须归一为 1 起始的连续序号"
+
+
+def test_bulk_upsert_with_empty_rows_clears_the_sheet():
+    """空载荷 = 把该表删空，是 `/preview/save` 的合法操作，也是"按位置归一化"的边界。
+
+    这条**不是**缺陷复现（`enumerate([])` 空转、端点在空载荷下删光不插），钉的是
+    边界语义：不得抛异常，且确实清空（而不是悄悄保留旧行）。
+    """
+    asyncio.run(_empty_rows_clears())
+
+
+async def _empty_rows_clears():
+    from sqlalchemy import func, select
+
+    import app.models  # noqa: F401
+    from app.api.agent import _bulk_upsert_sheet
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry as M
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "空载荷")
+        db.add_all([
+            M(agent_session_id=sess.id, budget_type="construction", quota_no="A",
+              quota_name="甲", unit="项", quantity=1, sort_order=1),
+        ])
+        await db.commit()
+
+        user = type("U", (), {"id": 1})()
+        await _bulk_upsert_sheet(db, sess.id, user, "表三甲", [])
+
+        left = (await db.execute(
+            select(func.count()).select_from(M)
+            .where(M.agent_session_id == sess.id)
+        )).scalar()
+        assert left == 0, "空载荷应把该表清空（既不抛异常，也不保留旧行）"

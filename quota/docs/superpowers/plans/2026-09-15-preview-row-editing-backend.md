@@ -1246,7 +1246,9 @@ Expected: **`3 failed, 1 passed`** —— 表四主材/表四设备/集成工作
 四个分支的列表推导都改成 `enumerate`，并按载荷顺序写 1 起始的 `sort_order=i + 1`。
 
 > 四个分支的**性质不同，别混为一谈**：表四主材 / 表四设备 / 集成工作量细表是**真缺陷修复**（原先携带 `r.sort_order or 0`）；表三甲 / 表三丙是**行为等价的显式化**（原先不传、由端点兜底 `i + 1`）。
-> 后者仍要做：另外三个 `*BulkItem` 的兜底是 **0 基的 `i`**，与 `BudgetEntryBulkItem` 的 `i + 1` 本就不一致 —— 显式写死才能不依赖各端点各自的兜底值。
+> 后者仍要做：**四处默认本不自洽** —— 表四主材 / 表四设备 / 集成工作量细表三个 `*BulkItem` 的 `sort_order` 是 `int = 0`（**省略即落 0**，端点里 `... if ent.sort_order is not None else i` 的 `else` 分支因此**是死代码**），而 `BudgetEntryBulkItem` 是 `Optional[int] = None` + 端点兜底 `i + 1`。显式写死才能不依赖各端点各自的默认值。
+>
+> ⚠️ **本句初稿写错了**（称"另外三个的兜底是 0 基的 `i`"）—— 错在只看了端点的 `else i` 就下结论，**没核实 schema 类型**。实测内省：三个 schema 的 `sort_order` 均为 `int` / `default=0` / `required=False`，**传 `None` 被 Pydantic 拒绝** ⇒ `else i` 不可达；只有 `BudgetEntryBulkItem`（`Optional[int]`）的 `else i + 1` 可达。由 Task 6 的**代码质量审查**抓出（首轮 Not approve 的唯一阻塞项）。
 
 表四主材分支：
 
@@ -1285,14 +1287,14 @@ Expected: **`3 failed, 1 passed`** —— 表四主材/表四设备/集成工作
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -5
 ```
-Expected: **`4 passed`**
+Expected: **`5 passed`**
 
 - [ ] **Step 6: 全量测试（重点看 `/preview/save` 的既有用例）**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: **`206 passed`**（基线 202 + 本 Task 新增 4 条）
+Expected: **`207 passed`**（基线 202 + 本 Task 新增 5 条）
 
 > ⚠️ `test_preview_save.py` 若断言了 `sort_order` 的绝对值，会在这里失败。**正确做法是把断言改成"相对顺序不变"**（这是本次改动的语义：顺序由载荷决定），并在汇报里说明改了哪一条、为什么。**不要**把 `i + 1` 改回 `r.sort_order or 0`。
 >
@@ -1300,7 +1302,7 @@ Expected: **`206 passed`**（基线 202 + 本 Task 新增 4 条）
 > - `_fingerprint` 用在**两处**：拒绝路径的"DB 未变"比对，**以及** `test_preview_save.py:371-373` 处**合法保存成功之后**的比对 —— 但那里比的是**表四设备**，而该次保存动的是**表四主材**（设备表压根没被 `_bulk_upsert_sheet` 碰）。
 > - 对被保存的表本身，`test_preview_save.py:358-369` 走的是**逐字段**断言（quantity / material_category / remark / name），**不含 `sort_order`**；`_rows()` 按 `id` 读，天然不感知序号变化。
 > - ⚠️ **留给后人的坑**：`MAT_COLS` / `EQ_COLS` / `WL_COLS` **三个列清单里都含 `sort_order`**，所以一旦有人在"合法保存**某表**之后"对**同一张表**做指纹比对，就会因本次归一化而失败。届时正确做法是把断言改成"**相对顺序不变**"。
-> - 全量一次性 `206 passed`。
+> - 全量一次性 `207 passed`。
 
 - [ ] **Step 7: 提交**
 
@@ -1311,9 +1313,12 @@ git commit -m "fix(agent): _bulk_upsert_sheet 按载荷顺序归一化 sort_orde
 ```
 
 **落地记录**：
-- 四条分支均已改为 `for i, r in enumerate(rows)` + 显式 `sort_order=i + 1`（`agent.py:772 / :795 / :813 / :842`），仓内已无 `sort_order=r.sort_order or 0`。
+- 四条分支均已改为 `for i, r in enumerate(rows)` + 显式 `sort_order=i + 1`，仓内已无 `sort_order=r.sort_order or 0`。
+- `_bulk_upsert_sheet` 的 docstring 补了**后置条件**（"`sort_order` 一律按 `rows` 的位置重写为 1 起始；`r.sort_order` 被忽略"）—— 为 Task 7-10 的调用方兜底。
 - Step 3 复核通过：`_preview_rows_by_sheet` 的 budget_entries 读序已是四元组（Task 2 落地），本 Task 未再改动它。
-- 全量 **`206 passed`**，无回归。新增用例 **4 条**（不是原计划的 1 条）；其中 3 条为缺陷复现（已用"改回旧写法"反证过会失败），1 条为守卫。
+- 全量 **`207 passed`**（基线 202），无回归。新增用例 **5 条**（不是原计划的 1 条）：3 条缺陷复现（已用"改回旧写法"反证会失败）+ 1 条守卫 + 1 条空载荷边界。
+- **两阶段审查**：spec 审查 ✅ 通过（指出 3 处文档不精确，已订正）；代码质量审查首轮 **Not approve** —— 唯一阻塞项是本次新增的一处注释**与代码事实相反**（详见上方 Step 4 的 ⚠️），已订正后再审。
+- 📌 **留给 Task 10 的记录**（非本次职责）：`integration_workload.py` 的 `list_workload` **预填分支**返回 `sort_order=i`（**0 基**），与本项目"1 起始"约定不符。它不经 `_bulk_upsert_sheet`，故本 Task 无影响；Task 10 处理集成细表 insert 时应一并归一。
 - 未新增未验证项。
 
 ---
@@ -1553,6 +1558,9 @@ async def preview_row_op(
             row = _make_new_budget_entry(session_id, budget_type, new_fields)
         else:
             row = by_id[item["id"]]
+        # ⚠️ Task 6 之后这行是 **no-op**：`_bulk_upsert_sheet` 的 sort_order 一律按列表
+        # **位置**重写为 1 起始，`r.sort_order` 会被忽略。此处它不生效（当前位置恰好
+        # 等于计划顺序），落地时删掉或保留均可，但**不要**以为赋值生效。
         row.sort_order = item["sort_order"]
         ordered.append(row)
 

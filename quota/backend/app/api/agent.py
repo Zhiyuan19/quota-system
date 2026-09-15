@@ -740,9 +740,12 @@ async def _bulk_upsert_sheet(db: AsyncSession, session_id: int, user: User,
                             sheet: str, rows: list) -> None:
     """按**既有** bulk-upsert 端点的语义整表重写某张表（删光重插）。
 
+    **后置条件：四张表的 ``sort_order`` 一律按 ``rows`` 的*位置*重写为 1 起始。**
+    调用方必须先把 ``rows`` 按读序排好；``r.sort_order`` 会被**忽略**（不携带旧值）。
+
     为什么直接调用那四个端点函数、而不另写一条写入路径：它们是编辑器整表保存的
-    既有唯一写入路径，自带历史语义（BudgetEntry 的 ``round4``、各表 ``sort_order``
-    兜底等）。另起一条必然与它漂移，那才是真正的"第二条写入路径"。
+    既有唯一写入路径，自带历史语义（BudgetEntry 的 ``round4`` 等）。另起一条必然与
+    它漂移，那才是真正的"第二条写入路径"。
 
     传进来的是该表**全量**记录（不是只改过的那几条）：未改字段的值来自读出的 DB
     原值 —— 这正是 plan D1-b 的保险（表四主材 L 列归一化、表四设备 L 列 bool→文本
@@ -766,8 +769,8 @@ async def _bulk_upsert_sheet(db: AsyncSession, session_id: int, user: User,
                 material_category=r.material_category or "其他",
                 remark=r.remark or "",
                 # 载荷顺序 = 落行顺序，显式写死。
-                # 不用 r.sort_order：legacy 行是 0，原样落库会留下 0 与间隔序号，
-                # 而读序是 (sort_order, id) —— 0 会被顶到段首，"插到第 N 行"也随之失去定义。
+                # 不用 r.sort_order：legacy 行是 0，与正常序号混在一列会被读序
+                #（(sort_order, id)）顶到段首。
                 sort_order=i + 1,
             ) for i, r in enumerate(rows)
         ])
@@ -835,9 +838,11 @@ async def _bulk_upsert_sheet(db: AsyncSession, session_id: int, user: User,
             machine_name=r.machine_name or "",
             machine_qty_per_unit=r.machine_qty_per_unit or 0,
             machine_unit_price=r.machine_unit_price or 0,
-            # 显式写死而非依赖端点兜底：该分支原先不传 sort_order、靠端点 `i + 1` 兜底，
-            # 而另外三个 *BulkItem 的兜底是 0 基的 `i` —— 四处约定本就不一致，
-            # 这里统一成 1 起始，不再依赖各端点各自的兜底值。
+            # 显式写死而非依赖各端点的默认值。四处默认本不自洽：
+            # 表四主材/设备/细表三个 *BulkItem 的 sort_order 是 `int = 0`
+            # （**省略即落 0**，端点里 `... if ent.sort_order is not None else i`
+            #  的 else 分支因此是死代码），本分支的 BudgetEntryBulkItem 才是
+            # `Optional[int] = None` + 端点兜底 `i + 1`。这里统一成 1 起始。
             sort_order=i + 1,
         ) for i, r in enumerate(rows)
     ])
