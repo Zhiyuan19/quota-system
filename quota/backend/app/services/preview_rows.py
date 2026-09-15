@@ -37,6 +37,8 @@ def anchor_index(rows: list[dict], record_id: int | None) -> int:
     """把 ``after_record_id`` 解析成列表下标。
 
     ``None`` 表示"插到最前面"，返回 ``-1``。
+    （注意：``-1`` 的最终解释权在调用方 —— 非分段表 = 整表最前；
+      分段表下 ``plan_row_op`` 会把它当作"追加到该段末尾"。）
     找不到则抛 ``unknown_record`` —— 客户端手持陈旧快照时正是这种情况。
     """
     if record_id is None:
@@ -71,10 +73,15 @@ def plan_row_op(
         rows: 该 sheet 的全量有序行。
         op: 形如 ``{"op": "insert"|"delete"|"move", ...}``。
         new_fields: insert 时新行的字段（参照库填充结果由调用方给出）。
+                    ⚠️ 不要在里面放 ``id`` —— 它会被 ``{"id": new_key, **fields}``
+                    的展开顺序覆盖掉 ``new_key``。
         new_key: 新行的 ``id`` 占位值 —— 调用方落库后会被真实主键替换，
                  这里只为在返回列表里可定位（测试用）。
         segment_field: 分段字段名（表四主材传 ``"supply_type"``）。给了它，
                        insert 只在**同段内**按锚点定位；跨段时落到目标段末尾。
+                       ⚠️ 注意 ``after_record_id=None`` 在分段表下表示
+                       **追加到该段末尾**，而不是整表最前 ——
+                       ``anchor_index`` 返回的 -1 的最终解释权在调用方。
 
     Raises:
         RowOpError: ``op`` 未知、锚点/目标记录不存在、move 方向非法、

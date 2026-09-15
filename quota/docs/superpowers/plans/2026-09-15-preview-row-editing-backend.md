@@ -1163,14 +1163,14 @@ def plan_row_op(
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows.py -q 2>&1 | tail -5
 ```
-Expected: `17 passed`
+Expected: `20 passed`
 
 - [ ] **Step 5: 全量测试**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `199 passed`
+Expected: `202 passed`
 
 - [ ] **Step 6: 提交**
 
@@ -1326,7 +1326,7 @@ Expected: `1 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `200 passed`
+Expected: `203 passed`
 
 > ⚠️ `test_preview_save.py` 若断言了 `sort_order` 的绝对值，会在这里失败。**正确做法是把断言改成"相对顺序不变"**（这是本次改动的语义：顺序由载荷决定），并在汇报里说明改了哪一条、为什么。**不要**把 `i + 1` 改回 `r.sort_order or 0`。
 
@@ -1640,7 +1640,7 @@ Expected: `3 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `202 passed`
+Expected: `205 passed`
 
 - [ ] **Step 6: 提交**
 
@@ -1784,7 +1784,7 @@ Expected: `6 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `205 passed`
+Expected: `208 passed`
 
 - [ ] **Step 6: 提交**
 
@@ -2086,7 +2086,7 @@ Expected: `9 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `208 passed`
+Expected: `211 passed`
 
 - [ ] **Step 8: 提交**
 
@@ -2342,7 +2342,7 @@ Expected: `13 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `212 passed`
+Expected: `215 passed`
 
 - [ ] **Step 6: 真实数据端到端验证（**关键验收**）**
 

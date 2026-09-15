@@ -58,6 +58,9 @@ def test_insert_does_not_mutate_input():
     plan_row_op(rows, {"op": "insert", "after_record_id": None},
                 new_fields={}, new_key="new")
     assert len(rows) == 1, "plan_row_op 不应修改入参列表"
+    # 入参的 dict 本身也不能被改写：实现若退化成 work = list(rows)（浅拷列表、共享 dict），
+    # resequence 会把调用方的 sort_order 悄悄改掉 —— 只查 len 抓不到。
+    assert rows[0]["sort_order"] == 1, "入参行的 sort_order 被就地改写了"
 
 
 def test_delete_removes_and_resequences():
@@ -125,6 +128,57 @@ def test_insert_into_empty_segment_appends():
                       new_fields={"supply_type": "乙供材料"}, new_key="new",
                       segment_field="supply_type")
     assert [r["id"] for r in new] == [10, "new"]
+
+
+def test_insert_without_anchor_into_segment_goes_to_segment_end():
+    """分段表 + 无锚点 → 落到**目标段末尾**，不是整表最前。
+
+    这条专门区分两种可能的语义：若实现误把 None 当"整表最前"，
+    结果会是 ["new", 10, 11]；正确结果是 [10, 11, "new"]。
+    现有的 test_insert_into_empty_segment_appends 区分不了（表里只有一行时两者同位置）。
+    """
+    rows = _rows((10, 1, {"supply_type": "甲供材料"}),
+                 (11, 2, {"supply_type": "甲供材料"}))
+    new = plan_row_op(rows, {"op": "insert", "after_record_id": None},
+                      new_fields={"supply_type": "甲供材料"}, new_key="new",
+                      segment_field="supply_type")
+    assert [r["id"] for r in new] == [10, 11, "new"]
+
+
+def test_plan_row_op_propagates_unknown_record():
+    """delete / move 用不存在的 record_id、insert 用不存在的锚点 → 都必须抛 unknown_record。
+
+    端点的 400 路径依赖这个传播；若哪天被改成静默 no-op，这条会变红。
+    """
+    rows = _rows((10, 1, {}), (11, 2, {}))
+
+    with pytest.raises(RowOpError) as e1:
+        plan_row_op(rows, {"op": "delete", "record_id": 999})
+    assert e1.value.code == "unknown_record"
+
+    with pytest.raises(RowOpError) as e2:
+        plan_row_op(rows, {"op": "move", "record_id": 999, "direction": "up"})
+    assert e2.value.code == "unknown_record"
+
+    with pytest.raises(RowOpError) as e3:
+        plan_row_op(rows, {"op": "insert", "after_record_id": 999},
+                    new_fields={}, new_key="new")
+    assert e3.value.code == "unknown_record"
+
+
+def test_insert_into_segment_with_unknown_anchor_raises():
+    """分段表 + 锚点不存在 → 抛 unknown_record（**不是**落到该段末尾）。
+
+    读实现确认：分段分支在目标段非空时无条件调用 ``anchor_index``，
+    其中 ``_find_index`` 找不到就抛 —— "落段末尾"那条 else 只接住
+    "锚点为 None"与"锚点存在但在别的段"两种情况，锚点根本不存在时先抛错。
+    """
+    rows = _rows((10, 1, {"supply_type": "甲供材料"}),)
+    with pytest.raises(RowOpError) as e:
+        plan_row_op(rows, {"op": "insert", "after_record_id": 999},
+                    new_fields={"supply_type": "甲供材料"}, new_key="new",
+                    segment_field="supply_type")
+    assert e.value.code == "unknown_record"
 
 
 def test_insert_without_segment_field_raises():
