@@ -534,9 +534,9 @@ async def _preview_rows_order():
 
 ### 0c. 订正计划里的期望计数
 
-本 Step 新增 1 个测试，故：
+本 Step 新增 1 个测试，故（这是**当时的预测值**，已被后续实测覆盖，见下方订正）：
 
-| Task | 全量期望（原 → 新） |
+| Task | 全量期望（原 → 新，预测） |
 |---|---|
 | Task 3 | 179 → **180** |
 | Task 4 | 180 → **182** |
@@ -547,7 +547,10 @@ async def _preview_rows_order():
 | Task 9 | 206 → **208** |
 | Task 10 | 210 → **212** |
 
-Task 3 的**单文件**期望同步 `8 → 9`。**请把这 9 个数字在计划里改掉**（不改就会误导后续 Task 的验收）。
+Task 3 的**单文件**期望同步 `8 → 9`。
+
+> 🔴 **计数已漂移（Task 6 执行后订正）**：Task 5 结束时实测基线是 **202**（不是上表的 197/199），Task 6 结束时是 **206**。原因是各 Task 实际新增的用例数多于预测（Task 6 一个 Task 就新增了 **4** 条而非 1 条 —— 四条写入分支各一条）。
+> **Task 7–10 请勿沿用上表。** 每个 Task 开跑前先记下**当时**的实测数（`./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3`），期望写成"实测基线 + 本任务实际新增条数"，验收以实测为准。
 
 > 说明：`create_entry`（审查 I1）的 `max+1` 修复**已在本 Task Step 5 的清单里**，无需另加。
 
@@ -1195,73 +1198,31 @@ git commit -m "feat(service): preview_rows 行操作纯逻辑层 (插入/删除/
 
 - [ ] **Step 1: 写失败测试**
 
-创建 `backend/tests/test_preview_rows_api.py`：
+创建 `backend/tests/test_preview_rows_api.py`，**每个写入分支各一条用例**。
 
-```python
-"""行操作与「读/写顺序对齐」的测试。
+> ⚠️ **本 Step 在执行时被订正（原写法是恒真断言）**：原计划只给表三甲一条用例、并期望它"改前 FAIL"。实测**它改前改后都通过** —— 因为表三甲分支原先**压根没传 `sort_order`**，由端点兜底 `i + 1`（`budget_entries.py:448`），所以用例分不出有无本改动。
+>
+> 真正的缺陷在另外三个分支：它们传 `sort_order=r.sort_order or 0`，而三个端点都已改成 `is not None` 判断（D2 修复）⇒ **0 与间隔序号被原样接受、永不归一**。
+> 所以缺陷复现用例必须落在**表四主材 / 表四设备 / 集成工作量细表**；表三甲那条作为**守卫**保留（守住"显式写死"这个决定），但**不得**当作缺陷复现来汇报。
 
-本文件先放 Task 6 的对齐用例，Task 7-10 继续往里加。
-"""
-import asyncio
+用例的两条**反退化**要求（缺一条断言仍会恒真）：
 
+1. 输入的 `sort_order` **不是** 1 起始的连续序号（例如 `[5, 0]`）；
+2. `sort_order` 的顺序与 `id` 的顺序**相反** —— 否则"按 id 排"与"按 sort_order 排"结果一致，`before == after` 恒真。
 
-def test_bulk_upsert_normalises_sort_order_to_payload_order():
-    """_bulk_upsert_sheet 必须按载荷顺序写 1 起始 sort_order。
-
-    否则：legacy 行的 sort_order 是 0，一旦与 1、2、3 混在一列里，
-    按 (sort_order, id) 读会把 0 的行全排到最前面，顺序被静默打乱。
-    """
-    asyncio.run(_bulk_upsert_normalises())
-
-
-async def _bulk_upsert_normalises():
-    from sqlalchemy import select
-    from app.agent.models import AgentSession
-    from app.api.agent import _bulk_upsert_sheet, _preview_rows_by_sheet
-    from app.database import async_session, init_db
-    from app.models import BudgetEntry
-
-    await init_db()
-    async with async_session() as db:
-        sess = AgentSession(user_id=1, project_name="对齐", file_path="",
-                            equipment_confirmed=[])
-        db.add(sess)
-        await db.commit()
-        await db.refresh(sess)
-
-        # 故意留 legacy 的 0，并让 sort_order 与 list 顺序不一致
-        db.add_all([
-            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
-                        quota_no="A", quota_name="甲", unit="项",
-                        quantity=1, sort_order=0),
-            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
-                        quota_no="B", quota_name="乙", unit="项",
-                        quantity=1, sort_order=0),
-        ])
-        await db.commit()
-
-        user = type("U", (), {"id": 1})()
-        rows = (await db.execute(
-            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
-            .order_by(BudgetEntry.id)
-        )).scalars().all()
-        order = [r.quota_no for r in rows]          # ["A", "B"]
-        await _bulk_upsert_sheet(db, sess.id, user, "表三甲", list(rows))
-
-        after = (await db.execute(
-            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
-            .order_by(BudgetEntry.sort_order, BudgetEntry.id)
-        )).scalars().all()
-        assert [r.quota_no for r in after] == order
-        assert [r.sort_order for r in after] == [1, 2]
-```
+> **完整实现以仓库为准**（不在此处内联全文，避免计划与代码漂移 —— 本计划的 Task 5 内嵌代码已发生过一次）：
+> `backend/tests/test_preview_rows_api.py`，4 条用例共用一个 helper `_save_and_read_back()`，该 helper 内部就带着上面第 2 条的反退化断言。
 
 - [ ] **Step 2: 运行确认失败**
 
 ```bash
-cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -8
+cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -6
 ```
-Expected: FAIL —— `sort_order` 仍是 `[0, 0]`
+
+Expected: **`3 failed, 1 passed`** —— 表四主材/表四设备/集成工作量细表三条 FAIL（`sort_order` 仍是 `[0, 5]` 之类的旧值），表三甲那条 PASS（它本来就没有该缺陷）。
+
+> **反证（执行时已做，建议将来改动这一带时重复一次）**：把三个分支改回 `sort_order=r.sort_order or 0` 后重跑，恰好得到 `3 failed, 1 passed` —— 证明这三条**确实能失败**，不是摆设。
+> **注意**：`test_preview_save.py` 的 `_fingerprint`（含 `sort_order` 列）只用在"不该写库"的路径上（且含 `id`，而合法保存会换主键），所以它**没有**、也无法覆盖"保存前后顺序"这件事 —— 别指望它替这里兜底。
 
 - [ ] **Step 3: 复核 `_preview_rows_by_sheet` 的 budget_entries 读序（**已在 Task 2 完成，本步只复核**）**
 
@@ -1282,7 +1243,10 @@ Expected: FAIL —— `sort_order` 仍是 `[0, 0]`
 
 - [ ] **Step 4: 改 `_bulk_upsert_sheet` 的四处 `sort_order`**
 
-四个分支的列表推导都改成 `enumerate`，并把 `sort_order=r.sort_order or 0` 换成 `sort_order=i + 1`：
+四个分支的列表推导都改成 `enumerate`，并按载荷顺序写 1 起始的 `sort_order=i + 1`。
+
+> 四个分支的**性质不同，别混为一谈**：表四主材 / 表四设备 / 集成工作量细表是**真缺陷修复**（原先携带 `r.sort_order or 0`）；表三甲 / 表三丙是**行为等价的显式化**（原先不传、由端点兜底 `i + 1`）。
+> 后者仍要做：另外三个 `*BulkItem` 的兜底是 **0 基的 `i`**，与 `BudgetEntryBulkItem` 的 `i + 1` 本就不一致 —— 显式写死才能不依赖各端点各自的兜底值。
 
 表四主材（`:755-767`）：
 
@@ -1314,21 +1278,25 @@ Expected: FAIL —— `sort_order` 仍是 `[0, 0]`
             sort_order=i + 1,
 ```
 
+> 这一处**是行为等价的**（改前由端点兜底成同样的 `i + 1`），所以在 Step 1 的用例里**它不会失败** —— 这不是漏测，而是它本来就没有该缺陷。它的价值是消除"四处约定不一致"这个隐患（见上方说明）。
+
 - [ ] **Step 5: 运行确认通过**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_preview_rows_api.py -q 2>&1 | tail -5
 ```
-Expected: `1 passed`
+Expected: **`4 passed`**
 
 - [ ] **Step 6: 全量测试（重点看 `/preview/save` 的既有用例）**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `203 passed`
+Expected: **`206 passed`**（基线 202 + 本 Task 新增 4 条）
 
 > ⚠️ `test_preview_save.py` 若断言了 `sort_order` 的绝对值，会在这里失败。**正确做法是把断言改成"相对顺序不变"**（这是本次改动的语义：顺序由载荷决定），并在汇报里说明改了哪一条、为什么。**不要**把 `i + 1` 改回 `r.sort_order or 0`。
+>
+> **实测结果：无需改动**（原计划的这条预警是多余的）—— 它的 `_fingerprint` 虽然含 `sort_order` 列，但只用在"不该写库"的拒绝路径上；合法保存路径上本来就没有整行比对（也做不了：保存是删光重插、主键会变）。全量一次性 `206 passed`。
 
 - [ ] **Step 7: 提交**
 
@@ -1337,6 +1305,12 @@ cd /home/clawhelper/telechat-latest
 git add quota/backend/app/api/agent.py quota/backend/tests/test_preview_rows_api.py
 git commit -m "fix(agent): _bulk_upsert_sheet 按载荷顺序归一化 sort_order, 读序对齐"
 ```
+
+**落地记录**：
+- 四条分支均已改为 `for i, r in enumerate(rows)` + 显式 `sort_order=i + 1`（`agent.py:772 / :795 / :813 / :842`），仓内已无 `sort_order=r.sort_order or 0`。
+- Step 3 复核通过：`_preview_rows_by_sheet` 的 budget_entries 读序已是四元组（Task 2 落地），本 Task 未再改动它。
+- 全量 **`206 passed`**，无回归。新增用例 **4 条**（不是原计划的 1 条）；其中 3 条为缺陷复现（已用"改回旧写法"反证过会失败），1 条为守卫。
+- 未新增未验证项。
 
 ---
 
