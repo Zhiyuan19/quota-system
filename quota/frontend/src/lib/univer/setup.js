@@ -80,6 +80,15 @@ export function createUniverInstance(container, snapshotUniverData) {
   const univerAPI = FUniver.newAPI(univer);
   univerAPI.createWorkbook(snapshotUniverData);
 
+  // 仅供自动化测试（quota/e2e）读取 facade —— 例如"读当前选区"「读某格的值」。
+  // 用 import.meta.env.DEV 包裹：Vite 在生产构建时把它静态替换为 false，
+  // 整块被 tree-shake 掉，产物里不含 __univerAPI（spec §8.3 / D11）。
+  // 为什么常驻而不是每次临时挂：本项目已多次因"忘记 checkout 还原临时钩子"
+  // 而险些把调试代码提交上去；常驻 DEV-only 才是能长期守住的做法。
+  if (import.meta.env.DEV) {
+    window.__univerAPI = univerAPI;
+  }
+
   return { univer, univerAPI };
 }
 
