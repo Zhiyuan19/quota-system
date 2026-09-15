@@ -656,3 +656,470 @@ async def _preview_rows_http_contract():
         assert r.status_code == 400, r.json()
         assert r.json()["detail"]["rejected"][0]["code"] == "missing_quota_no"
         assert r.json()["detail"]["rejected"][0]["sheet"] == "表三甲"
+
+
+# ── Task 8：`delete` / `move` ─────────────────────────────────────────────
+# ⚠️ 执行记录（**别当成 TDD 红灯**）：计划 Task 8 Step 2 预期"这些用例改前会失败"，
+# **实测不成立**。Task 7 的端点**没有 `op` 白名单守卫**，`plan_row_op` 本来就能处理
+# delete/move，端点原样放行并真的落库（Task 7 节末 ⚠️ 已登记）。因此下面的
+# delete/move **成功路径**用例是**回归钉住**（此前它们毫无测试保护），不是"先红后绿"。
+# 唯一真正需要新代码的是 `record_id is None` 的两条 —— 改前会落到
+# `plan_row_op._find_index(work, None)` 抛 `unknown_record`，而不是 `missing_record_id`。
+
+
+async def _seed_abc(db, name, budget_type="construction"):
+    """种三条 A/B/C 行（sort_order 1/2/3、quantity 1/2/3），返回 (sess, {no: row})。
+
+    复用 `_seed_session`（见模块 docstring：本文件共享一套表）；后续按业务键查行一律
+    再带 `agent_session_id` 限定，否则与同文件的其它 `quota_no="A"` 用例撞车。
+    """
+    from sqlalchemy import select
+
+    from app.models import BudgetEntry
+
+    sess = await _seed_session(db, name)
+    db.add_all([
+        BudgetEntry(agent_session_id=sess.id, budget_type=budget_type,
+                    quota_no=no, quota_name=f"{no}名", unit="项",
+                    quantity=i, sort_order=i)
+        for i, no in enumerate(("A", "B", "C"), start=1)
+    ])
+    await db.commit()
+    rows = (await db.execute(
+        select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+        .order_by(BudgetEntry.sort_order)
+    )).scalars().all()
+    assert [(r.quota_no, r.quantity) for r in rows] == [("A", 1), ("B", 2), ("C", 3)], \
+        "用例自身退化：种子行不是按 A/B/C 落库"
+    return sess, {r.quota_no: r for r in rows}
+
+
+async def _budget_rows(db, sess_id):
+    """该 session 的 BudgetEntry 全行，按读序（sort_order, id）。"""
+    from sqlalchemy import select
+
+    from app.models import BudgetEntry
+
+    return (await db.execute(
+        select(BudgetEntry).where(BudgetEntry.agent_session_id == sess_id)
+        .order_by(BudgetEntry.sort_order, BudgetEntry.id)
+    )).scalars().all()
+
+
+def test_delete_row():
+    asyncio.run(_delete_row())
+
+
+async def _delete_row():
+    import app.models  # noqa: F401
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        sess, by_no = await _seed_abc(db, "删行")
+        before = await _budget_fingerprint(db, sess.id)
+
+        out = await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="delete", sheet="表三甲",
+                                  record_id=by_no["B"].id),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        assert out["applied"] is True
+        assert out["snapshot"]["sheetOrder"], "响应必须带完整 snapshot"
+        assert "表三甲" in out["coord_map"]
+
+        rows = await _budget_rows(db, sess.id)
+        # ↓ 判别断言 #1：位置/顺序
+        assert [r.quota_no for r in rows] == ["A", "C"]
+        # ↓ 判别断言 #2：被删的行**确实不在了** —— 总数 -1，且本 session 下再无 B。
+        # （**不**断言"原 record_id 查不到"：`_bulk_upsert_sheet` 是整表删光重插，
+        #  主键会重新分配、SQLite 还可能复用最小 rowid ⇒ 那条恒真/甚至误报，零判别力。）
+        assert len(rows) == len(before) - 1, "delete 后总数没有 -1"
+        assert "B" not in {r.quota_no for r in rows}, "被删的行还在库里"
+        # ↓ 排序序列连续且 1 起始。Task 6 之后 `_bulk_upsert_sheet` 硬写 `i + 1`，
+        # 所以这条**恒真、零判别力**（保留只为钉住"序列连续"这个后置条件）。
+        assert [r.sort_order for r in rows] == [1, 2]
+        # ↓ 判别断言 #3：相邻行除 sort_order 外的字段必须原样（整表删光重插最容易写坏）
+        assert [(r.quota_no, r.quota_name, r.quantity) for r in rows] == \
+            [("A", "A名", 1), ("C", "C名", 3)], "删行写坏了相邻行的字段"
+
+
+def test_delete_row_instrument():
+    """`delete` 在**表三丙**（`budget_type="instrument"`）上生效，且不碰表三甲段。
+
+    Task 7 的教训（标题写两张表、用例只测一张）不得重犯 —— 见本文件
+    `test_insert_instrument_row_fills_from_quota` 的 docstring。
+    """
+    asyncio.run(_delete_row_instrument())
+
+
+async def _delete_row_instrument():
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "三丙删行")
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="CONS-1", quota_name="施工甲", unit="项",
+                        quantity=7, sort_order=1),
+            BudgetEntry(agent_session_id=sess.id, budget_type="instrument",
+                        quota_no="INST-1", quota_name="仪表甲", unit="台",
+                        quantity=1, sort_order=1),
+            BudgetEntry(agent_session_id=sess.id, budget_type="instrument",
+                        quota_no="INST-2", quota_name="仪表乙", unit="台",
+                        quantity=2, sort_order=2),
+            BudgetEntry(agent_session_id=sess.id, budget_type="instrument",
+                        quota_no="INST-3", quota_name="仪表丙", unit="台",
+                        quantity=3, sort_order=3),
+        ])
+        await db.commit()
+        before = await _budget_fingerprint(db, sess.id)
+        inst2 = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id,
+                                      BudgetEntry.quota_no == "INST-2")
+        )).scalars().one()
+
+        out = await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="delete", sheet="表三丙", record_id=inst2.id),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        assert out["applied"] is True
+
+        inst = [r for r in await _budget_rows(db, sess.id)
+                if r.budget_type == "instrument"]
+        assert [r.quota_no for r in inst] == ["INST-1", "INST-3"]
+        assert [r.sort_order for r in inst] == [1, 2]      # 恒真，见上一条用例说明
+        assert all(r.budget_type == "instrument" for r in inst)
+        assert [(r.quota_no, r.quantity) for r in inst] == [("INST-1", 1), ("INST-3", 3)], \
+            "删表三丙写坏了同段相邻行"
+
+        # 表三甲段（同 session）必须逐字段未动。
+        cons_after = [row for row in await _budget_fingerprint(db, sess.id)
+                      if row[1] == "construction"]
+        assert cons_after == [row for row in before if row[1] == "construction"], \
+            "删表三丙污染了表三甲段"
+
+
+def test_move_up():
+    asyncio.run(_move("up"))
+
+
+def test_move_down():
+    asyncio.run(_move("down"))
+
+
+async def _move(direction):
+    import app.models  # noqa: F401
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        sess, by_no = await _seed_abc(db, f"移{direction}")
+        # up → 移动 C；down → 移动 A（计划 Task 8 的构造）
+        target_no = "C" if direction == "up" else "A"
+
+        out = await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="move", sheet="表三甲",
+                                  record_id=by_no[target_no].id,
+                                  direction=direction),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        assert out["applied"] is True
+        assert out["snapshot"]["sheetOrder"], "响应必须带完整 snapshot"
+
+        rows = await _budget_rows(db, sess.id)
+        expected = ["A", "C", "B"] if direction == "up" else ["B", "A", "C"]
+        # ↓ 判别断言 #1：顺序
+        assert [r.quota_no for r in rows] == expected
+        assert len(rows) == 3, "调序不得增删行"
+        # ↓ 排序序列连续且 1 起始 —— **恒真、零判别力**（见 _delete_row 的说明）。
+        assert [r.sort_order for r in rows] == [1, 2, 3]
+        # ↓ 判别断言 #2：调序只换位置，**字段必须跟着行一起走**（不得串行/写坏）
+        assert {r.quota_no: r.quantity for r in rows} == {"A": 1, "B": 2, "C": 3}, \
+            "调序把行的字段写坏了（数量没有跟着行走）"
+
+
+def test_move_instrument():
+    """`move` 在**表三丙**上生效，且不碰表三甲段（同 `test_delete_row_instrument`）。"""
+    asyncio.run(_move_instrument())
+
+
+async def _move_instrument():
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = await _seed_session(db, "三丙移行")
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="CONS-1", quota_name="施工甲", unit="项",
+                        quantity=7, sort_order=1),
+            BudgetEntry(agent_session_id=sess.id, budget_type="instrument",
+                        quota_no="INST-1", quota_name="仪表甲", unit="台",
+                        quantity=1, sort_order=1),
+            BudgetEntry(agent_session_id=sess.id, budget_type="instrument",
+                        quota_no="INST-2", quota_name="仪表乙", unit="台",
+                        quantity=2, sort_order=2),
+            BudgetEntry(agent_session_id=sess.id, budget_type="instrument",
+                        quota_no="INST-3", quota_name="仪表丙", unit="台",
+                        quantity=3, sort_order=3),
+        ])
+        await db.commit()
+        before = await _budget_fingerprint(db, sess.id)
+        inst1 = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id,
+                                      BudgetEntry.quota_no == "INST-1")
+        )).scalars().one()
+
+        out = await preview_row_op(
+            session_id=sess.id,
+            req=PreviewRowRequest(op="move", sheet="表三丙",
+                                  record_id=inst1.id, direction="down"),
+            user=type("U", (), {"id": 1})(), db=db,
+        )
+        assert out["applied"] is True
+
+        inst = [r for r in await _budget_rows(db, sess.id)
+                if r.budget_type == "instrument"]
+        assert [r.quota_no for r in inst] == ["INST-2", "INST-1", "INST-3"]
+        assert {r.quota_no: r.quantity for r in inst} == \
+            {"INST-1": 1, "INST-2": 2, "INST-3": 3}
+
+        cons_after = [row for row in await _budget_fingerprint(db, sess.id)
+                      if row[1] == "construction"]
+        assert cons_after == [row for row in before if row[1] == "construction"], \
+            "调表三丙污染了表三甲段"
+
+
+def test_delete_without_record_id_400():
+    """`op="delete"` 且 `record_id is None` → 400 `missing_record_id`，且 DB 一字未动。
+
+    **这是本 Task 唯一确定的新行为**：改前该请求会落到
+    `plan_row_op._find_index(work, None)` → 遍历无果后抛 `unknown_record`
+    （不是 `missing_record_id`），也就是把"参数缺失"误报成"记录不存在"。
+    """
+    asyncio.run(_delete_without_record_id())
+
+
+async def _delete_without_record_id():
+    import app.models  # noqa: F401
+
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        sess, _ = await _seed_abc(db, "删行缺 id")
+        before = await _budget_fingerprint(db, sess.id)
+
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="delete", sheet="表三甲", record_id=None),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "missing_record_id"
+        assert await _budget_fingerprint(db, sess.id) == before, \
+            "被 400 拒绝的 delete 却改了 DB"
+
+
+def test_move_without_record_id_400():
+    """`op="move"` 且 `record_id is None` → 400 `missing_record_id`，且 DB 一字未动。"""
+    asyncio.run(_move_without_record_id())
+
+
+async def _move_without_record_id():
+    import app.models  # noqa: F401
+
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        sess, _ = await _seed_abc(db, "移行缺 id")
+        before = await _budget_fingerprint(db, sess.id)
+
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="move", sheet="表三甲",
+                                      record_id=None, direction="up"),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "missing_record_id"
+        assert await _budget_fingerprint(db, sess.id) == before, \
+            "被 400 拒绝的 move 却改了 DB"
+
+
+def test_delete_unknown_record_400_and_db_untouched():
+    """`delete` 的 `record_id` 指向不存在的 id → 400 `unknown_record`，且 DB 一字未动。
+
+    code 由 `plan_row_op._find_index` 决定（`preview_rows.py`），实为 `unknown_record`。
+    """
+    asyncio.run(_delete_unknown_record())
+
+
+async def _delete_unknown_record():
+    import app.models  # noqa: F401
+
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        sess, _ = await _seed_abc(db, "删行未知")
+        before = await _budget_fingerprint(db, sess.id)
+
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="delete", sheet="表三甲",
+                                      record_id=99999999),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "unknown_record"
+        assert await _budget_fingerprint(db, sess.id) == before, \
+            "被 400 拒绝的 delete 却改了 DB"
+
+
+def test_move_unknown_record_400_and_db_untouched():
+    """`move` 的 `record_id` 不存在 → 400 `unknown_record`，且 DB 一字未动。"""
+    asyncio.run(_move_unknown_record())
+
+
+async def _move_unknown_record():
+    import app.models  # noqa: F401
+
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        sess, _ = await _seed_abc(db, "移行未知")
+        before = await _budget_fingerprint(db, sess.id)
+
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="move", sheet="表三甲",
+                                      record_id=99999999, direction="up"),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "unknown_record"
+        assert await _budget_fingerprint(db, sess.id) == before, \
+            "被 400 拒绝的 move 却改了 DB"
+
+
+def test_move_bad_direction_400_and_db_untouched():
+    """`direction` 非法（例 `"sideways"`）→ 400 `bad_direction`，且 DB 一字未动。
+
+    code 由 `plan_row_op`（`preview_rows.py` 的 `_MOVE_DIRECTIONS`）决定。
+    """
+    asyncio.run(_move_bad_direction())
+
+
+async def _move_bad_direction():
+    import app.models  # noqa: F401
+
+    from fastapi import HTTPException
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+
+    await init_db()
+    async with async_session() as db:
+        sess, by_no = await _seed_abc(db, "移行坏方向")
+        before = await _budget_fingerprint(db, sess.id)
+
+        with pytest.raises(HTTPException) as e:
+            await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="move", sheet="表三甲",
+                                      record_id=by_no["B"].id,
+                                      direction="sideways"),
+                user=type("U", (), {"id": 1})(), db=db,
+            )
+        assert e.value.status_code == 400
+        assert e.value.detail["rejected"][0]["code"] == "bad_direction"
+        assert await _budget_fingerprint(db, sess.id) == before, \
+            "被 400 拒绝的 move 却改了 DB"
+
+
+def test_move_beyond_edge_is_noop():
+    """边界：首行 `up` / 末行 `down` → **no-op，不是 400**（有意契约）。
+
+    `plan_row_op` 的 move 分支对越界下标**显式不打乱**并注「边界：原地不动，不算错误」
+    —— 用户点第一行的"上移"不该报错。这里把该契约钉住。
+    ⚠️ 但端点**仍会**走 `_bulk_upsert_sheet`（整表删光重插）⇒ 主键会换，
+    所以**不能**断言"DB 一字未动"（`_budget_fingerprint` 含 id，必变）；
+    只能断言**顺序与字段未变**（那才是 no-op 的可观测语义）。
+    """
+    asyncio.run(_move_beyond_edge())
+
+
+async def _move_beyond_edge():
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+
+    from app.api.agent import PreviewRowRequest, preview_row_op
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess, _ = await _seed_abc(db, "移行越界")
+        user = type("U", (), {"id": 1})()
+
+        for target_no, direction in (("A", "up"), ("C", "down")):
+            # 每次操作后主键会换，必须重新查（见 docstring）
+            target = (await db.execute(
+                select(BudgetEntry).where(
+                    BudgetEntry.agent_session_id == sess.id,
+                    BudgetEntry.quota_no == target_no)
+            )).scalars().one()
+            out = await preview_row_op(
+                session_id=sess.id,
+                req=PreviewRowRequest(op="move", sheet="表三甲",
+                                      record_id=target.id, direction=direction),
+                user=user, db=db,
+            )
+            assert out["applied"] is True, \
+                f"{target_no} 的 {direction} 被当成错误拒绝了（应是有意 no-op）"
+            rows = await _budget_rows(db, sess.id)
+            assert [r.quota_no for r in rows] == ["A", "B", "C"], \
+                f"越界 {direction} 不该改变顺序"
+            assert {r.quota_no: r.quantity for r in rows} == \
+                {"A": 1, "B": 2, "C": 3}, f"越界 {direction} 写坏了字段"

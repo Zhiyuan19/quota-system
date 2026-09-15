@@ -1083,6 +1083,12 @@ async def preview_row_op(
             raise HTTPException(400, detail={"rejected": [
                 {"code": "insert_not_supported_yet", "sheet": req.sheet}]})
 
+    # delete / move 都靠 record_id 定位。缺它时不该落到 plan_row_op 里被误报成
+    # "记录不存在"（`_find_index(work, None)` → unknown_record），而是明确的参数缺失。
+    if req.op in ("delete", "move") and req.record_id is None:
+        raise HTTPException(400, detail={"rejected": [
+            {"code": "missing_record_id"}]})
+
     try:
         planned = plan_row_op(
             plain, req.model_dump(exclude_none=False),
