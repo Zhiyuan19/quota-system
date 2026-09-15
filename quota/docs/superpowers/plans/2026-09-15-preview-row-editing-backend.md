@@ -32,7 +32,7 @@ spec §15 分 T0–T5，其中：
 `backend/app/models/__init__.py` | Modify (~:271) | `BudgetEntry` 新增 `sort_order` 列 |
 `backend/app/database.py` | Modify（`_migrate` 内，~:108 之后） | `budget_entries.sort_order` 的 ALTER + 回填；新增可单测的 `_backfill_budget_entry_sort_order()` |
 `backend/app/services/budget_workbook.py` | Modify (:59) | 读序改为 `(budget_type, sort_order, id)` |
-`backend/app/api/budget_entries.py` | Modify (:95-111, :202, :415-432) | `BudgetEntryBulkItem` 加 `sort_order`；写库落 `sort_order`；`quota-search` 补定额编号匹配 |
+`backend/app/api/budget_entries.py` | Modify (:95-111, :202, :318, :415-432) | `BudgetEntryBulkItem` 加 `sort_order`；写库落 `sort_order`；`create_entry` 追加到段尾；`quota-search` 补定额编号匹配 |
 `backend/app/api/budget_materials.py` | Modify (:242) | D2：`else i` → `is not None` |
 `backend/app/api/budget_equipment.py` | Modify (:221) | D2 同上 |
 `backend/app/api/integration_workload.py` | Modify (:264) | D2 同上 |
@@ -66,7 +66,7 @@ bulk-upsert 构造 `BudgetEntry(...)` 时**不写** `sort_order` | `app/api/budg
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q
 ```
-基线：**71 passed**。系统 `python3` 缺依赖，**不要用**。
+基线：**171 passed**（2026-09-15 实测；计划初稿写的 71 是更早的过期值）。系统 `python3` 缺依赖，**不要用**。
 
 ---
 
@@ -163,6 +163,68 @@ async def _migration_twice():
     assert "sort_order" in cols
 ```
 
+- [ ] **Step 1b: 补一个真正跑迁移路径的测试（审查 I2）**
+
+`test_migration_creates_column_and_is_idempotent` 走的是 `create_all`（列本来就存在），所以 `_migrate` 里 `if "sort_order" not in col_names:` **整块被跳过** —— ALTER + 回填那条真实路径**从未被执行**，测试名里的 `is_idempotent` 也没有任何断言支撑。反证：把 `database.py` 里 `if "sort_order" not in col_names:` 那整块（`:130-142`）注释掉，`pytest tests/test_budget_entry_sort_order.py -q` **仍是 `3 passed`**；加上本步的测试后再重复这个反证，会得到 `1 failed, 3 passed`（说明新测试真的走到了迁移路径）。
+
+继续追加到 `test_budget_entry_sort_order.py`：
+
+```python
+def test_migrate_on_legacy_db_backfills_and_never_rescrambles(tmp_path, monkeypatch):
+    """旧库（无 sort_order）跑真实迁移：加列 + 1 起始回填；再次启动不得冲掉手工顺序。
+
+    为什么必须单独有这条：上面的 `_migration_twice` 走的是 `create_all`（列本来就在），
+    `_migrate` 里 `if "sort_order" not in col_names:` 整块被跳过 —— ALTER + 回填那条
+    真实路径根本没被执行过。本测试从一个真的没有 sort_order 的旧库出发。
+    """
+    asyncio.run(_legacy_migrate_once(tmp_path, monkeypatch))
+
+
+async def _legacy_migrate_once(tmp_path, monkeypatch):
+    import sqlite3
+
+    import app.models  # noqa: F401  必须：create_all 只建 metadata 已知的表
+    import app.database as db
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    # 隔离到本测试自己的库，避免与共用 DATA_DIR 的其它测试相互影响
+    new_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/quota.db")
+    monkeypatch.setattr(db, "engine", new_engine)   # init_db 用的是模块级 engine
+
+    c = sqlite3.connect(f"{tmp_path}/quota.db")
+    c.execute("CREATE TABLE budget_entries ("
+              " id INTEGER PRIMARY KEY, project_id INTEGER, agent_session_id INTEGER,"
+              " quota_no VARCHAR(32) NOT NULL, quota_name VARCHAR(512) NOT NULL,"
+              " unit VARCHAR(32) NOT NULL, quantity FLOAT DEFAULT 0,"
+              " budget_type VARCHAR(16) DEFAULT 'construction')")   # 故意不含 sort_order
+    c.executemany(
+        "INSERT INTO budget_entries"
+        " (id, agent_session_id, quota_no, quota_name, unit, budget_type)"
+        " VALUES (?,?,?,?,?,?)",
+        [(1, 7, "A", "甲", "项", "construction"),
+         (2, 7, "B", "乙", "项", "instrument"),
+         (3, 7, "C", "丙", "项", "construction")])
+    c.commit()
+    c.close()
+
+    await db.init_db()                            # 真实走 ALTER + 回填
+    async with new_engine.begin() as conn:
+        assert "sort_order" in [r[1] for r in (await conn.execute(
+            text("PRAGMA table_info(budget_entries)"))).fetchall()]
+        assert (await conn.execute(text(
+            "SELECT id, sort_order FROM budget_entries ORDER BY id"))).fetchall() == [(1, 1), (2, 1), (3, 2)]
+        await conn.execute(text("UPDATE budget_entries SET sort_order=99 WHERE id=1"))
+
+    await db.init_db()                            # 第二次：列已存在 → 不得回填
+    async with new_engine.begin() as conn:
+        assert (await conn.execute(text(
+            "SELECT sort_order FROM budget_entries WHERE id=1"))).scalar() == 99
+```
+
+> `monkeypatch.setattr(db, "engine", ...)` 生效的前提是 `init_db` 里用的是**模块级** `engine`（它是），所以不需要其它改动。
+> 该测试因此**不需要** `DROP TABLE` 共享库 —— 它只用自己 `tmp_path` 下的库。
+
 - [ ] **Step 2: 运行测试确认失败**
 
 ```bash
@@ -177,9 +239,19 @@ Expected: FAIL — `ImportError: cannot import name '_backfill_budget_entry_sort
 ```python
     # 显式行顺序（1 起始）。空表/未迁移时回填为按 id 的序号。
     # 为什么不能用 id 表达顺序：整表保存是「删光重插」，id 每次都会换。
-    # 约定从 1 起始：0 是这些列的历史默认值，用作"未设置"哨兵。
-    sort_order = Column(Integer, default=0, nullable=False, index=True)
+    # 「0 = 未设置」的哨兵语义由写入层（bulk-upsert 的 i+1 兜底）遵守；
+    # 模型这里的 default=0 / server_default 只为兼容尚未升级、不写该列的写入路径，
+    # 两个值必须同时存在：default 管 ORM 插入，server_default 管绕过 ORM 的裸 SQL 插入。
+    # server_default 用 text("0") 而非 "0"：后者会被 SQLAlchemy 当成字符串字面量、
+    # 生成 `DEFAULT '0'`，与迁移 ALTER 的 `DEFAULT 0` 在 PRAGMA table_info 里对不上。
+    # 不加 index：没有任何查询按 sort_order 过滤或排序（读序是 (budget_type, sort_order, id)，
+    # 单列索引帮不上），而「删光重插」会反复维护它。
+    sort_order = Column(Integer, default=0, server_default=text("0"), nullable=False)
 ```
+
+> 需要 `text`：文件头的导入改成
+> `from sqlalchemy import Column, Integer, String, Float, Text, DateTime, ForeignKey, Boolean, text`。
+> `nullable=False` + `server_default` 是为了让**迁移库与新鲜库的列定义一致**（见 Step 5）：只有 `nullable=False` 的话，迁移来的库仍允许 NULL，而新鲜库没有 DEFAULT —— 绕过 ORM 的裸 SQL 插入会一边报错一边成功。
 
 - [ ] **Step 4: 加回填函数**
 
@@ -193,7 +265,7 @@ def _backfill_budget_entry_sort_order(conn) -> int:
     相关子查询在更老版本也成立；这里数据量是单表千行级，代价可接受。
     为什么用 `IS` 而不是 `=`：NULL session_id 归到同一组（`= NULL` 恒为假会把它们各自成组）。
 
-    返回受影响行数（供日志与测试断言用）。
+    返回被赋予序号的**全表行数**（本 UPDATE 无 WHERE，故等于表行数；SQLite 下 rowcount 可靠）。
     """
     cur = conn.execute(text(
         "UPDATE budget_entries AS b SET sort_order = ("
@@ -214,34 +286,37 @@ def _backfill_budget_entry_sort_order(conn) -> int:
 
 ```python
                 # budget_entries 增加 sort_order（显式行顺序，1 起始）
+                # NOT NULL DEFAULT 0 必须与模型声明一致，否则「迁移来的生产库」与
+                # 「create_all 建的新鲜库」列定义分叉（一个允许 NULL、一个没有默认值）。
                 if "sort_order" not in col_names:
                     conn.execute(text(
-                        "ALTER TABLE budget_entries ADD COLUMN sort_order INTEGER DEFAULT 0"
+                        "ALTER TABLE budget_entries ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"
                     ))
-                    conn.execute(text(
-                        "CREATE INDEX IF NOT EXISTS ix_budget_entries_sort_order "
-                        "ON budget_entries (sort_order)"
-                    ))
-                    # 仅在本列刚被加上时回填一次，保证迁移前后视觉顺序不变
+                    # 仅在本列刚被加上时回填一次，保证迁移前后视觉顺序不变。
+                    # 这个门槛不能去掉、也不能挪到 if 外：_migrate 每次启动都会跑，
+                    # 回填函数本身幂等（重复调用结果相同），但它按 id 重排，会冲掉
+                    # 用户手工调过的顺序。
                     n = _backfill_budget_entry_sort_order(conn)
-                    print(f"[migration] 回填 {n} 条 budget_entries.sort_order")
+                    print(f"[migration] budget_entries 按 id 顺序赋 sort_order，共 {n} 行")
 ```
 
 > ⚠️ 回填**必须在 `if` 内**。`_migrate` 每次启动都会跑；放在外面会让每次启动都按 id 重排，把用户手工调过的顺序冲掉。
+> SQLite 允许带常量默认值的 `NOT NULL` ADD COLUMN —— 此处列刚加上、无历史行受影响，所以能一次到位。
+> **不建 `ix_budget_entries_sort_order` 单列索引**：没有任何查询按 `sort_order` 过滤或排序（读序是 `(budget_type, sort_order, id)`，单列索引帮不上），其它三张表的 `sort_order` 也都不带索引，而「删光重插」要反复维护它。**这是实现期的评审结论**（spec §14 已记录）。顺带消掉了「索引写在 `if` 内、列在但索引不在时永不再建」的坑 —— 不再有索引。
 
 - [ ] **Step 6: 运行测试确认通过**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_budget_entry_sort_order.py -q 2>&1 | tail -5
 ```
-Expected: `3 passed`
+Expected: `4 passed`（含 Step 1b 的真实迁移测试）
 
 - [ ] **Step 7: 全量测试**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `74 passed`（71 + 3）
+Expected: `175 passed`（171 + 4）
 
 - [ ] **Step 8: 提交**
 
@@ -313,22 +388,27 @@ Expected: FAIL —— 首行是「第一条」（现在按 id 排）
 `backend/app/services/budget_workbook.py:59`：
 
 ```python
-        .order_by(BudgetEntry.budget_type, BudgetEntry.sort_order, BudgetEntry.id)
+        .order_by(BudgetEntry.agent_session_id,
+                  BudgetEntry.budget_type,
+                  BudgetEntry.sort_order,
+                  BudgetEntry.id)
 ```
+
+> 键里带 `agent_session_id` 是为了让顺序在**跨 session 查询**下也成立：`sort_order` 只在 `(session, budget_type)` 内有意义，不按 session 先分组的话，同一 `budget_type` 下两个 session 的行会按 `sort_order` 交错。当前所有 reader 都按 session 过滤，所以现在不出错 —— 但这是隐形契约，将来任何跨 session 汇总查询都会静默错序。
 
 - [ ] **Step 4: 运行确认通过**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_budget_entry_sort_order.py -q 2>&1 | tail -5
 ```
-Expected: `4 passed`
+Expected: `5 passed`
 
 - [ ] **Step 5: 全量测试**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `75 passed`
+Expected: `176 passed`
 
 > ⚠️ 若有既有测试失败，先看是不是 `test_coord_map.py` 等造数据处没设 `sort_order` —— 那些行 `sort_order` 全为 0，同组内会退化成按 id 排，**结果应与改动前一致**。若确实失败，说明测试依赖了 id 序，在造数据处补 `sort_order=i + 1`（**如实报告，不要改断言绕过**）。
 
@@ -345,11 +425,13 @@ git commit -m "feat(workbook): budget_entries 读序改为 (budget_type, sort_or
 ## Task 3: bulk-upsert 落 `sort_order` + 修 D2（四张表）
 
 **Files:**
-- Modify: `backend/app/api/budget_entries.py:95-111, 415-432`
+- Modify: `backend/app/api/budget_entries.py:95-111, 318, 415-432`
 - Modify: `backend/app/api/budget_materials.py:242`
 - Modify: `backend/app/api/budget_equipment.py:221`
 - Modify: `backend/app/api/integration_workload.py:264`
 - Test: `backend/tests/test_budget_entry_sort_order.py`（追加）
+
+> `:318` 是 Step 5（审查 I4）的 `create_entry` 追加序号。**Task 2 与 Task 3 必须同批上线**（理由见 Step 5）。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -429,23 +511,124 @@ Expected: FAIL — 三个模块都还在用 `if ent.sort_order else i`；`Budget
 
 > **为什么兜底是 `i + 1` 而不是 `i`**：本设计约定 `sort_order` **从 1 起始**（0 在四张表里是历史默认值）。兜底也必须 1 起始，否则"未传时按顺序"与"显式传 1 起始"两套语义会在同一列里混用。
 
-- [ ] **Step 5: 运行确认通过**
+- [ ] **Step 5: 【审查 I4】给不写 `sort_order` 的写入路径补序号**
+
+**背景**：模型 `default=0` 意味着**任何不显式给 `sort_order`** 的插入都会拿到 0，而 0 是合法的"排最前"值。Task 2 把读序切到 `sort_order` 之后，这类路径新增的行会落在**段首**而不是段尾。
+
+**完整清点**（2026-09-15 实测，`grep -rn "BudgetEntry(" app/`；`class BudgetEntry(Base)` 定义处不计）：
+
+| # | 位置 | 写 `sort_order`? | 先清空该 `(session, budget_type)` 组? | 结论 |
+|---|---|---|---|---|
+| 1 | `app/api/budget_entries.py:318`（`create_entry`，`POST /by-session/{id}`） | ❌ | ❌ 单行追加，不清空 | **真实 bug —— 本步修** |
+| 2 | `app/api/budget_entries.py:415`（bulk-upsert） | ❌（Step 4 补 `i + 1`） | ✅ 先 `delete` 该组全部 | 不算 bug |
+| 3 | `app/services/budget.py:99` / `:120`（Project 路径，施工/仪表） | ❌ | ✅ 先删该项目全部 `BudgetEntry` | 不算 bug（整段都是 0，退化成按 id 排，与改动前逐行一致） |
+| 4 | `app/agent/hermes/tools/quota/quota_budget.py:224`（`_xlsx_to_budget_entries`） | ❌ | ✅ `delete ... WHERE agent_session_id = :sid`（两个 `budget_type` 都清） | 不算 bug；见下面「vendored 规则」 |
+| 5 | `app/agent/hermes/tools/quota/quota_budget_edit.py:111`（`_add_budget`） | ❌ | ❌ 单行追加 | 逻辑上是真实 bug，但**本计划不动它**；见下面「vendored 规则」 |
+
+**先写失败测试**（追加到 `test_budget_entry_sort_order.py`）：
+
+```python
+def test_create_entry_appends_to_segment_end():
+    asyncio.run(_create_entry_appends_to_segment_end())
+
+
+async def _create_entry_appends_to_segment_end():
+    from types import SimpleNamespace
+
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.agent.models import AgentSession
+    from app.api.budget_entries import BudgetEntryCreate, create_entry
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="I4 追加", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+
+        db.add_all([
+            BudgetEntry(agent_session_id=sess.id, budget_type="construction",
+                        quota_no="A", quota_name="已有", unit="项", sort_order=1),
+        ])
+        await db.commit()
+
+        # 端点直调：user 只用到 .id（_verify_session 按 AgentSession.user_id 校验）
+        await create_entry(
+            session_id=sess.id,
+            req=BudgetEntryCreate(quota_no="B", quota_name="新行", unit="项"),
+            user=SimpleNamespace(id=1),
+            db=db,
+        )
+
+        rows = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.agent_session_id, BudgetEntry.budget_type,
+                      BudgetEntry.sort_order, BudgetEntry.id)
+        )).scalars().all()
+        assert [r.quota_no for r in rows] == ["A", "B"], "新行必须排在段尾，而不是被 0 顶到段首"
+```
+
+Expected（未修之前）：FAIL —— 实测 `assert ['B', 'A'] == ['A', 'B']`（新行 `sort_order=0` 被顶到段首）。
+
+**再修实现**：
+
+`backend/app/api/budget_entries.py`，`create_entry` 里 `row = BudgetEntry(` **之前**插入：
+
+```python
+    # 追加到本 (session, budget_type) 段尾。sort_order 只在段内有意义，而模型 default=0
+    # 会把不写该列的新行顶到段首（0 是合法的"排最前"值）。
+    # 用 max+1 而不是 count+1：老数据可能整段都是 0，count+1 会与已有序号撞车。
+    next_order = (await db.execute(
+        select(func.max(BudgetEntry.sort_order)).where(
+            BudgetEntry.agent_session_id == session_id,
+            BudgetEntry.budget_type == req.budget_type,
+        )
+    )).scalar() or 0
+```
+
+并给该 `BudgetEntry(...)` 追加参数（与 `item_match_id=req.item_match_id,` 同级）：
+
+```python
+        sort_order=next_order + 1,
+```
+
+再补导入（文件头现为 `from sqlalchemy import select, delete`）：
+
+```python
+from sqlalchemy import select, delete, func
+```
+
+Expected（修完）：该测试 PASS（已实测：修前 `['B','A']` → 修后 `['A','B']`）。
+
+**vendored 规则 —— `app/agent/hermes/` 下的文件本计划不改**：
+- 这两条路径在生产是**活的**，不是死代码：`hermes_adapter.py:92/99` 明确注册了 `tools.quota.quota_budget` 与 `tools.quota.quota_budget_edit`；`app/api/agent.py:601` 直接调用 `quota_budget._xlsx_to_budget_entries`。
+- 但 `app/agent/hermes/` 是 **vendored 第三方框架** —— 改它会在下次 vendor 更新时被覆盖。因此 #5（`_add_budget`）**不在本计划安排改动**：它已被注册给 LLM（`hermes_adapter.py:99`），在生产**可被调用**，需要在 **hermes 之外的适配层收口**（例如在 `app/api/agent.py` 侧包一层写入，或弃用该工具改走 `/preview/rows`）。本计划只**记录风险**，决策留给后续。
+- #5 只在**混用写入路径**时显形：整段由 hermes 写入时全为 0（退化成按 id 排 = 追加在段尾，正常）；但一旦该段已有 bulk-upsert 写下的 `1..N`，hermes 新增的 0 就会跳到段首。
+
+**部署单元约束**：**Task 2 与 Task 3 必须同批上线**。Task 2 单独上线会立刻表现为"新行跑到段首"—— 所有不写 `sort_order` 的路径（#1、#5）都拿到 0。
+
+- [ ] **Step 6: 运行确认通过**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_budget_entry_sort_order.py -q 2>&1 | tail -5
 ```
-Expected: `6 passed`
+Expected: `8 passed`
 
-- [ ] **Step 6: 全量测试**
+- [ ] **Step 7: 全量测试**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `77 passed`
+Expected: `179 passed`
 
 > ⚠️ 既有端点测试可能依赖"不传 sort_order 时按位置"。现在兜底改成 `i + 1`，**绝对值变了但相对顺序不变** —— 若断言的是绝对值，把测试改成断言**相对顺序**（并在汇报里说明），**不要为了通过而把兜底改回 `i`**。
 
-- [ ] **Step 7: 提交**
+- [ ] **Step 8: 提交**
 
 ```bash
 cd /home/clawhelper/telechat-latest
@@ -547,7 +730,7 @@ Expected: `1 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `78 passed`
+Expected: `180 passed`
 
 - [ ] **Step 7: 提交**
 
@@ -862,7 +1045,7 @@ Expected: `17 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `95 passed`
+Expected: `197 passed`
 
 - [ ] **Step 6: 提交**
 
@@ -960,8 +1143,13 @@ Expected: FAIL —— `sort_order` 仍是 `[0, 0]`
 `backend/app/api/agent.py:710`：
 
 ```python
-        .order_by(BudgetEntry.budget_type, BudgetEntry.sort_order, BudgetEntry.id)
+        .order_by(BudgetEntry.agent_session_id,
+                  BudgetEntry.budget_type,
+                  BudgetEntry.sort_order,
+                  BudgetEntry.id)
 ```
+
+> 键里带 `agent_session_id` 是为了让顺序在**跨 session 查询**下也成立：`sort_order` 只在 `(session, budget_type)` 内有意义，不按 session 先分组的话，同一 `budget_type` 下两个 session 的行会按 `sort_order` 交错。
 
 > 与 Task 2 改的 `budget_workbook.py:59` **必须一致** —— 这两处的顺序决定"读出来什么顺序、就按什么顺序写回去"。
 
@@ -1011,7 +1199,7 @@ Expected: `1 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `96 passed`
+Expected: `198 passed`
 
 > ⚠️ `test_preview_save.py` 若断言了 `sort_order` 的绝对值，会在这里失败。**正确做法是把断言改成"相对顺序不变"**（这是本次改动的语义：顺序由载荷决定），并在汇报里说明改了哪一条、为什么。**不要**把 `i + 1` 改回 `r.sort_order or 0`。
 
@@ -1325,7 +1513,7 @@ Expected: `3 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `98 passed`
+Expected: `200 passed`
 
 - [ ] **Step 6: 提交**
 
@@ -1469,7 +1657,7 @@ Expected: `6 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `101 passed`
+Expected: `203 passed`
 
 - [ ] **Step 6: 提交**
 
@@ -1771,7 +1959,7 @@ Expected: `9 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `104 passed`
+Expected: `206 passed`
 
 - [ ] **Step 8: 提交**
 
@@ -2027,7 +2215,7 @@ Expected: `13 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `108 passed`
+Expected: `210 passed`
 
 - [ ] **Step 6: 真实数据端到端验证（**关键验收**）**
 
@@ -2082,6 +2270,7 @@ G7 E2E 入库 | **不在本计划**（前端，计划 2） |
 
 **发现的缺口（已在本计划内补上）**：
 - spec §5.3 只说"其余三张表无需 schema 变更"，**漏了"读/写路径必须与 sort_order 对齐"** —— 若不对齐，`/preview/save` 会把手工调过的顺序打乱。已在 **Task 6** 补上。
+- **「新行拿到 0、排到最前」的窗口期**：模型的 `default=0` 让任何不显式写 `sort_order` 的插入路径都拿到 0，Task 2 切读序后这些路径新增的行会落到段首。已在 **Task 3 Step 5** 补上完整清点（`grep -rn "BudgetEntry(" app/`）、`create_entry`（`:318`）的修复，以及「**Task 2 与 Task 3 必须同批上线**」的部署单元约束；`app/agent/hermes/` 里的 `_add_budget` 是 vendored 框架，只记录风险、本计划不改。
 - spec §10.1 第 10 项（溢出不回归）**本计划未覆盖** —— 它需要"往大类五插一行"并验算小计公式，属**跨模块**验证，且 spec §13 已列为已知风险（该路径已在跑）。**留给计划 2 的端到端验收**，此处显式记录为未覆盖。
 
 **2. Placeholder scan**

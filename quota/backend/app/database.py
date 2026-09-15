@@ -26,7 +26,7 @@ def _backfill_budget_entry_sort_order(conn) -> int:
     相关子查询在更老版本也成立；这里数据量是单表千行级，代价可接受。
     为什么用 `IS` 而不是 `=`：NULL session_id 归到同一组（`= NULL` 恒为假会把它们各自成组）。
 
-    返回受影响行数（供日志与测试断言用）。
+    返回被赋予序号的**全表行数**（本 UPDATE 无 WHERE，故等于表行数；SQLite 下 rowcount 可靠）。
     """
     cur = conn.execute(text(
         "UPDATE budget_entries AS b SET sort_order = ("
@@ -128,17 +128,18 @@ async def init_db():
                         ))
 
                 # budget_entries 增加 sort_order（显式行顺序，1 起始）
+                # NOT NULL DEFAULT 0 必须与模型声明一致，否则「迁移来的生产库」与
+                # 「create_all 建的新鲜库」列定义分叉（一个允许 NULL、一个没有默认值）。
                 if "sort_order" not in col_names:
                     conn.execute(text(
-                        "ALTER TABLE budget_entries ADD COLUMN sort_order INTEGER DEFAULT 0"
+                        "ALTER TABLE budget_entries ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"
                     ))
-                    conn.execute(text(
-                        "CREATE INDEX IF NOT EXISTS ix_budget_entries_sort_order "
-                        "ON budget_entries (sort_order)"
-                    ))
-                    # 仅在本列刚被加上时回填一次，保证迁移前后视觉顺序不变
+                    # 仅在本列刚被加上时回填一次，保证迁移前后视觉顺序不变。
+                    # 这个门槛不能去掉、也不能挪到 if 外：_migrate 每次启动都会跑，
+                    # 回填函数本身幂等（重复调用结果相同），但它按 id 重排，会冲掉
+                    # 用户手工调过的顺序。
                     n = _backfill_budget_entry_sort_order(conn)
-                    print(f"[migration] 回填 {n} 条 budget_entries.sort_order")
+                    print(f"[migration] budget_entries 按 id 顺序赋 sort_order，共 {n} 行")
 
                 # project_id 改 nullable（SQLite 不能直接 ALTER，必须重建表）
                 # 当前实现仅在表为空时重建（生产有数据要更复杂的迁移）

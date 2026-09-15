@@ -121,7 +121,7 @@ D2 | 三张表的 bulk-upsert 写成 `sort_order=ent.sort_order if ent.sort_orde
 
 | 项 | 内容 |
 |---|---|
-**字段** | `sort_order: Integer, NOT NULL, default 0, index`（与其它三表同名同义） |
+**字段** | `sort_order: Integer, NOT NULL, default 0`（与其它三表同名同义；**不建索引**，理由见 §14） |
 **迁移** | 按现有 `id` 顺序回填：`sort_order` = 该 `(agent_session_id, budget_type)` 段内按 `id` 升序的**序号（1 起始）**。**保证迁移后视觉顺序逐行不变** |
 **读取** | `order_by(budget_type, sort_order, id)` —— 替换现在的 `order_by(budget_type, id)`（`budget_workbook.py:59`） |
 **写入** | bulk-upsert 按请求顺序写 `sort_order` |
@@ -387,6 +387,7 @@ E2E 依赖 DEV 钩子 | 生产构建必须不包含 | 用 `import.meta.env.DEV` 
 相对前置设计的"P1 禁插行/删行" | 该禁令针对**单元格编辑期间**的坐标稳定性。本设计通过「服务端整体重建 + 客户端整体替换」绕开 —— **不是**在已有快照上就地插行 |
 交互位置 | 第一版在**网格外**，与用户最初描述的"在单元格里输入关键词"不同。**这是刻意的取舍**（见 §4），第二版补 |
 表四主材 / 表四设备 | **不加**关键词联想 —— 它们没有参照库（与用户"其他表也是类似"的预期有差异，已确认） |
+`sort_order` 不建单列索引（§5.1 原写 `index`） | 实现期评审结论：没有消费者 —— 没有任何查询按 `sort_order` 过滤或排序（读序是 `(budget_type, sort_order, id)`，单列索引帮不上），其它三张表的 `sort_order` 也都不带索引；而「整表删光重插」要反复维护它 |
 
 ---
 

@@ -89,3 +89,55 @@ async def _migration_twice():
             text("PRAGMA table_info(budget_entries)")
         )).fetchall()]
     assert "sort_order" in cols
+
+
+def test_migrate_on_legacy_db_backfills_and_never_rescrambles(tmp_path, monkeypatch):
+    """旧库（无 sort_order）跑真实迁移：加列 + 1 起始回填；再次启动不得冲掉手工顺序。
+
+    为什么必须单独有这条：上面的 `_migration_twice` 走的是 `create_all`（列本来就在），
+    `_migrate` 里 `if "sort_order" not in col_names:` 整块被跳过 —— ALTER + 回填那条
+    真实路径根本没被执行过。本测试从一个真的没有 sort_order 的旧库出发。
+    """
+    asyncio.run(_legacy_migrate_once(tmp_path, monkeypatch))
+
+
+async def _legacy_migrate_once(tmp_path, monkeypatch):
+    import sqlite3
+
+    import app.models  # noqa: F401  必须：create_all 只建 metadata 已知的表
+    import app.database as db
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    # 隔离到本测试自己的库，避免与共用 DATA_DIR 的其它测试相互影响
+    new_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/quota.db")
+    monkeypatch.setattr(db, "engine", new_engine)   # init_db 用的是模块级 engine
+
+    c = sqlite3.connect(f"{tmp_path}/quota.db")
+    c.execute("CREATE TABLE budget_entries ("
+              " id INTEGER PRIMARY KEY, project_id INTEGER, agent_session_id INTEGER,"
+              " quota_no VARCHAR(32) NOT NULL, quota_name VARCHAR(512) NOT NULL,"
+              " unit VARCHAR(32) NOT NULL, quantity FLOAT DEFAULT 0,"
+              " budget_type VARCHAR(16) DEFAULT 'construction')")   # 故意不含 sort_order
+    c.executemany(
+        "INSERT INTO budget_entries"
+        " (id, agent_session_id, quota_no, quota_name, unit, budget_type)"
+        " VALUES (?,?,?,?,?,?)",
+        [(1, 7, "A", "甲", "项", "construction"),
+         (2, 7, "B", "乙", "项", "instrument"),
+         (3, 7, "C", "丙", "项", "construction")])
+    c.commit()
+    c.close()
+
+    await db.init_db()                            # 真实走 ALTER + 回填
+    async with new_engine.begin() as conn:
+        assert "sort_order" in [r[1] for r in (await conn.execute(
+            text("PRAGMA table_info(budget_entries)"))).fetchall()]
+        assert (await conn.execute(text(
+            "SELECT id, sort_order FROM budget_entries ORDER BY id"))).fetchall() == [(1, 1), (2, 1), (3, 2)]
+        await conn.execute(text("UPDATE budget_entries SET sort_order=99 WHERE id=1"))
+
+    await db.init_db()                            # 第二次：列已存在 → 不得回填
+    async with new_engine.begin() as conn:
+        assert (await conn.execute(text(
+            "SELECT sort_order FROM budget_entries WHERE id=1"))).scalar() == 99
