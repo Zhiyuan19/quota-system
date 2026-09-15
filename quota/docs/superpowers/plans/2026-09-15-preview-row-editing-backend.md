@@ -328,10 +328,11 @@ git commit -m "feat(model): budget_entries 新增 sort_order 字段与迁移回�
 
 ---
 
-## Task 2: 读序改为 `(budget_type, sort_order, id)`
+## Task 2: 读序改为 `(agent_session_id, budget_type, sort_order, id)`
 
 **Files:**
-- Modify: `backend/app/services/budget_workbook.py:59`
+- Modify: `backend/app/services/budget_workbook.py:59`（工作簿落行顺序）
+- Modify: `backend/app/api/budget_entries.py:249`（`GET /by-session/{id}` —— **结构化编辑器在用，必须一起改**，见 Step 3b）
 - Test: `backend/tests/test_budget_entry_sort_order.py`（追加）
 
 - [ ] **Step 1: 写失败测试**
@@ -383,9 +384,9 @@ cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytes
 ```
 Expected: FAIL —— 首行是「第一条」（现在按 id 排）
 
-- [ ] **Step 3: 改读序**
+- [ ] **Step 3: 改读序（**两处**，必须一起改）**
 
-`backend/app/services/budget_workbook.py:59`：
+**3a. `backend/app/services/budget_workbook.py:59`** —— 工作簿的落行顺序：
 
 ```python
         .order_by(BudgetEntry.agent_session_id,
@@ -394,7 +395,26 @@ Expected: FAIL —— 首行是「第一条」（现在按 id 排）
                   BudgetEntry.id)
 ```
 
-> 键里带 `agent_session_id` 是为了让顺序在**跨 session 查询**下也成立：`sort_order` 只在 `(session, budget_type)` 内有意义，不按 session 先分组的话，同一 `budget_type` 下两个 session 的行会按 `sort_order` 交错。当前所有 reader 都按 session 过滤，所以现在不出错 —— 但这是隐形契约，将来任何跨 session 汇总查询都会静默错序。
+**3b. `backend/app/api/budget_entries.py:249`**（`GET /by-session/{id}`）—— **同一个原因，别漏**：
+
+```python
+    q = select(BudgetEntry).where(
+        BudgetEntry.agent_session_id == session_id
+    ).order_by(BudgetEntry.agent_session_id,
+               BudgetEntry.budget_type,
+               BudgetEntry.sort_order,
+               BudgetEntry.id)
+```
+
+> ⚠️ **为什么 3b 必须一起改**：这个端点被**结构化编辑器**调用（`frontend/src/components/EditableBudgetTable.jsx:21`）。
+> 只改工作簿读序的话，Task 2 之后「编辑器里看到的行顺序」与「预览/下载里的行顺序」会**不一致** ——
+> 而本功能的整个前提就是**两套界面共用同一套顺序**（迁移期它们并存）。这属于任务级联缺陷，不是可选优化。
+
+> 键里带 `agent_session_id` 是为了让顺序在**跨 session 查询**下也成立：`sort_order` 只在 `(session, budget_type)` 内有意义，不按 session 先分组的话，同一 `budget_type` 下两个 session 的行会按 `sort_order` 交错。
+> **注意口径**：读 `budget_entries` 的地方**并非全都按 session 过滤** —— `app/services/budget.py:160` 是按 `project_id` 读的（Project 路径，且不排序），`app/agent/hermes/tools/quota/quota_budget_edit.py:23-26` 是该 session 内 `order_by(id)`。
+> 本 Task 只改上面这两处（预览/编辑链路）；Project 路径与 hermes 路径**不在本计划范围**（hermes 是 vendored 框架，见 Task 3 Step 5 的规则）。
+
+**3c. 在 Step 1 的测试里加一条断言**（不新增测试函数，故不影响计数）：确认端点返回顺序也由 `sort_order` 决定 —— 用与 3a 相同的构造数据（`sort_order` 与 `id` 相反），按 `GET /by-session/{id}` 的查询条件查出列表，断言首条是 `sort_order=1` 那条。**若你判断直接调用端点函数成本高，就断言与 3b 等价的查询语句的结果**，并在汇报里说明用了哪种方式。
 
 - [ ] **Step 4: 运行确认通过**
 
