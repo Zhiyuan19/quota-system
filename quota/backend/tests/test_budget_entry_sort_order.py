@@ -311,3 +311,51 @@ async def _create_entry_appends_to_segment_end():
                       BudgetEntry.sort_order, BudgetEntry.id)
         )).scalars().all()
         assert [r.quota_no for r in rows] == ["A", "B"], "新行必须排在段尾，而不是被 0 顶到段首"
+
+
+def test_explicit_zero_sort_order_survives_bulk_upsert():
+    """显式传 sort_order=0 必须原样落库（D2 的行为级守卫）。
+
+    为什么把 0 放在**第二条**而不是第一条：兜底是 `i + 1`，当 0 在第 0 位时
+    `i + 1 == 1`，buggy（把 0 当"没给"→ 回落成 i+1）与 correct 结果相同，抓不到。
+    放在第 1 位：correct 落 [1, 0]；buggy 落 [1, 2] —— 可区分。
+    """
+    asyncio.run(_explicit_zero_survives())
+
+
+async def _explicit_zero_survives():
+    from sqlalchemy import select
+
+    import app.models  # noqa: F401
+    from app.agent.models import AgentSession
+    from app.api.budget_entries import BulkUpsertRequest, BudgetEntryBulkItem, bulk_upsert
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="D2 行为级", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+
+        req = BulkUpsertRequest(entries=[
+            # 第 0 条：不传 sort_order → 兜底 i+1 = 1
+            BudgetEntryBulkItem(quota_no="A", quota_name="隐式", unit="项",
+                                budget_type="construction"),
+            # 第 1 条：显式 0 → 必须原样落 0（0 < 1，读序会把它排到前面）
+            BudgetEntryBulkItem(quota_no="B", quota_name="显式零", unit="项",
+                                budget_type="construction", sort_order=0),
+        ])
+        await bulk_upsert(session_id=sess.id, req=req,
+                          user=type("U", (), {"id": 1})(), db=db)
+
+        rows = (await db.execute(
+            select(BudgetEntry).where(BudgetEntry.agent_session_id == sess.id)
+            .order_by(BudgetEntry.sort_order, BudgetEntry.id)
+        )).scalars().all()
+        got = {r.quota_no: r.sort_order for r in rows}
+        assert got["B"] == 0, "显式 sort_order=0 被当成'未提供'了（D2 回退）"
+        assert got["A"] == 1
+        assert [r.quota_no for r in rows] == ["B", "A"], "0 应排在 1 之前"

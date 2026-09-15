@@ -271,8 +271,8 @@ class BudgetEntry(Base):
     machine_qty_per_unit = Column(Float, default=0)       # 台班定额（每台仪表×数量）
     # 显式行顺序（1 起始）。空表/未迁移时回填为按 id 的序号。
     # 为什么不能用 id 表达顺序：整表保存是「删光重插」，id 每次都会换。
-    # 「0 = 未设置」的哨兵语义由写入层（bulk-upsert 的 i+1 兜底）遵守；
-    # 模型这里的 default=0 / server_default 只为兼容尚未升级、不写该列的写入路径，
+    # 0 是合法的「排最前」值；写入层一律用 `is not None` 判断（见 D2 修复），
+    # 模型 default=0 / server_default=text("0") 仅为兼容不写该列的旧写入方，
     # 两个值必须同时存在：default 管 ORM 插入，server_default 管绕过 ORM 的裸 SQL 插入。
     # server_default 用 text("0") 而非 "0"：后者会被 SQLAlchemy 当成字符串字面量、
     # 生成 `DEFAULT '0'`，与迁移 ALTER 的 `DEFAULT 0` 在 PRAGMA table_info 里对不上。

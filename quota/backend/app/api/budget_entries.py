@@ -11,7 +11,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import select, delete, func
+from sqlalchemy import select, delete, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -201,7 +201,7 @@ async def quota_search(
     like = f"%{kw}%"
     rows = (await db.execute(
         select(QuotaEntry)
-        .where(QuotaEntry.name.like(like))
+        .where(or_(QuotaEntry.name.like(like), QuotaEntry.quota_no.like(like)))
         .order_by(QuotaEntry.quota_no)
         .limit(limit)
     )).scalars().all()

@@ -539,13 +539,13 @@ async def _preview_rows_order():
 | Task | 全量期望（原 → 新） |
 |---|---|
 | Task 3 | 179 → **180** |
-| Task 4 | 180 → **181** |
-| Task 5 | 197 → **198** |
-| Task 6 | 198 → **199** |
-| Task 7 | 200 → **201** |
-| Task 8 | 203 → **204** |
-| Task 9 | 206 → **207** |
-| Task 10 | 210 → **211** |
+| Task 4 | 180 → **182** |
+| Task 5 | 197 → **199** |
+| Task 6 | 198 → **200** |
+| Task 7 | 200 → **202** |
+| Task 8 | 203 → **205** |
+| Task 9 | 206 → **208** |
+| Task 10 | 210 → **212** |
 
 Task 3 的**单文件**期望同步 `8 → 9`。**请把这 9 个数字在计划里改掉**（不改就会误导后续 Task 的验收）。
 
@@ -855,7 +855,7 @@ Expected: `1 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `181 passed`
+Expected: `182 passed`
 
 - [ ] **Step 7: 提交**
 
@@ -1170,7 +1170,7 @@ Expected: `17 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `198 passed`
+Expected: `199 passed`
 
 - [ ] **Step 6: 提交**
 
@@ -1326,7 +1326,7 @@ Expected: `1 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `199 passed`
+Expected: `200 passed`
 
 > ⚠️ `test_preview_save.py` 若断言了 `sort_order` 的绝对值，会在这里失败。**正确做法是把断言改成"相对顺序不变"**（这是本次改动的语义：顺序由载荷决定），并在汇报里说明改了哪一条、为什么。**不要**把 `i + 1` 改回 `r.sort_order or 0`。
 
@@ -1640,7 +1640,7 @@ Expected: `3 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `201 passed`
+Expected: `202 passed`
 
 - [ ] **Step 6: 提交**
 
@@ -1784,7 +1784,7 @@ Expected: `6 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `204 passed`
+Expected: `205 passed`
 
 - [ ] **Step 6: 提交**
 
@@ -2086,7 +2086,7 @@ Expected: `9 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `207 passed`
+Expected: `208 passed`
 
 - [ ] **Step 8: 提交**
 
@@ -2342,7 +2342,7 @@ Expected: `13 passed`
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3
 ```
-Expected: `211 passed`
+Expected: `212 passed`
 
 - [ ] **Step 6: 真实数据端到端验证（**关键验收**）**
 
