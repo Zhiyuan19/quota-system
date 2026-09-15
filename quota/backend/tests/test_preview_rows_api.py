@@ -368,7 +368,7 @@ async def _insert_at_head():
         assert [r.quota_no for r in rows] == ["TSY9-002", "A"]
 
 
-def test_insert_instrument_row_into_表三丙():
+def test_insert_instrument_row_fills_from_quota():
     """表三丙（``budget_type="instrument"``）插入：新行落在本段、顺序正确、不碰表三甲。
 
     Task 7 的标题是"表三甲 / 表三丙"，但原先两条新用例的 `sheet` 都是表三甲 ——
@@ -426,6 +426,8 @@ async def _insert_instrument_row():
             .order_by(BudgetEntry.sort_order, BudgetEntry.id)
         )).scalars().all()
         assert [r.quota_no for r in inst] == ["INST-1", "TSY9-003", "INST-2"]
+        # ↑ 位置正误由 quota_no 顺序承担。下面的 [1,2,3] 在 Task 6 之后**恒真**
+        #（`_bulk_upsert_sheet` 硬写 `i + 1`），零判别力，保留只为钉住"序列连续"。
         assert [r.sort_order for r in inst] == [1, 2, 3]
         assert all(r.budget_type == "instrument" for r in inst), \
             "表三丙的新行必须落在 instrument 段"
