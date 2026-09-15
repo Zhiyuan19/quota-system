@@ -549,6 +549,19 @@ const BudgetWorkbook = ({ sessionId }) => {
 
   const dirtyCount = dirty.size;
 
+  /**
+   * 把服务端返回的新快照整体替换到本地状态（保存 / 行操作共用）。
+   *
+   * ⚠️ 刻意**不含** `setSelection`：保存不会移动行 ⇒ "行号 ↔ record_id" 映射不变，
+   * 清空选区只会带来一帧无谓的禁用闪烁。行操作则必须清（见 handleRowOp 里的说明）。
+   */
+  const applyServerSnapshot = (data) => {
+    setDirty(new Map());
+    if (data.snapshot) setSnapshot(data.snapshot);
+    setEditable(data.editable || {});
+    setCoordMap(data.coord_map || {});
+  };
+
   const handleSave = async () => {
     if (!dirtyCount || savingRef.current) return;
     const changes = [...dirty.values()];
@@ -556,11 +569,8 @@ const BudgetWorkbook = ({ sessionId }) => {
     setSaving(true);
     try {
       const data = await savePreview(sessionId, changes);
-      setDirty(new Map());
       // 用响应里的新快照整体替换（不做局部合并，避免与重建结果不一致）
-      if (data.snapshot) setSnapshot(data.snapshot);
-      setEditable(data.editable || {});
-      setCoordMap(data.coord_map || {});
+      applyServerSnapshot(data);
       const applied = Number.isInteger(data.applied) ? data.applied : changes.length;
       message.success(`已保存 ${applied} 处修改`);
     } catch (e) {
@@ -581,38 +591,38 @@ const BudgetWorkbook = ({ sessionId }) => {
    * 执行行操作：服务端整体重建 + 客户端整体替换（spec §12 D2）。
    *
    * `sheet` 在这里统一补上：操作条只发 `{op, record_id, direction}`（它不该知道表名），
-   * 而 `PreviewRowRequest.sheet` 是**必填**，漏了会直接 422。
-   * 对话框路径（Task 5/6）给的 payload 已经自带 sheet，此处不覆盖它。
+   * 而 `PreviewRowRequest.sheet` 是**必填**，漏了会直接 422；`payload` 自带 `sheet` 时不覆盖。
    *
-   * 成功时**只有** setSnapshot/editable/coordMap 三步：snapshot 换新对象会让下面
-   * 那个依赖 [snapshot, editable, coordMap, renderKey] 的 effect 重新跑一遍，
-   * 从而重建 Univer 实例 —— 与「放弃修改」走的是同一条重建路径，不需要额外递增 renderKey。
+   * 触发重建的是 snapshot/editable/coordMap 这三项的整体替换（setDirty/setSelection 不参与）：
+   * snapshot 换新对象会让下面那个依赖 [snapshot, editable, coordMap, renderKey] 的 effect
+   * 重新跑一遍，从而重建 Univer 实例 —— 与「放弃修改」走的是同一条重建路径，
+   * 不需要额外递增 renderKey。
+   *
+   * @returns {Promise<boolean>} 是否真的执行成功（被拦截或失败都是 false）——对话框路径据此决定要不要关闭。
    */
   const handleRowOp = async (payload) => {
-    if (savingRef.current) return;
+    if (savingRef.current) return false;
     if (hasDirty) {
       // spec §12 D8：脏数据时**前端拦截，不自动保存**
       message.warning('有未保存的修改，请先保存或放弃');
-      return;
+      return false;
     }
     const body = { ...payload, sheet: payload.sheet || selection.sheetName };
     savingRef.current = true;
     setSaving(true);
     try {
       const data = await rowOp(sessionId, body);
-      setDirty(new Map());
-      if (data.snapshot) setSnapshot(data.snapshot);
-      setEditable(data.editable || {});
-      setCoordMap(data.coord_map || {});
+      applyServerSnapshot(data);
       // 行操作后工作簿整体重建 ⇒ 旧的"选中行 ↔ record_id"对应关系已失效。
-      // 立刻把选区置空，让操作条在本帧就禁用；新实例就绪后的延后读会给出真实选区。
       // 不置空的话，会出现"coordMap 已是新的、selection 还是旧的"的窗口 ——
       // 那期间点删除会按新坐标表取到**相邻行的 record_id**（数据丢失级）。
       setSelection({ sheetName: null, row: null });
       message.success({ delete: '已删除', move: '已调整顺序', insert: '已插入' }[body.op] || '已完成');
+      return true;
     } catch (e) {
       console.error('[BudgetWorkbook] 行操作失败:', e);
       message.error(parseRowOpError(e).text);
+      return false;
     } finally {
       savingRef.current = false;
       setSaving(false);

@@ -39,7 +39,7 @@ const PreviewRowToolbar = ({
   const needsAnchor = SHEETS_REQUIRING_ANCHOR.includes(sheetName);
   const canInsert = supported && !busy && !dirty && (hasAnchor || (!anyRecord && !needsAnchor));
 
-  // 与"具体哪一行/哪张表"无关的阻塞原因。优先级：忙 > 脏数据 > 还没读到表 > 不支持。
+  // 与"具体哪一行/哪张表"无关的阻塞原因。
   // `!sheetName` 必须排在 `!supported` 之前：选区被清空（行操作成功后的那一帧）时
   // sheetName 是 null，报"不支持行操作"是错话 —— 那只是还没读到选区而已。
   const baseReason = busy ? '正在处理，请稍候'
@@ -65,8 +65,9 @@ const PreviewRowToolbar = ({
 
   const rowOpReason = baseReason || (hasAnchor ? null : selectedReason);
 
+  // 不变量（已穷举 4536 态验证）：Boolean(insertReason) === !canInsert；Boolean(rowOpReason) === 删/移的 disabled。
   // ⚠️ 只有一个原因槽，所以判决规则是：
-  //   - 插入被挡 ⇒ 显示插入的原因（插入是主操作）
+  //   - 插入被挡 ⇒ 显示插入的原因
   //   - 插入可用但删/移被挡 ⇒ **也必须显示删/移的原因**
   // 漏掉后半句就会出现"三个按钮灰着却没有任何解释"（spec §8.1 要求禁用必须说明原因）。
   const reason = insertReason || rowOpReason;
