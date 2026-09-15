@@ -544,10 +544,21 @@ async def _preview_rows_order():
 | Task 4 | 180 → **182** |
 | Task 5 | 197 → **199** |
 | Task 6 | 198 → **200** |
-| Task 7 | 207 → **209**（实测，见 Task 7 节末「落地记录」） |
+| Task 7 | 200 → **202** |
 | Task 8 | 203 → **205** |
 | Task 9 | 206 → **208** |
 | Task 10 | 210 → **212** |
+
+🔴 **上面整张表已作废**（每个 Task 实际新增的用例数都多于预测）。**实测锚点**：
+
+| 时点 | 全量实测 |
+|---|---|
+| Task 5 末 | **202** |
+| Task 6 末 | **207**（+5） |
+| Task 7 末 | **209**（+2） |
+| Task 8–10 | **待实测** |
+
+**Task 8–10 不要沿用上表**：每个 Task 开跑前先记下**当时**的实测数（`./.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3`），把期望写成"实测基线 + 本任务实际新增条数"，验收以实测为准。
 
 Task 3 的**单文件**期望同步 `8 → 9`。
 
@@ -1645,14 +1656,17 @@ git commit -m "feat(api): POST /preview/rows 插入定额行 (表三甲/三丙, 
 - **实测计数**：Task 开跑前基线 **207**（用 `-k "not <本任务两条>"` 实测；计划正文的 200/202/205 均已作废）→ 单文件 **`7 passed`** / 全量 **`209 passed`**。新增 **2** 条。
 - **偏差 1（必须改，否则功能必坏）**：草稿注释称"未保存实例不在 identity map 里，`expunge` 是 no-op，安全"。**实测 SQLAlchemy 2.0.49 的 `Session.expunge` 对不在本 session 的实例抛 `InvalidRequestError`**（只有非映射对象才抛 `UnmappedInstanceError`）⇒ 不守卫则"插入一行"必然 500。已给 `_detach` 加 `if r in db:` 并把注释改成真实语义。对既有调用方（`/preview/save` 传的全是持久对象）行为不变，且该函数由此变得幂等。
 - **偏差 2（必须改）**：草稿用例的定额编号用 `TSY3-031`。`tests/conftest.py` 只按**测试进程**隔离一个临时 `DATA_DIR`，`quota_entries` 在**文件之间共享** ⇒ 与 `test_quota_search_by_no` 种下的同名行叠加，后者的 `[h.quota_no for h in hits] == ["TSY3-031"]` 断言凭空多一条（实测：全量 `1 failed, 208 passed`）。已把两条用例的编号改成全局唯一的 `TSY9-001` / `TSY9-002`，并在用例里写明"编号必须全局唯一"的原因。
-- **偏差 3（必须改）**：草稿的锚点查询 `select(BudgetEntry).where(BudgetEntry.quota_no == "A")` 会 `MultipleResultsFound` —— `quota_no="A"` 在本文件内被 3 条既有用例使用，同一个临时库不隔离。已补 `agent_session_id == sess.id` 限定。
+- **偏差 3（必须改）**：草稿的锚点查询 `select(BudgetEntry).where(BudgetEntry.quota_no == "A")` 会 `MultipleResultsFound` —— `quota_no="A"` 在本文件内被 **2 条**既有用例使用（`_budget_entries_normalises` / `_empty_rows_clears`；跨文件还有别的用例也用 `A`），同一个临时库不隔离。已补 `agent_session_id == sess.id` 限定。
 - **偏差 4**：测试复用文件既有的 `_seed_session(db, name)` helper（`test_preview_rows_api.py:18`），不按草稿手写 `AgentSession(...)`。
 - **偏差 5（照办 Task 6 的硬约束）**：**未保留**草稿示例里的 `row.sort_order = item["sort_order"]` —— Task 6 之后 `_bulk_upsert_sheet` 按列表位置重写 `sort_order`，该赋值是 no-op；"顺序即落行"改由注释承载。
 - **偏差 6（核实结果）**：`_NEW_ROW_KEY` **不在** `preview_rows.py`（Task 5 那一层的 `new_key` 是参数、默认 `None`），故按草稿在 `agent.py` 模块级定义，并在注释里说明"占位值是调用方的约定"。接口清单里"`_NEW_ROW_KEY` 由 Task 7 定义"与代码一致，无需改动清单。
 - **偏差 7**：函数名沿用草稿的 `_make_new_budget_entry`，**未**采用接口清单里 `_make_new_row` 这个名字 —— 那是 Task 9 的改名项，本 Task 不做。
 - **偏差 8（无实际偏差，仅记录）**：`BUDGET_TYPE_BY_SHEET` 与两个 workbook 相关符号都按**文件内既有写法**在函数内 import（`app.services.preview_edit` / `app.services.budget_workbook` / `app.services.xlsx_to_univer`），未新增模块级重复定义；`Optional` 是本文件首次使用，已在模块顶补 `from typing import Optional`。
+- ⚠️ **`op` 没有白名单守卫 ⇒ `delete` / `move` 事实上已经可用**（**spec 审查用隔离探针实测**：`op="delete"` 返回成功、并**真的从库里删掉了行**）。
+  **这不是执行者越界** —— 计划 Step 3 的骨架本身就没有 op 守卫，执行者是照抄并如实登记的。
+  ⇒ **Task 8 的性质因此改变：不是"从零实现 delete/move"，而是"给已经生效的路径补测试 + 定契约"**（分段边界、跨段语义）。**在此之前 delete/move 没有任何测试保护。**
 - **未验证项**：
-  - `delete` / `move` 与 `表四主材` / `表四设备` / `集成工作量细表` 的 insert 路径。草稿的分支结构会让这些请求流过 `plan_row_op` 并落到 `_bulk_upsert_sheet`（未加额外守卫，与本 Task"只做表三甲/三丙 insert"的范围一致）—— **留 Task 8/9 覆盖**。
+  - `表四主材` / `表四设备` / `集成工作量细表` 的 insert → 400 `insert_not_supported_yet`（spec 审查已实测通过）；但这三张表上的 **delete / move** 未测 —— 留 Task 9。
   - 经 FastAPI 路由层的端到端行为（HTTP 状态码、依赖注入、401/404 分支）：本 Task 用例直接调 `preview_row_op(...)`（与草稿一致），**未起 `TestClient`**。
   - `detail={"rejected": [...]}` 的 400 响应体形状只由代码确定，**无用例钉住**（`quota_not_found` / `missing_quota_no` / `unknown_sheet` / `insert_not_supported_yet` 四个拒绝路径均未测，属 Task 10 的拒绝路径范围）。
   - 📌 **Task 6 登记的跨 Task 待办仍未核销**：`budget_entries.bulk_upsert` 在**空载荷**下是否按 `budget_type` 过滤（"表三甲空保存"会不会连表三丙一起清）。本 Task 的调用恒为非空载荷 ⇒ 仍区分不出，**留给后续 Task 明确语义**。

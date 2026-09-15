@@ -1100,8 +1100,9 @@ async def preview_row_op(
     ordered: list = []
     for item in planned:
         if item["id"] == _NEW_ROW_KEY:
-            # 构造**未保存的 ORM 实例**（不是 SimpleNamespace）：_detach 要把它移出
-            # identity map，而 expunge 要求参数是映射实例、否则抛 UnmappedInstanceError。
+            # 必须是**未保存的 ORM 实例**（不能用 SimpleNamespace）：_detach 会对它调
+            # db.expunge()，那要求参数是映射实例；而 expunge 对"未落库 / 已 detach"
+            # 的实例会抛 InvalidRequestError —— 由 _detach 里的 `if r in db` 守卫挡掉。
             row = _make_new_budget_entry(session.id, budget_type, new_fields)
         else:
             row = by_id[item["id"]]
