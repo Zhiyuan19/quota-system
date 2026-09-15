@@ -333,6 +333,7 @@ git commit -m "feat(model): budget_entries 新增 sort_order 字段与迁移回�
 **Files:**
 - Modify: `backend/app/services/budget_workbook.py:59`（工作簿落行顺序）
 - Modify: `backend/app/api/budget_entries.py:249`（`GET /by-session/{id}` —— **结构化编辑器在用，必须一起改**，见 Step 3b）
+- Modify: `backend/app/api/agent.py:710`（`_preview_rows_by_sheet` 的 budget_entries 读序 —— **同一部署单元内的第三个 reader，必须一起改**：它的 docstring 明写"插入顺序＝查询顺序，且与 `build_budget_workbook` 的读取顺序一致"，否则 `/preview/save` 重建后坐标漂移。原计划把它排到 Task 6，那样 Task 2 与 Task 3 这个部署单元内契约就已违反，故提前到本 Task）
 - Test: `backend/tests/test_budget_entry_sort_order.py`（追加）
 
 - [ ] **Step 1: 写失败测试**
@@ -412,9 +413,9 @@ Expected: FAIL —— 首行是「第一条」（现在按 id 排）
 
 > 键里带 `agent_session_id` 是为了让顺序在**跨 session 查询**下也成立：`sort_order` 只在 `(session, budget_type)` 内有意义，不按 session 先分组的话，同一 `budget_type` 下两个 session 的行会按 `sort_order` 交错。
 > **注意口径**：读 `budget_entries` 的地方**并非全都按 session 过滤** —— `app/services/budget.py:160` 是按 `project_id` 读的（Project 路径，且不排序），`app/agent/hermes/tools/quota/quota_budget_edit.py:23-26` 是该 session 内 `order_by(id)`。
-> 本 Task 只改上面这两处（预览/编辑链路）；Project 路径与 hermes 路径**不在本计划范围**（hermes 是 vendored 框架，见 Task 3 Step 5 的规则）。
+> 本 Task 只改上面这三处（预览/编辑链路，含 `agent.py:710` 的 `_preview_rows_by_sheet`）；Project 路径与 hermes 路径**不在本计划范围**（hermes 是 vendored 框架，见 Task 3 Step 5 的规则）。
 
-**3c. 在 Step 1 的测试里加一条断言**（不新增测试函数，故不影响计数）：确认端点返回顺序也由 `sort_order` 决定 —— 用与 3a 相同的构造数据（`sort_order` 与 `id` 相反），按 `GET /by-session/{id}` 的查询条件查出列表，断言首条是 `sort_order=1` 那条。**若你判断直接调用端点函数成本高，就断言与 3b 等价的查询语句的结果**，并在汇报里说明用了哪种方式。
+**3c. 在 Step 1 的测试里加一条断言**（不新增测试函数，故不影响计数）：确认端点返回顺序也由 `sort_order` 决定 —— 用与 3a 相同的构造数据（`sort_order` 与 `id` 相反），断言首条是 `sort_order=1` 那条。**必须调用真实端点函数** `app.api.budget_entries.list_entries`（`monkeypatch.setattr` 掉 `_verify_session` 绕过鉴权，`user` 传鸭子类型替身），**不要照抄端点里的 `order_by` 字面量** —— 那是恒真断言：把端点读序回退成 `order_by(BudgetEntry.id)`，照抄版依然通过，对端点零回归保护。
 
 - [ ] **Step 4: 运行确认通过**
 
@@ -1101,7 +1102,7 @@ git commit -m "feat(service): preview_rows 行操作纯逻辑层 (插入/删除/
 ## Task 6: 让既有「读 / 写」路径与 `sort_order` 对齐
 
 **Files:**
-- Modify: `backend/app/api/agent.py:707-711`（`_preview_rows_by_sheet` 的 budget_entries 读序）
+- Verify: `backend/app/api/agent.py:707-714`（`_preview_rows_by_sheet` 的 budget_entries 读序 —— **已在 Task 2 完成**，本 Task 只需复核它仍是四元组，见 Step 3）
 - Modify: `backend/app/api/agent.py:754-833`（`_bulk_upsert_sheet` 四个分支的 `sort_order`）
 - Test: `backend/tests/test_preview_rows_api.py`（新建，先放本任务的用例）
 
@@ -1179,9 +1180,9 @@ cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytes
 ```
 Expected: FAIL —— `sort_order` 仍是 `[0, 0]`
 
-- [ ] **Step 3: 改 `_preview_rows_by_sheet` 的 budget_entries 读序**
+- [ ] **Step 3: 复核 `_preview_rows_by_sheet` 的 budget_entries 读序（**已在 Task 2 完成，本步只复核**）**
 
-`backend/app/api/agent.py:710`：
+`backend/app/api/agent.py:710` 已经改了（在 Task 2 的修复提交里，与 `budget_workbook.py:59` 同批）：现在就是
 
 ```python
         .order_by(BudgetEntry.agent_session_id,
@@ -1189,6 +1190,8 @@ Expected: FAIL —— `sort_order` 仍是 `[0, 0]`
                   BudgetEntry.sort_order,
                   BudgetEntry.id)
 ```
+
+> 本步**不要重复改**：原计划把这一处排到 Task 6，但它是 `/preview/save` 重建时的读序来源，与 `build_budget_workbook` 是同一个契约 —— 留在 Task 6 会让 Task 2 与 Task 3 这个部署单元内契约已经被违反（`_preview_rows_by_sheet` 的 docstring 即要求两处顺序对齐，否则坐标漂移）。故提前到 Task 2。
 
 > 键里带 `agent_session_id` 是为了让顺序在**跨 session 查询**下也成立：`sort_order` 只在 `(session, budget_type)` 内有意义，不按 session 先分组的话，同一 `budget_type` 下两个 session 的行会按 `sort_order` 交错。
 
@@ -2310,7 +2313,7 @@ G7 E2E 入库 | **不在本计划**（前端，计划 2） |
 §10.1 测试策略第 1/2/3/4/5/6/7/8/9/11 项 | Task 1/3/4/7/8/9/9/10/6（第 9 项坐标一致性由 Task 6 的对齐测试 + Task 10 Step 6 覆盖） |
 
 **发现的缺口（已在本计划内补上）**：
-- spec §5.3 只说"其余三张表无需 schema 变更"，**漏了"读/写路径必须与 sort_order 对齐"** —— 若不对齐，`/preview/save` 会把手工调过的顺序打乱。已在 **Task 6** 补上。
+- spec §5.3 只说"其余三张表无需 schema 变更"，**漏了"读/写路径必须与 sort_order 对齐"** —— 若不对齐，`/preview/save` 会把手工调过的顺序打乱。**读序**已在 **Task 2** 补上（含 `_preview_rows_by_sheet`），**写序**在 **Task 6 Step 4**。
 - **「新行拿到 0、排到最前」的窗口期**：模型的 `default=0` 让任何不显式写 `sort_order` 的插入路径都拿到 0，Task 2 切读序后这些路径新增的行会落到段首。已在 **Task 3 Step 5** 补上完整清点（`grep -rn "BudgetEntry(" app/`）、`create_entry`（`:318`）的修复，以及「**Task 2 与 Task 3 必须同批上线**」的部署单元约束；`app/agent/hermes/` 里的 `_add_budget` 是 vendored 框架，只记录风险、本计划不改。
 - spec §10.1 第 10 项（溢出不回归）**本计划未覆盖** —— 它需要"往大类五插一行"并验算小计公式，属**跨模块**验证，且 spec §13 已列为已知风险（该路径已在跑）。**留给计划 2 的端到端验收**，此处显式记录为未覆盖。
 

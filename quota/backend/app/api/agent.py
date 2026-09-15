@@ -707,7 +707,10 @@ async def _preview_rows_by_sheet(db: AsyncSession, session_id: int) -> dict[str,
     entries = (await db.execute(
         select(BudgetEntry)
         .where(BudgetEntry.agent_session_id == session_id)
-        .order_by(BudgetEntry.budget_type, BudgetEntry.id)
+        .order_by(BudgetEntry.agent_session_id,
+                  BudgetEntry.budget_type,
+                  BudgetEntry.sort_order,
+                  BudgetEntry.id)
     )).scalars().all()
     mats = (await db.execute(
         select(BudgetMaterialEntry)

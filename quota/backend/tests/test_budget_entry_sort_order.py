@@ -150,13 +150,12 @@ async def _legacy_migrate_once(tmp_path, monkeypatch):
     await new_engine.dispose()
 
 
-def test_read_order_follows_sort_order():
+def test_read_order_follows_sort_order(monkeypatch):
     """sort_order 与 id 相反时，落行顺序必须跟 sort_order 走。"""
-    asyncio.run(_read_order_follows_sort_order())
+    asyncio.run(_read_order_follows_sort_order(monkeypatch))
 
 
-async def _read_order_follows_sort_order():
-    from sqlalchemy import select
+async def _read_order_follows_sort_order(monkeypatch):
     from app.agent.models import AgentSession
     from app.database import async_session, init_db
     from app.models import BudgetEntry
@@ -188,15 +187,17 @@ async def _read_order_follows_sort_order():
 
         # ── 同一条断言也要覆盖 GET /by-session/{id}（Task 2 Step 3b）──
         # 结构化编辑器按该端点返回数组的原序渲染；它与工作簿顺序必须一致。
-        # 若直接调用端点函数成本高，就用与该端点等价的查询语句（下面这行即等价写法），
-        # 并在汇报里说明你用了哪种方式。
-        listed = (await db.execute(
-            select(BudgetEntry)
-            .where(BudgetEntry.agent_session_id == sess.id)
-            .order_by(BudgetEntry.agent_session_id,
-                      BudgetEntry.budget_type,
-                      BudgetEntry.sort_order,
-                      BudgetEntry.id)
-        )).scalars().all()
+        # 必须调用**真实端点**：照抄端点里的 order_by 字面量等于自证，是恒真断言 ——
+        # 把端点读序回退成 order_by(BudgetEntry.id)，照抄版依然通过，抓不到回归。
+        from app.api import budget_entries
+
+        async def _noop_verify_session(session_id, user_id, db_):
+            return user_id
+
+        monkeypatch.setattr(budget_entries, "_verify_session", _noop_verify_session)
+        # user 参数由 Depends(get_current_user) 注入；_verify_session 已置空，
+        # 传鸭子类型替身即可（端点只读 user.id，且只传给 _verify_session）。
+        user = type("U", (), {"id": 1})()
+        listed = await budget_entries.list_entries(sess.id, None, user, db)
         assert [r.quota_name for r in listed] == ["第二条", "第一条"], \
             "GET /by-session 的顺序必须与工作簿一致"
