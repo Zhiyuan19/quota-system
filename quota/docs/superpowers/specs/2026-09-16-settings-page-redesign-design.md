@@ -226,7 +226,7 @@ export function parseProvider(provider)
 
 ### 6.2 类名约定
 
-页面内所有类名以 `settings-page` 开头（BEM 风格的 `settings-page__x`），**不出现裸的 antd 类名选择器**，保证样式不外泄。
+页面内所有类名以 `settings-page` 开头（BEM 风格的 `settings-page__x`）。选择器的**最左侧复合选择器**必须是 `.settings-page*` —— 允许 `.settings-page__notice .anticon` 这类作用域化的 antd 后代写法，但**不允许**以 antd 类名打头的选择器，以此保证样式不外泄。
 
 ### 6.3 「配置说明」文案
 

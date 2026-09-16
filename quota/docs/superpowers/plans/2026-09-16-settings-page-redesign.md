@@ -449,9 +449,19 @@ git commit -m "feat(web): 新增 providerMeta 纯函数（description 拆摘要 
 .settings-page__chip--fail {
   max-width: 280px;
   overflow: hidden;
-  text-overflow: ellipsis;
   background: #fff2f0;
   color: #cf1322;
+}
+/* 单行省略号必须由**子元素**承担：.settings-page__chip 是 inline-flex，
+   文本会成为匿名 flex 项（overflow 仍为 visible、min-width:auto 不收缩到
+   min-content 以下），省略号没有绘制位置 —— 直接写在容器上只会硬裁切。 */
+.settings-page__chip .anticon {
+  flex: none;
+}
+.settings-page__chip--fail > .settings-page__chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .settings-page__chip--tag {
   background: #f0f5ff;
@@ -508,6 +518,15 @@ git commit -m "feat(web): 新增 providerMeta 纯函数（description 拆摘要 
 .settings-page__provider-item--selected {
   background: #f0f7ff;
   border-color: #cfe3f7;
+}
+/* 选中项悬停时**保持**高亮：:hover 的特异性 (0,2,0) 高于 --selected (0,1,0)，
+   不写这条会让"正在编辑"的高亮在指针移上去的一刻消失（D6/§5.3 的语义就丢了）。 */
+.settings-page__provider-item--selected:hover {
+  background: #e8f2fd;
+}
+.settings-page__provider-item:focus-visible {
+  outline: 2px solid rgba(47, 111, 178, 0.4);
+  outline-offset: 1px;
 }
 .settings-page__provider-item--saved::before {
   content: '';
@@ -908,7 +927,7 @@ const SettingsPage = () => {
                       <Tooltip title={testResult.message}>
                         <span className="settings-page__chip settings-page__chip--fail">
                           <CloseCircleOutlined />
-                          {testResult.message}
+                          <span className="settings-page__chip-text">{testResult.message}</span>
                         </span>
                       </Tooltip>
                     )
@@ -1170,6 +1189,14 @@ def test_clicking_side_provider_syncs_form(page, frontend_url, providers, active
         )
     assert page.locator(f'[data-provider-id="{target_id}"] .settings-page__chip--current').count() == 0
 
+    # 选中项被 hover 时不能丢掉高亮（:hover 的特异性 (0,2,0) 高于 --selected (0,1,0)，
+    # 不显式兜住就会在指针移上去的一刻把"正在编辑"的高亮抹掉）
+    item = page.locator(f'[data-provider-id="{target_id}"]')
+    item.hover()
+    page.wait_for_timeout(300)  # 等 0.2s 过渡结束
+    bg = item.evaluate("el => getComputedStyle(el).backgroundColor")
+    assert bg != "rgb(247, 250, 253)", f"悬停时选中高亮被 :hover 覆盖（实际 {bg}）"
+
 
 def test_failed_test_result_cleared_by_edit(page, frontend_url):
     """T3：制造失败结果 ⇒ 改动表单后 chip 消失。"""
@@ -1179,6 +1206,18 @@ def test_failed_test_result_cleared_by_edit(page, frontend_url):
     page.get_by_label("Base URL", exact=True).fill("http://127.0.0.1:9/v1")
     page.get_by_role("button", name=TEST_BUTTON).click()
     page.wait_for_selector(".settings-page__chip--fail", timeout=30000)
+
+    # 单行省略号必须落在**子元素**上并真正生效：容器是 inline-flex，
+    # 把 text-overflow 写在容器上不会生效（只会硬裁切）。这三个是必要前提。
+    text_el = page.locator(".settings-page__chip--fail > .settings-page__chip-text")
+    assert text_el.count() == 1, "失败 chip 的文案必须包在 .settings-page__chip-text 里"
+    cs = text_el.evaluate(
+        "el => { const s = getComputedStyle(el);"
+        " return { tf: s.textOverflow, ov: s.overflowX, mw: s.minWidth }; }"
+    )
+    assert cs["tf"] == "ellipsis", cs
+    assert cs["ov"] == "hidden", cs
+    assert cs["mw"] == "0px", cs
 
     # 改任意字段 ⇒ 结果 chip 被清除
     page.get_by_label("模型", exact=True).fill("settings-e2e-temp-model")
