@@ -270,17 +270,18 @@ export function parseProvider(provider)
 
 1. **静态检查**：`npx eslint frontend/src/pages/SettingsPage.jsx frontend/src/lib/providerMeta.js` → 0 error（含 `react-hooks` 规则）
 2. **纯函数验证**：一次性 node 断言脚本，覆盖 §4.3 示例表的 10 个用例 + 反证（改坏 `parseProvider` 必须让用例失败）→ 验完**删除**脚本
-3. **交互验证**：一次性 Playwright 脚本（**不进仓库**，跑完删除），覆盖：
-   - a. 打开 `/settings`，右栏「当前激活」与 `GET /active` 一致
-   - b. 点右栏另一个 provider ⇒ 左栏下拉、Base URL、模型同步为该 provider 默认值；「当前」chip 仍在原 provider，高亮跟到新 provider（§5.3）
-   - c. 改任意表单字段 ⇒ 测试结果 chip 消失
-   - d. 「测试连接」用一个无效 key ⇒ 失败 chip 出现，hover 显示完整错误
-   - e. 「保存配置」⇒ toast 成功，「当前」chip 迁到新 provider，左栏 chip 文本更新
-   - f. 刷新页面 ⇒ 配置持久
-   - g. 视觉：卡片为实心白（无玻璃拟态、无入场动画）、无横向滚动条、视口 1000px 时右栏折到下方
-4. **视觉比对**：脚本产出 `/settings` 全页截图，与参考图并排人工比对
+3. **交互验证：入库 e2e 用例** `quota/e2e/test_settings_page.py`，复用既有隔离基建（`quota/e2e/conftest.py`）
+   - 隔离后端跑在**副本库**上（`conftest.py:80-110`）⇒「保存配置」只写副本，**真实库零写入**。这消除了本方案唯一的写数据风险，也让用例可以入库而不必"跑完即删"
+   - 登录态由 `token` fixture 直接签 JWT（`username=GPDI`）经 `add_init_script` 注入 localStorage，**不需要密码**（`conftest.py:67-77,148-166`）
+4. **视觉比对**：e2e 用例产出 `/tmp/settings-page.png` 全页截图，与参考图并排人工比对
 
-🔴 **手测风险提示**：「保存配置」会**真实改写** `user_llm_configs` 表里当前账号的激活配置。安全做法：先 `GET /settings/llm/active` 记录原值，测完手工恢复。
+| 用例 | 断言重点 |
+|---|---|
+| T1 加载与当前激活 | 右栏「当前激活」三行值 == `GET /api/settings/llm/active` 真值 |
+| T2 右栏点击切换 | 左栏 Select 显示该 provider 名；Base URL / 模型 == 其默认值；「当前」chip 仍在原 provider；被点项带选中类（§5.3） |
+| T3 失败结果被编辑清除 | 制造失败 chip（无效 base_url + 掩码 key）⇒ 改 `model` ⇒ chip 消失 |
+| T4 保存 + 刷新持久化 | 切 `ollama`（无需 key ⇒ 避开 §7 的 400）保存 ⇒「当前」chip 迁移；reload 后仍生效 |
+| T5 视觉回归 | 卡片 `background-color` 为不透明白 + `backdrop-filter: none`（证明 D2 生效）、无横向滚动条、1000px 视口下折为单列 |
 
 ---
 
