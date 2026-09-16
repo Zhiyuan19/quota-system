@@ -879,6 +879,17 @@ def workbook_to_univer_snapshot(
         )
         sheet_order.append(sheet_id)
 
+    # 🔧 模板坏冻结修正（不能改模板本身：tests/test_write_table_4_material.py 有 md5 守护）。
+    # 预算模板.xlsx 的「表四主材」冻结窗格被误设为 C104（ySplit=103）：冻结区吞掉整个
+    # 数据区，Univer 渲染出的这张表没有滚动条、无法滚动。该表表头到第 8 行（第 9 行起
+    # 才是数据段），按「表四设备 = B12（冻结其全部表头 + A 列）」的同款意图修正为 C9
+    # （冻结 1–8 行 + A/B 两列）。加 ySplit>8 的条件是为了不动将来有人修复模板后的正确值。
+    material_sheet = next((s for s in sheets.values() if s.get("name") == "表四主材"), None)
+    if material_sheet and material_sheet.get("freeze", {}).get("ySplit", 0) > 8:
+        material_sheet["freeze"] = {
+            "xSplit": 2, "ySplit": 8, "startRow": 8, "startColumn": 2,
+        }
+
     # 只为**实际被某个公式引用**的 link 追加合成的外部缓存表（隐藏）：Univer 不读外部链接，
     # 只能把缓存值搬进来；未被引用的候选 link 不产出表（避免冗余的重复 payload）。
     # 某个 link 被引用但缓存缺失 → 合成一张空表（Univer 算不出结果，但不会崩）。

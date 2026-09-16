@@ -368,3 +368,20 @@ def test_real_template_param_sheet_header_font_is_songti():
     cell = by_name["参数表"]["cellData"][0][1]      # openpyxl B1 → 0 基 (0,1)
     assert cell["v"] == "基本情况"
     assert snap["styles"][cell["s"]]["ff"] == "宋体"
+
+
+def test_real_template_material_sheet_bad_freeze_is_sanitized():
+    """模板「表四主材」的冻结窗格在 xlsx 里被误设为 C104（ySplit=103）：
+    冻结区吞掉整个数据区，Univer 里这张表没有滚动条、无法滚动（用户实测）。
+    模板文件有 md5 守护不能改，转换器须把它修正为 C9（表头 1–8 行 + A/B 列）。
+    """
+    wb = load_workbook(str(get_template_path()), data_only=False)
+    # 原始 xlsx 里确实是坏值 C104（若模板将来有人修好，这条前置断言会提醒同步调整修正逻辑）
+    assert wb["表四主材"].freeze_panes == "C104"
+    snap = workbook_to_univer_snapshot(wb)
+    wb.close()
+    by_name = {snap["sheets"][s]["name"]: snap["sheets"][s] for s in snap["sheetOrder"]}
+    material = by_name["表四主材"]
+    assert material["freeze"] == {"xSplit": 2, "ySplit": 8, "startRow": 8, "startColumn": 2}
+    # 其它表的冻结不受影响（表四设备自带合法的 B12）
+    assert by_name["表四设备"]["freeze"]["ySplit"] == 11
