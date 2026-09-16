@@ -35,8 +35,8 @@ export function parseProvider(provider) {
   }
 
   let summary = description.replace(BRACKET_RE, ' ').replace(/\s+/g, ' ').trim();
-  // 整句都被括号占据时，摘要可能只剩分隔符（如 "·"）——视为无摘要
-  if (!/[\p{L}\p{N}]/u.test(summary)) summary = '';
+  // 括号被摘除后可能留下悬空的分隔符（"A (甲) · (乙)" → "A ·"），去掉首尾的
+  summary = summary.replace(/^[\s·、,，/|-]+/, '').replace(/[\s·、，/|-]+$/, '').trim();
 
   return { summary: summary || fallback, tags };
 }
