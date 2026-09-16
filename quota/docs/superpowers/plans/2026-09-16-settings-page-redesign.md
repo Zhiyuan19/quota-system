@@ -199,8 +199,25 @@ Expected: FAIL —— `Cannot find module '/home/clawhelper/telechat-latest/quot
  * 而不是原文：否则标签会成为摘要的子串，同一句话在界面上出现两遍。
  */
 
-/** 半角 () 与全角（）括号及其内容 */
+/**
+ * 半角 () 与全角（）括号及其内容。
+ *
+ * ⚠️ 只用于 `matchAll` / `replace`，**切勿**对这个共享实例调用 `.test()` / `.exec()`：
+ * 带 `g` 的正则会保留 `lastIndex`，而 `matchAll` 会读取它，导致后续匹配从脏索引开始、
+ * 静默漏掉前面的标签（eslint 与 e2e 都抓不到）。
+ *
+ * 不做括号配对解析：`"A (B (C))"` 会得到 `tags: ["B (C"]`。嵌套括号属非目标。
+ */
 const BRACKET_RE = /[（(]([^）)]*)[）)]/g;
+
+/**
+ * 括号被摘除后，摘要首尾可能残留的分隔符集合（权威定义见设计 §4.3 规则 2）。
+ *
+ * 首尾各写一份字面量而不是拼一个 `new RegExp`：两个字符类相邻，便于逐字符对照。
+ * 修改时必须**两处同时改** —— 这里曾经漏掉过半角的 `,`。
+ */
+const EDGE_LEADING_RE = /^[\s·、,，/|-]+/;
+const EDGE_TRAILING_RE = /[\s·、，/|-]+$/;
 
 /**
  * @param {{ name?: string, description?: string, default_model?: string }|undefined} provider
@@ -223,9 +240,14 @@ export function parseProvider(provider) {
     if (tag) tags.push(tag);
   }
 
-  let summary = description.replace(BRACKET_RE, ' ').replace(/\s+/g, ' ').trim();
-  // 括号被摘除后可能留下悬空的分隔符（"A (甲) · (乙)" → "A ·"），去掉首尾的
-  summary = summary.replace(/^[\s·、,，/|-]+/, '').replace(/[\s·、，/|-]+$/, '').trim();
+  // "A (甲) · (乙)" → "A ·" → 把悬空的分隔符也去掉 → "A"
+  const summary = description
+    .replace(BRACKET_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(EDGE_LEADING_RE, '')
+    .replace(EDGE_TRAILING_RE, '')
+    .trim();
 
   return { summary: summary || fallback, tags };
 }
@@ -1076,6 +1098,8 @@ import pytest
 
 TEST_BUTTON = re.compile(r"测\s*试\s*连\s*接")
 SAVE_BUTTON = re.compile(r"保\s*存\s*配\s*置")
+#: 后端 description 里的括号段（与前端 providerMeta 的 BRACKET_RE 同口径）
+DESC_BRACKET_RE = re.compile(r"[（(]([^）)]*)[）)]")
 
 
 def open_settings(page, frontend_url):
@@ -1224,6 +1248,34 @@ def test_cards_opaque_no_glass_no_h_scroll_and_stacks(page, frontend_url):
     # 留档截图，供与参考图人工比对
     page.set_viewport_size({"width": 1700, "height": 1000})
     page.screenshot(path="/tmp/settings-page.png", full_page=True)
+
+
+def test_provider_meta_invariants(page, frontend_url, providers):
+    """T6 / D5 的持久保护：标签口径与 description 括号内容一致，且摘要不含标签。
+
+    这是 `providerMeta.parseProvider` 唯一的长期回归保护 —— 它的临时 node 用例按计划
+    不入库（项目前端无测试框架）。把实现改成"直接用原文当摘要"时本用例必须变红
+    （同一改法在临时用例上会让 11 条 FAILED）。
+    """
+    open_settings(page, frontend_url)
+    for p in providers:
+        item = page.locator(f'[data-provider-id="{p["id"]}"]')
+
+        got = [t.strip() for t in item.locator(".settings-page__chip--tag").all_inner_texts()]
+        expected = [
+            t.strip()
+            for t in DESC_BRACKET_RE.findall(p.get("description") or "")
+            if t.strip()
+        ]
+        assert got == expected, f'{p["id"]}: 标签应为 {expected}，实际 {got}'
+
+        summary_el = item.locator(".settings-page__provider-summary")
+        if summary_el.count():
+            text = summary_el.inner_text().strip()
+            for tag in got:
+                assert tag not in text, (
+                    f'{p["id"]}: 摘要 "{text}" 含标签 "{tag}" ⇒ D5 回归（同一句话渲染两遍）'
+                )
 ```
 
 - [ ] **Step 2: 跑用例，确认全绿**
@@ -1232,16 +1284,30 @@ Run:
 ```bash
 cd /home/clawhelper/telechat-latest/quota/e2e && python3 -m pytest test_settings_page.py -v
 ```
-Expected: `5 passed`（首次启动隔离前后端会慢一些）
+Expected: `6 passed`（首次启动隔离前后端会慢一些）
 
 - [ ] **Step 3: 反证（必须做）**
+
+**反证 A —— 表单变更清除测试结果**
 
 把 `SettingsPage.jsx` 里的 `onValuesChange={() => setTestResult(null)}` 临时删掉，重跑：
 
 Run: `python3 -m pytest test_settings_page.py::test_failed_test_result_cleared_by_edit -v`
 Expected: **FAILED**（chip 没有被清除）
 
-确认失败后**还原**该行，再跑一次确认通过。
+**反证 B —— D5 持久保护真的咬得住（这条最重要）**
+
+把 `quota/frontend/src/lib/providerMeta.js` 里 summary 的计算改成 `const summary = description;`（即"直接用原文当摘要"），重跑：
+
+Run: `python3 -m pytest test_settings_page.py::test_provider_meta_invariants -v`
+Expected: **FAILED**（摘要里出现了标签）
+
+⚠️ 这条必须真做。`test_provider_meta_invariants` 是 `parseProvider` **唯一**的长期回归保护（它的临时 node 用例不入库）；如果连它都咬不住，这个模块就没有任何回归网了。
+
+**还原两条改动**，再跑全量确认通过：
+
+Run: `python3 -m pytest test_settings_page.py -v`
+Expected: `6 passed`
 
 - [ ] **Step 4: 确认真实库零写入**
 
@@ -1266,7 +1332,7 @@ Expected: 无输出。
 
 - [ ] **Step 7: 同步 `quota/e2e/README.md`**
 
-读一遍 `quota/e2e/README.md`：如果里面有 e2e 用例文件的清单，把 `test_settings_page.py`（5 条：当前激活 / 点击联动 / 结果清除 / 保存持久化 / 视觉回归）补进去，格式照抄既有条目。若 README 没有文件清单，跳过本步并在执行记录里写明"README 无文件清单，未改"。
+读一遍 `quota/e2e/README.md`：如果里面有 e2e 用例文件的清单，把 `test_settings_page.py`（6 条：当前激活 / 点击联动 / 结果清除 / 保存持久化 / 视觉回归 / D5 元信息不变式）补进去，格式照抄既有条目。若 README 没有文件清单，跳过本步并在执行记录里写明"README 无文件清单，未改"。
 
 - [ ] **Step 8: 在 spec 末尾追加执行记录**
 
@@ -1287,7 +1353,7 @@ Expected: 无输出。
 ```bash
 cd /home/clawhelper/telechat-latest
 git add quota/e2e/test_settings_page.py quota/e2e/README.md quota/docs/superpowers/specs/2026-09-16-settings-page-redesign-design.md
-git commit -m "test(e2e): 设置页用例入库（5 条：当前激活/点击联动/结果清除/保存持久化/视觉回归）; docs(spec): 执行记录"
+git commit -m "test(e2e): 设置页用例入库（6 条：当前激活/点击联动/结果清除/保存持久化/视觉回归/D5 元信息不变式）; docs(spec): 执行记录"
 ```
 
 提交后用 `git show --stat HEAD` 确认**只有这 3 个文件**，`quota/data/quota.db` 不在其中。
@@ -1298,7 +1364,7 @@ git commit -m "test(e2e): 设置页用例入库（5 条：当前激活/点击联
 
 - [ ] `parseProvider` 有临时用例覆盖并通过反证（脚本已删除）
 - [ ] `SettingsPage.jsx` 重写完成；`npx eslint` 对两个前端文件均 0 error
-- [ ] `quota/e2e/test_settings_page.py` 5 用例全过，且 T3 通过反证
+- [ ] `quota/e2e/test_settings_page.py` 6 用例全过，且 **T3 与 T6 都通过反证**
 - [ ] `quota/data/quota.db` 的 md5 全程未变
 - [ ] 每个 Task 各自成一次提交；`git status --porcelain` 中除 `quota/data/quota.db` 外无未提交改动
 - [ ] spec 第 11 节执行记录已填写（无占位符）

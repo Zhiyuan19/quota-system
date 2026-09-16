@@ -122,10 +122,14 @@ export function parseProvider(provider)
 规则：
 
 1. 用 `/[（(]([^）)]*)[）)]/g` 抽取**所有**括号内容（半角 `()` 与全角 `（）` 都吃）→ `tags`；逐项 `trim`，丢弃空串
-2. `summary` = `description` 去掉上述匹配段后，把连续空白与残留的 `·、,/` 归一，再 `trim`
+2. `summary` = `description` 去掉上述匹配段后，把连续空白归一，**再去掉首尾残留的分隔符**，最后 `trim`
+   - 首尾残留是必须处理的一步：`"A (甲) · (乙)"` 只做空白归一会得到 `"A ·"`，悬空分隔符在界面上可见
+   - **权威分隔符集合**（实现里的字符类以此为准）：空白、`·`、`、`、`,`、`，`、`/`、`|`、`-`
+   - 不做括号配对解析：`"A (B (C))"` 会得到 `tags: ["B (C"]`。**嵌套括号属非目标**，不要当 bug 修
 3. `summary` 为空 ⇒ 回退 `default_model || name || ''`
 4. `description` 为空 / 非字符串 ⇒ `{ summary: default_model || name || '', tags: [] }`
 5. 纯函数：不修改入参，无副作用
+6. `BRACKET_RE` 是模块级带 `g` 的共享实例，**只允许**用 `matchAll` / `replace`。**不得**对它调 `.test()` / `.exec()` —— 那会留下非零 `lastIndex`，而 `matchAll` 会读取它，导致后续匹配静默漏掉前面的标签
 
 示例（用真实数据）：
 
@@ -282,6 +286,7 @@ export function parseProvider(provider)
 | T3 失败结果被编辑清除 | 制造失败 chip（无效 base_url + 掩码 key）⇒ 改 `model` ⇒ chip 消失 |
 | T4 保存 + 刷新持久化 | 切 `ollama`（无需 key ⇒ 避开 §7 的 400）保存 ⇒「当前」chip 迁移；reload 后仍生效 |
 | T5 视觉回归 | 卡片 `background-color` 为不透明白 + `backdrop-filter: none`（证明 D2 生效）、无横向滚动条、1000px 视口下折为单列 |
+| T6 元信息不变式 | **D5 的持久保护**：每个 provider 的标签集合 == `description` 括号内容，且摘要文本**不含**任何标签（防同一句话渲染两遍）。`parseProvider` 的临时 node 用例按 §1.3 不入库，因此 T6 是该纯函数**唯一**的长期回归网——反证时必须能看到它变红 |
 
 ---
 
