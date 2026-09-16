@@ -31,8 +31,10 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Spin, Alert, Button, Space, Typography, message } from 'antd';
+import { DownloadOutlined } from '@ant-design/icons';
 import { createUniverInstance, disposeUniver } from '../lib/univer/setup';
 import { getPreview, savePreview, rowOp } from '../lib/api/preview';
+import api from '../api';
 import PreviewRowToolbar from './PreviewRowToolbar';
 import QuotaPickerModal from './QuotaPickerModal';
 import WorkItemPickerModal from './WorkItemPickerModal';
@@ -624,6 +626,40 @@ const BudgetWorkbook = ({ sessionId }) => {
   };
 
   /**
+   * 下载预算表 xlsx（GET /agent/sessions/{id}/download，服务端从 DB 实时生成）。
+   *
+   * 这就是"另存为"的正确实现：Univer OSS 版没有导出能力（pro 的 exchange-client
+   * 需要商业 license，setup.js 刻意没注册），SheetJS 前端导出会丢公式/样式。
+   * ⚠️ 服务端只认 **已保存** 的数据 —— 有脏数据时必须先拦截（与行操作同一判据），
+   * 否则用户会把"不含自己未保存编辑"的文件当成最新版带走。
+   */
+  const handleDownload = async () => {
+    if (savingRef.current) return;
+    if (hasDirty) {
+      message.warning('有未保存的修改，请先保存或放弃后再下载');
+      return;
+    }
+    try {
+      const res = await api.get(`/agent/sessions/${sessionId}/download`, {
+        responseType: 'blob',
+        timeout: 120000,
+      });
+      // Content-Disposition: attachment; filename*=UTF-8''预算表.xlsx
+      const cd = res.headers?.['content-disposition'] || '';
+      const m = cd.match(/filename\*=UTF-8''([^;]+)/);
+      const name = m ? decodeURIComponent(m[1]) : '预算表.xlsx';
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      message.error(e?.response?.status === 404 ? '预算文件未找到，请先生成' : '下载失败，请稍后重试');
+    }
+  };
+
+  /**
    * 执行行操作：服务端整体重建 + 客户端整体替换（spec §12 D2）。
    *
    * `sheet` 在这里统一补上：操作条只发 `{op, record_id, direction}`（它不该知道表名），
@@ -732,6 +768,9 @@ const BudgetWorkbook = ({ sessionId }) => {
           </Button>
           <Button size="small" disabled={saving || dirtyCount === 0} onClick={handleDiscard}>
             放弃修改
+          </Button>
+          <Button size="small" icon={<DownloadOutlined />} disabled={saving} onClick={handleDownload}>
+            下载 xlsx
           </Button>
           <Text type="secondary" style={{ fontSize: 12 }}>
             灰色底纹为只读区域（公式列 / 序号列等），不可编辑
