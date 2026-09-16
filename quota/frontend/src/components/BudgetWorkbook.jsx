@@ -59,6 +59,13 @@ const colLetter = (col) => {
   return s;
 };
 
+/** 列字母 → 0 基列号（colLetter 的逆；只处理脏数据 key 里的列名，A-ZZ 足够） */
+const colIndexOf = (letters) => {
+  let n = 0;
+  for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+};
+
 /** 展开 IRange 为 0 基 (row, col) 列表 */
 const expandRange = (range) => {
   if (!range) return [];
@@ -452,6 +459,16 @@ const BudgetWorkbook = ({ sessionId }) => {
         setTimeout(() => { if (!cancelled) readSelection(); }, 0);
       };
 
+      /**
+       * 某格在服务端快照里的原值（cellData 没有 v 键视为空）。
+       */
+      const originalValueOf = (sheetName, row0, col0) => {
+        const sheetCfg = Object.values(snapshot.sheets || {})
+          .find((s) => s?.name === sheetName);
+        const cell = sheetCfg?.cellData?.[row0]?.[col0];
+        return cell && 'v' in cell ? cell.v : undefined;
+      };
+
       const handler = (record) => (event) => {
         const isMutation = event.id === MUT_SET_RANGE_VALUES;
         if (!record) {
@@ -497,9 +514,24 @@ const BudgetWorkbook = ({ sessionId }) => {
           ]);
         }
         if (!entries.length) return;
+        /**
+         * 落值时与**服务端快照的原值**比对：等于原值就从 dirty 剔除，否则记录。
+         *
+         * 不能只无脑 set：工具栏撤销/重做（univer.command.undo/redo，@univerjs/core
+         * index.js:18414-18415）**不派发 CommandExecuted**（实测事件序列里只有它的
+         * 逆写入 mutation），所以撤销会把"原值"当新改动记进 dirty——值已还原但脏
+         * 计数不减、还多存一笔待保存的原值，用户看就是"撤销没效果"。按原值比对后，
+         * 撤销（写回原值→剔除）、重做（写回新值→记录）、手改回原值三条路径自然正确。
+         */
         setDirty((prev) => {
           const next = new Map(prev);
-          for (const [key, change] of entries) next.set(key, change);
+          for (const [key, change] of entries) {
+            const orig = originalValueOf(change.sheet, change.row - 1, colIndexOf(change.col));
+            const same = change.value === orig
+              || (change.value == null && orig == null);
+            if (same) next.delete(key);
+            else next.set(key, change);
+          }
           return next;
         });
       };
