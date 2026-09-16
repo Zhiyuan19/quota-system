@@ -121,9 +121,19 @@
 .settings-page__chip--fail {
   max-width: 280px;
   overflow: hidden;
-  text-overflow: ellipsis;
   background: #fff2f0;
   color: #cf1322;
+}
+/* 单行省略号必须由**子元素**承担：.settings-page__chip 是 inline-flex，
+   文本会成为匿名 flex 项（overflow 仍为 visible、min-width:auto 不收缩到
+   min-content 以下），省略号没有绘制位置 —— 直接写在容器上只会硬裁切。 */
+.settings-page__chip .anticon {
+  flex: none;
+}
+.settings-page__chip--fail > .settings-page__chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .settings-page__chip--tag {
   background: #f0f5ff;
@@ -180,6 +190,15 @@
 .settings-page__provider-item--selected {
   background: #f0f7ff;
   border-color: #cfe3f7;
+}
+/* 选中项悬停时**保持**高亮：:hover 的特异性 (0,2,0) 高于 --selected (0,1,0)，
+   不写这条会让"正在编辑"的高亮在指针移上去的一刻消失（D6/§5.3 的语义就丢了）。 */
+.settings-page__provider-item--selected:hover {
+  background: #e8f2fd;
+}
+.settings-page__provider-item:focus-visible {
+  outline: 2px solid rgba(47, 111, 178, 0.4);
+  outline-offset: 1px;
 }
 .settings-page__provider-item--saved::before {
   content: '';
