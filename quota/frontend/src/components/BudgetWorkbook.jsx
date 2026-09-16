@@ -34,7 +34,8 @@ import { Spin, Alert, Button, Space, Typography, message } from 'antd';
 import { createUniverInstance, disposeUniver } from '../lib/univer/setup';
 import { getPreview, savePreview, rowOp } from '../lib/api/preview';
 import PreviewRowToolbar from './PreviewRowToolbar';
-import { parseRowOpError } from '../lib/preview/rowOps';
+import QuotaPickerModal from './QuotaPickerModal';
+import { parseRowOpError, buildInsertPayload, QUOTA_SHEETS, rowEntryOf } from '../lib/preview/rowOps';
 
 const { Text } = Typography;
 
@@ -224,6 +225,8 @@ const BudgetWorkbook = ({ sessionId }) => {
   const [selection, setSelection] = useState({ sheetName: null, row: null });
   /** 表四主材的插入供货类型（默认甲供，spec §7.1） */
   const [supplyType, setSupplyType] = useState('甲供材料');
+  /** 「添加」对话框是否打开（表三甲/三丙的定额检索；Task 6 会复用给集成细表） */
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -629,6 +632,47 @@ const BudgetWorkbook = ({ sessionId }) => {
     }
   };
 
+  /** 当前选中行的 record_id（锚点）；没有选中数据行时为 null */
+  const anchorIdOf = (sheetName, row) => (
+    rowEntryOf(coordMap, sheetName, Number.isInteger(row) ? row - 1 : null)?.record_id ?? null
+  );
+
+  /**
+   * 「添加」入口：按活动表分流。
+   *   表三甲 / 表三丙        → 定额检索对话框（本 Task）
+   *   集成工作量细表          → 集成内容 + 属性对话框（Task 6）
+   *   表四主材 / 表四设备     → 直接提交（无检索；主材取供货类型，设备继承锚点大类）
+   */
+  const handleAdd = () => {
+    if (hasDirty) {
+      message.warning('有未保存的修改，请先保存或放弃');
+      return;
+    }
+    const sheet = selection.sheetName;
+    if (QUOTA_SHEETS.includes(sheet) || sheet === '集成工作量细表') {
+      setPickerOpen(true);
+      return;
+    }
+    const anchorId = anchorIdOf(sheet, selection.row);
+    if (sheet === '表四主材') {
+      handleRowOp(buildInsertPayload('表四主材', anchorId, { supply_type: supplyType }));
+      return;
+    }
+    if (sheet === '表四设备') {
+      handleRowOp(buildInsertPayload('表四设备', anchorId));
+    }
+  };
+
+  /** 对话框里选定后的提交（新行插在**打开对话框时**选中的那一行之后）。
+   *  ⚠️ 只有真的成功才关对话框 —— handleRowOp 返回 false（被拦截/失败）时保持打开，
+   *  让用户看到错误提示并重试，而不是"弹窗关了、库里没变、像自己取消了"。 */
+  const handlePickQuota = async (extra) => {
+    const sheet = selection.sheetName;
+    const anchorId = anchorIdOf(sheet, selection.row);
+    const ok = await handleRowOp(buildInsertPayload(sheet, anchorId, extra));
+    if (ok) setPickerOpen(false);
+  };
+
   const handleDiscard = () => {
     setDirty(new Map());
     setRenderKey((k) => k + 1);
@@ -667,8 +711,17 @@ const BudgetWorkbook = ({ sessionId }) => {
           supplyType={supplyType}
           onSupplyTypeChange={setSupplyType}
           onOp={handleRowOp}
-          onAdd={() => {}}
+          onAdd={handleAdd}
         />
+        {QUOTA_SHEETS.includes(selection.sheetName) && (
+          <QuotaPickerModal
+            open={pickerOpen}
+            budgetType={selection.sheetName === '表三丙' ? 'instrument' : 'construction'}
+            submitting={saving}
+            onCancel={() => setPickerOpen(false)}
+            onPick={handlePickQuota}
+          />
+        )}
       </div>
       <div style={{ position: 'relative', flex: 1, minHeight: 400 }}>
         {loading && (
