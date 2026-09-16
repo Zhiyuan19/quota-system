@@ -167,6 +167,11 @@ spec §8.1 要求"不是数据行则按钮禁用"，而 §6.2 用 `after_record_
 
 **这是一笔后端改动（`preview_row_op`）**，不在本前端计划的 Task 5–8 范围内 —— 需用户裁定：**现在补 D3 一致性**（推荐，能同时消掉"9 行消失"），还是**先按第 6 条提示收着**。
 
+✅ **用户裁定（2026-09-16）：不做 D3 统一，也不为预填行做任何挽留设计。** 原话要点："这个本来就只是之前测试用的案例，根本不用留什么预填行"。
+- ⇒ Task 6 的细表插入**照原设计**走 `after_record_id: null`（插到最前），**不加**"预填将转正"的提示；预填行消失就消失。
+- ⚠️ 一个如实记录的事实（**不改结论**）：预填并非只在 session 13 出现 —— 实测 session **1 / 10 / 11**（其他用户的会话）同样是"有已确认设备 + 细表 DB 0 行"，也会出现预填行。也就是说预填是**通用逻辑**而非本条测试数据独有；但按裁定，不为它做挽留/提示。
+- 连带影响：前端对"选中预填行"的现行为（删/移禁用 + 文案「该行是预填显示行（尚未落库），不能删除或调序」）**保持不变**——这与裁定一致（预填行本来就不该被当成正式行操作）。
+
 **决策 B —— 错误提示的展示形态。**
 按钮**真的 `disabled`**，同时把禁用原因用**常显的次要文字**写在操作条右侧（不用 Tooltip：E2E 要断言这段文案，常显文本最稳、也更容易被用户看到）。
 
@@ -2399,4 +2404,40 @@ spec 审查者认为 `rowEntryOf` "只认字符串键，Python 侧构造的字�
 ### 📌 本次新暴露的、**spec 未覆盖**的功能缺口（待用户裁定）
 
 **保存后选区不保留**：由于保存会整体重建，用户改完一格点保存后，选中行会跳回第 1 行（表头行）⇒ 操作条变禁用、要继续操作得重新选行。这不在 spec 范围内（spec 只要求"脏数据拦截"），但**是真实体验缺口**。修法需要"重建后回写原选区"，属独立小改进。
+
+## 落地记录 · Task 5（`63f0df7` → `2550766`）
+
+**状态**：DONE_WITH_CONCERNS → 两阶段审查（spec ✅ / 质量 Approved with minor issues）→ 修复后收口。
+
+**改动**：新建 `quota/frontend/src/components/QuotaPickerModal.jsx`（117 行）；`BudgetWorkbook.jsx` 接线（`anchorIdOf` / `handleAdd` 分流 / `handlePickQuota` / `onAdd={handleAdd}` / 挂载对话框）。
+
+### 🔴 质量审查抓到的真坑（I1，已修）：成功路径的状态残留 → **会重复插入同一条定额**
+
+`keyword / rows / picked` 三个 state 活在 `QuotaPickerModal` 组件本身，而该组件只要活动表 ∈ QUOTA_SHEETS 就**始终挂载** ⇒ `destroyOnHidden` 只销毁 Modal **子树**（Input/Table 的 DOM），**对这三个 state 完全不起作用**。真正的重置只有 `close()`，而 `close()` 只接在 `onCancel` 上：
+
+- 取消路径干净 ✅
+- **成功路径**是父组件直接 `setPickerOpen(false)`、**绕过 `close()`** ⇒ 插入成功后三个 state 全残留 ⇒ 下次打开同一张表：上次搜索结果还在、上一条定额仍被选中、OK 直接可点 ⇒ **点 OK 会再插一条同样的定额**。
+
+**修法**：重置挂到 **`open` 信号**上（`useEffect([open])`，`!open` 时清空），`close()` 退化为 `() => onCancel()`；**删掉 `destroyOnHidden`**（在此结构里是安慰剂）。修复后实测（隔离副本库 + 真实浏览器，18 条断言全过）：成功路径重开 → 搜索框空/列表空/无选中/确定 disabled；取消路径同样干净；重开后再次插入正常。
+
+> **教训（可迁移）**：`destroyOnHidden` 只销毁子树，**清不掉组件自身的 state**；"打开→填→提交"类对话框的重置必须挂在 `open` 信号上，且要同时覆盖"取消"与"成功"两种关闭方式。
+
+### 裁决：`hasDirty` 守卫从**所有** UI 路径不可达 —— 保留为防御性双保险
+
+Task 4 时只知道它从操作条不可达（按钮 disabled 吞 click）；Task 5 实测发现**对话框路径也不可达**：脏数据时「添加定额」按钮本身就被 `canInsert`（含 `!dirty`）禁用 ⇒ `handleAdd` 根本不会被调用。spec 复审裁决：**保留守卫、不要让按钮可点**——可见的拦截是"按钮禁用 + 原因文案"（持久且带解释），比一次性 warning 更强；让按钮可点属于行为回退。⇒ **Task 7/8 的 E2E 不得断言 warning toast，只能断言 disabled + 文案**。
+
+### 其它已修/已记
+
+- **搜索竞态**（M1）：连续搜索时慢的旧响应会覆盖新列表并弹「没有匹配」⇒ 加 `seqRef` 请求序号守卫（`finally` 也守卫，否则旧请求会把新请求的 loading 关掉）。
+- `(h.machines || [])` 冗余清理；`onOk` 加 `if (!picked) return;`。
+- `handlePickQuota` 依赖 **Modal 遮罩 + 焦点圈禁**保证"确定那一刻"与"打开那一刻"的选区一致 —— 已写进注释（防止将来有人加 `mask={false}`）。
+- ⚠️ **eslint 指令的落点教训**：`react-hooks/set-state-in-effect` 报在 **`setKeyword('')` 那一行**（不是 `useEffect` 行）——disable-next-line 必须**紧贴报错行**，放在 `useEffect` 上方会报 `Unused eslint-disable directive`。与 Task 3 的发现一致：该规则对"经函数间接调用 setState"不报、对 effect 内**直接**调用才报。
+
+### 留给 Task 6 的口子
+
+`handleAdd` 里「集成工作量细表 → `setPickerOpen(true)`」分支已就位，但对话框挂载条件是 `QUOTA_SHEETS.includes(...)` ⇒ **在细表上点「添加集成内容」目前没有反应**（不渲染任何对话框）。Task 6 必须接上，否则该按钮是个哑按钮。
+
+### 环境备注
+
+跑隔离后端若报缺 `aiosmtplib`：`pip install --user aiosmtplib`（系统 python3 用户 site，已装，未动仓库）。
 
