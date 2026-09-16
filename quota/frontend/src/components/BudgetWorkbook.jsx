@@ -665,7 +665,9 @@ const BudgetWorkbook = ({ sessionId }) => {
 
   /** 对话框里选定后的提交（新行插在**打开对话框时**选中的那一行之后）。
    *  ⚠️ 只有真的成功才关对话框 —— handleRowOp 返回 false（被拦截/失败）时保持打开，
-   *  让用户看到错误提示并重试，而不是"弹窗关了、库里没变、像自己取消了"。 */
+   *  让用户看到错误提示并重试，而不是"弹窗关了、库里没变、像自己取消了"。
+   *  依赖 Modal 的遮罩与焦点圈禁：对话框打开期间用户改不了网格选区，
+   *  故"确定那一刻"的 selection 与"打开那一刻"必然一致。 */
   const handlePickQuota = async (extra) => {
     const sheet = selection.sheetName;
     const anchorId = anchorIdOf(sheet, selection.row);
