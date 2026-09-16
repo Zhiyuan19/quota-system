@@ -148,6 +148,27 @@ test('入参为 undefined 不炸', () => {
   assert.deepEqual(parseProvider(undefined), { summary: '', tags: [] });
 });
 
+test('括号摘除后残留的分隔符要去掉', () => {
+  assert.deepEqual(
+    parseProvider({ name: 'X', description: 'A (甲) · (乙)', default_model: 'm' }),
+    { summary: 'A', tags: ['甲', '乙'] },
+  );
+});
+
+test('整句只剩分隔符 -> 回退', () => {
+  assert.deepEqual(
+    parseProvider({ name: 'X', description: '(甲) · (乙)', default_model: 'm' }),
+    { summary: 'm', tags: ['甲', '乙'] },
+  );
+});
+
+test('括号紧贴非空白字符时不应把两侧文本粘起来', () => {
+  assert.deepEqual(
+    parseProvider({ name: 'X', description: 'A(B)C', default_model: 'm' }),
+    { summary: 'A C', tags: ['B'] },
+  );
+});
+
 test('不修改入参', () => {
   const input = { name: 'X', description: 'A (B)', default_model: 'm' };
   const snapshot = JSON.stringify(input);
@@ -203,8 +224,8 @@ export function parseProvider(provider) {
   }
 
   let summary = description.replace(BRACKET_RE, ' ').replace(/\s+/g, ' ').trim();
-  // 整句都被括号占据时，摘要可能只剩分隔符（如 "·"）——视为无摘要
-  if (!/[\p{L}\p{N}]/u.test(summary)) summary = '';
+  // 括号被摘除后可能留下悬空的分隔符（"A (甲) · (乙)" → "A ·"），去掉首尾的
+  summary = summary.replace(/^[\s·、,，/|-]+/, '').replace(/[\s·、，/|-]+$/, '').trim();
 
   return { summary: summary || fallback, tags };
 }
@@ -213,7 +234,9 @@ export function parseProvider(provider) {
 - [ ] **Step 4: 运行脚本，确认全绿**
 
 Run: `node --test /tmp/verify_provider_meta.mjs`
-Expected: `pass 14` / `fail 0`
+Expected: `pass 20` / `fail 0`
+
+（计划初版这里写 `pass 14` 是数错了：8 条参数化 + 9 条独立用例 = 17，本版又补了 3 条 = 20。以实际输出为准。）
 
 - [ ] **Step 5: 反证（必须做，防止用例形同虚设）**
 
@@ -223,15 +246,23 @@ Expected: `pass 14` / `fail 0`
 cp /home/clawhelper/telechat-latest/quota/frontend/src/lib/providerMeta.js /tmp/providerMeta.bak
 ```
 
-然后把 `providerMeta.js` 里这两处改坏：
+然后把 summary 的计算改坏成**"直接用原文当摘要"**（正是本设计要避免的写法）——把这一段：
 
-1. `.replace(BRACKET_RE, ' ')` → `.replace(BRACKET_RE, '')`
-2. 删掉整行 `if (!/[\p{L}\p{N}]/u.test(summary)) summary = '';`
+```js
+  let summary = description.replace(BRACKET_RE, ' ').replace(/\s+/g, ' ').trim();
+  summary = summary.replace(/^[\s·、,，/|-]+/, '').replace(/[\s·、，/|-]+$/, '').trim();
+```
 
-（改完后 `summary` 的语义就等于"直接用原文当摘要"，也就是本设计明确要避免的写法。）
+改成一行：
+
+```js
+  const summary = description;
+```
 
 Run: `node --test /tmp/verify_provider_meta.mjs`
-Expected: **至少 1 条 FAILED**（否则说明断言根本没咬住实现，必须回头加断言）
+Expected: **8 条 FAILED**（所有带括号的用例）
+
+⚠️ **不要**用"把 `.replace(BRACKET_RE, ' ')` 的 `' '` 改成 `''`"来做反证：实测它在上述用例集上几乎语义等价（`trim()` 会吃掉边缘空格），只有 `'A(B)C'` 那一条能咬住 ⇒ 咬不住实现，形同虚设。反证必须真正改变语义。
 
 还原并校验：
 
@@ -241,7 +272,7 @@ rm -f /tmp/providerMeta.bak
 node --test /tmp/verify_provider_meta.mjs
 ```
 
-Expected: `pass 14` / `fail 0`
+Expected: `pass 20` / `fail 0`
 
 - [ ] **Step 6: 静态检查**
 
