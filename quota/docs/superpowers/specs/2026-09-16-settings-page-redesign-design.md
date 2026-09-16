@@ -369,3 +369,37 @@ export function parseProvider(provider)
 - 已知 Minor 未修：M2（首屏加载期间右栏会先闪一下空态）、M3（`Promise.all` 把两个请求绑成一体，任一失败两边都空）、M5（切 provider 不重置 `api_key` 字段，既有取舍）
 - 视觉比对是**基于截图与设计逐块人工核对**，未做像素级 diff
 - `quota/data/quota.db` 在工作区仍为 `M`（常驻后端进程所写），**未提交、未 stash**
+
+### 独立复核（并行复跑）
+
+本节是 e2e 用例入库之后的一次**独立复跑**记录（同一 Task 由另一实施者并行实施、并先提交了用例文件与其断言加强，故不重复上文叙述）。它补齐上文未覆盖的两项计划要求，并对已提交的产物做交叉印证。
+
+- **最终产物**（`596409e`，即断言加强后的 8 条用例）：全量 **8 passed in 11.98s**。
+- **加严前的 7 条版本**（按计划逐字入库的那版）：全量 **7 passed in 9.03s**，与上文一致。
+- **反证 A 复核**（删掉 `Form` 的 `onValuesChange={() => setTestResult(null)}`）：
+  `test_failed_test_result_cleared_by_edit` **FAILED**，报在**路径一**（`test_settings_page.py:123`：`assert 1 == 0`）。
+- **反证 B 复核**（`providerMeta` 的 summary 改成 `const summary = description;`）：
+  `test_provider_meta_invariants` **FAILED**：
+  `openai: 摘要 "OpenAI 官方 (GPT-4o / 4o-mini / o1)" 含标签 "GPT-4o / 4o-mini / o1"`。
+- **反证 C（本次补做）**（删掉 `selectProvider` 里显式的 `setTestResult(null)`）：同一用例 **FAILED**，
+  报在**路径二**（`test_settings_page.py:130`：「右栏点击切 provider 后测试结果应被清除」→ `assert 1 == 0`）
+  ⇒ **T3 的两条路径各有独立保护**，不是一条断言顺带覆盖另一条。
+  三条反证均已还原；还原后 `git diff` 对 `SettingsPage.jsx` / `providerMeta.js` 为空，且全量复跑通过。
+- **Task 1 反证时 FAILED 的 11 条用例名**（上文只给了条数）：`description: OpenAI 官方 (GPT-4o / 4o-mini / o1)`、
+  `description: 深度求索 DeepSeek (支持 reasoning_content)`、
+  `description: MiniMax M3 (支持 reasoning_content + 流式)`、
+  `description: 阿里通义千问（OpenAI 兼容模式）`、`多个括号都抽成标签`、`全角括号`、
+  `摘要被括号吃光 -> 回退 default_model`、`括号内为空 -> 忽略该标签`、
+  `括号摘除后残留的分隔符要去掉`、`整句只剩分隔符 -> 回退`、
+  `括号紧贴非空白字符时不应把两侧文本粘起来`。
+  （计划 Task 1 Step 5 的 "Expected: **8 条 FAILED**" 与实测的 11 条不符，以实测为准。）
+- **`react-hooks/set-state-in-effect`**（计划 Step 8 第 3 项要求写明的结论）：**未出现**。
+  `npx eslint src/pages/SettingsPage.jsx src/lib/providerMeta.js` 无输出（0 error）；effect 体内没有同步
+  setState（刻意省掉 `setLoading(true)`，改由 state 初值表达），全文件无 `eslint-disable`。
+- **真实库零写入的交叉判据**：`md5sum quota/data/quota.db` = `b82f6aae1d8f51a3f38a66c91af9d153`，
+  与跑用例前逐字符一致；同时 8000 上的真实后端（pid 58288）全程在跑，而该文件的 mtime 从 `18:29:54` 起
+  跨越多次 e2e 运行都未被写过 ⇒ 可以排除"这次变化其实是后端自己写的"，隔离确实生效。
+- **仍未验证**：与参考图《模型提供商配置界面_v2》的**像素级**比对 —— 该图**不在仓库内**
+  （全仓 png/jpg/jpeg/webp 已搜过）。本轮做的是「`/tmp/settings-page.png` 截图 + DOM 计算样式 ↔ §6 视觉规格」
+  的逐条比对：§6 的 9 组规格（卡片 / 页头 / 提示条 / 三种 chip / 列表项与选中态与蓝竖条 / 三行键值 /
+  圆形序号 / 窄屏折列 / 不覆盖全局按钮与输入框）**全部相符**。
