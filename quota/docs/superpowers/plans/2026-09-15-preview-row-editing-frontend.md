@@ -137,7 +137,35 @@ spec §8.1 要求"不是数据行则按钮禁用"，而 §6.2 用 `after_record_
 ⇒ 判据改为 **`hasAnyRecord(coordMap, sheet)` = 「存在 `record_id` 为整数的条目」**，插入条件 = `hasAnchor || !hasAnyRecord(...)`。
 ⇢ **对 Task 6 的连带影响**：(a) 细表插入的锚点只能是 `null`（预填行没有 `record_id`，不能当锚点）；(b) ✅ **已实测（Task 4 修复轮）：预填行与 DB 行是 either/or，不叠加** —— 见文末「落地记录 · Task 4」的探查结果。
 
-🔴 **产品级现象（Task 6 必须先处置）**：细表在 DB 空时有 **10 条预填显示行**；插入**第一条**真实记录后，这 10 行**整体消失**，表里只剩那 1 条真实行（根因 `budget_workbook.py:222-235`：`_wl_payload = 真 DB 行 if _wl_rows else prefill_workload_entries(...)`）。用户视角是"我插了一行，另外 9 行没了" —— Task 6 需要给出处置（至少要有明确提示），或作为产品决策上报。
+🔴 **产品级现象（Task 6 必须先处置）**：细表在 DB 空时有 **10 条预填显示行**；插入**第一条**真实记录后，这 10 行**整体消失**，表里只剩那 1 条真实行（根因 `budget_workbook.py:222-235`：`_wl_payload = 真 DB 行 if _wl_rows else prefill_workload_entries(...)`）。用户视角是"我插了一行，另外 9 行没了"。
+
+#### 预填行到底是什么（2026-09-16 查证）
+
+**代码里叫「预填（prefill）」，不叫"建议行"。** `prefill_workload_entries()`（`backend/app/api/integration_workload.py:141-198`）：
+
+- **来源**：`agent_sessions.equipment_confirmed` —— 本次分析**已确认的设备清单**。session 13 实测：清单里 **10 台设备、全部 `include_in_budget`** ⇒ 正好 10 条预填行。
+- **每台设备 → 一行**：`device_name` / `quantity` / `unit` 直接来自设备；`work_item` 由 `equipment_type` 映射到参照库 `IntegrationWorkQuota` 的 `(item_name, grade)` 查出；`attr` 由 `purchase_status` 推（`new`→新增、否则→利旧搬迁；`switch_card`→扩容）；`unit_days = base_days × 属性系数`。
+  ⚠️ 该函数注释说 `optical_module` 等"跳过"，**实际只是跳过查参照库**，行**照样 append**（`work_item` 留空）—— 所以"设备数 = 行数"。
+- **不落库**：纯粹派生，`coord_map` 里登记为 `record_id: null`。
+- **存在理由**（`budget_workbook.py:211-212` 注释）：避免"用户没点保存就下载，细表空白"。
+- **either/or**：只有"细表 DB 无任何录入"时才显示预填；一旦 DB 有行，预填整体让位。
+
+#### 🔴 这**不是**产品口味问题，而是**两个端点行为不一致**（按 D3 应统一）
+
+既有的 **D3 原则**（`agent.py:875-905` `_materialize_workload_prefill`）写得很清楚：
+
+> 「用户编辑预填行 ＝ 用动作声明"这些行有效"，不落库会导致"改了却不生效"」⇒ `/preview/save` 在"错误**全部**来自细表预填行"时，会**先把整批预填落库**（复用该表 bulk-upsert），再重算坐标、重新校验同一批改动。
+
+⇒ 同一个"用户认可这批草稿"的动作：
+- `/preview/save`（**改**预填行）→ 落 **10** 行 ✅
+- `/preview/rows`（**插入**一行）→ 落 **1** 行 ⇒ 另外 9 条预填无声消失 ❌（**不一致**）
+
+**建议（推荐做法）**：让 `/preview/rows` 在细表上也走 D3 —— **DB 无录入时，先 materialize 预填集，再执行行操作**。这样"插入"会把 10 条草稿一起转正、再插入新行，用户不会丢东西。
+- 连带要定：**锚点解析**（用户选中的是预填行，没有 `record_id`）。可行做法：按预填列表下标解析 —— materialize 前先在预填列表里定位该行下标，materialize 后取同下标的新 `record_id` 作为锚点。
+- 同样的问题也适用于**删除/移动预填行**：目前前端把"选中预填行"直接禁用并提示「该行是预填显示行（尚未落库），不能删除或调序」——若采纳 D3 统一，这两类操作也应可用（先 materialize 再执行）。
+- **另一条更省事的路**：不统一，但在细表插入/编辑前**明确提示**"预填的 N 条建议行将转为正式行"（把它变成用户知情的动作）。
+
+**这是一笔后端改动（`preview_row_op`）**，不在本前端计划的 Task 5–8 范围内 —— 需用户裁定：**现在补 D3 一致性**（推荐，能同时消掉"9 行消失"），还是**先按第 6 条提示收着**。
 
 **决策 B —— 错误提示的展示形态。**
 按钮**真的 `disabled`**，同时把禁用原因用**常显的次要文字**写在操作条右侧（不用 Tooltip：E2E 要断言这段文案，常显文本最稳、也更容易被用户看到）。
