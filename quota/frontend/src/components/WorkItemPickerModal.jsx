@@ -29,15 +29,16 @@ const WorkItemPickerModal = ({ open, submitting, onCancel, onPick }) => {
   }, [open]);
 
   /**
-   * 关闭时清掉自身 state。必须挂在 `open` 信号上（而不是指望 close / 卸载）：
-   * destroyOnHidden 清不掉组件自身 state，而成功路径直接 setPickerOpen(false)、
-   * 不经过 onCancel —— 复用 Task 5 的教训，这里两条路都覆盖。
+   * 关闭时清掉自身 state（与 QuotaPickerModal 同一方向）。必须挂在 `open` 信号上
+   * （而不是指望 close / 卸载）：destroyOnHidden 清不掉组件自身 state，而成功路径
+   * 直接 setPickerOpen(false)、不经过 onCancel —— 复用 Task 5 的教训，两条路都覆盖。
    */
   useEffect(() => {
-    if (!open) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setWorkItem(null);
-    setAttr(null);
+    if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setWorkItem(null);
+      setAttr(null);
+    }
   }, [open]);
 
   const workItemOptions = (options.categories || []).map((c) => ({
@@ -45,8 +46,6 @@ const WorkItemPickerModal = ({ open, submitting, onCancel, onPick }) => {
     options: (c.work_items || []).map((w) => ({ value: w, label: w })),
   }));
   const attrOptions = (options.attrs || []).map((a) => ({ value: a, label: a }));
-
-  const close = () => onCancel();
 
   return (
     <Modal
@@ -60,7 +59,7 @@ const WorkItemPickerModal = ({ open, submitting, onCancel, onPick }) => {
         if (!workItem) return;
         onPick({ work_item: workItem, attr: attr || '' });
       }}
-      onCancel={close}
+      onCancel={onCancel}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div>

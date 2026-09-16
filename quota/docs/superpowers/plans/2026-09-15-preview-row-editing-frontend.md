@@ -2441,3 +2441,32 @@ Task 4 时只知道它从操作条不可达（按钮 disabled 吞 click）；Tas
 
 跑隔离后端若报缺 `aiosmtplib`：`pip install --user aiosmtplib`（系统 python3 用户 site，已装，未动仓库）。
 
+## 落地记录 · Task 6（`332ed33`）
+
+**状态**：DONE → 合并式审查（规格 ✅ / 质量 Approved with minor issues）→ Minor 已修。
+
+**改动**：新建 `quota/frontend/src/components/WorkItemPickerModal.jsx`（约 97 行）；`BudgetWorkbook.jsx` 挂第二个对话框（条件 `selection.sheetName === '集成工作量细表'`，**接上了 Task 5 留下的哑按钮口子**）。
+
+### 实测（隔离副本库 + 真实浏览器，8 项全过）
+
+| 项 | 结果 |
+|---|---|
+细表（DB 0 行、10 条预填行）选中预填行 → 「添加集成内容」 | 对话框打开、work_item 按 category 分组可搜索、attr 4 项 |
+插入成功 | toast「已插入」；**预填 10 行消失、只剩新插 1 行**（用户已裁定接受）；新行 `unit=台`、`unit_days=8.00` 由服务端带出（`__univerAPI` 读格核对，与 `resolve` 一致） |
+**多命中**（操作系统安装/新增） | toast 为**后端透传的成因原文**「多个匹配,请传item_name消歧」⇒ **Task 2 的 I-1 修复在真实链路生效** |
+表四主材跨段 | 甲供锚点 + 乙供类型 ⇒ 新行落**乙供段末尾**（coord 行 45），不在甲供锚点后 ✅（spec §7.1） |
+表四设备继承大类 | 新行 `sort_order=2` 紧跟锚点（sort 1）、`equipment_category` 同为「二」，网格上落在锚点与下一设备之间、后续行下移 ✅ |
+`pageerror` | 0 |
+
+⚠️ **「表四设备无大类锚点」的 UI 路径在 session 13 不存在**（所有设备行都在有大类的段内）⇒ 用 **API 级**验证替代：`POST /preview/rows {after_record_id:null}` → 400 `unknown_category`。**前端 toast 文案链路未实跑**，由 Task 7/8 的 E2E 补。
+
+### 审查结论（合并式：规格 + 质量）
+
+- **规格全过**（3 条批准适配照做）；**两个对话框不串台有结构保证**：`QUOTA_SHEETS` 不含细表 ⇒ 两挂载条件互斥；即便程序化路径串台，最坏是"多弹一个未请求的对话框"，`handlePickQuota` 现读 `selection.sheetName`，**不会拿细表上下文插错数据**。
+- **Minor-1（已修）**：重置方向写反了（代码"打开时清"、注释说"关闭时清"）⇒ 统一为**关闭时清**（与 QuotaPickerModal 同向），消除"打开瞬间闪一帧旧选择"。由编排者直接修复（`task` 工具当时连续故障）。
+- **裁决：不抽通用 PickerModal**（剩余 Task 7/8 是 E2E，不会有第三种对话框；两调用点差异实质）；**options 不缓存**（每次打开取最新，避免陈旧缓存引入第二处状态）。
+
+### ⚠️ 工具故障记录
+
+`task` 子代理派发在本轮多次报 `missing required argument subagent_name`（提示词较长时稳定复现）⇒ **派发提示词要尽量精简，规格细节指向计划文件的具体小节**；小修复可由编排者直接做。
+
