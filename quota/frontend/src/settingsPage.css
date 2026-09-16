@@ -1,0 +1,286 @@
+/* ============================================================
+   settingsPage.css — 模型提供商设置页（/settings）
+   作用域：所有规则限定在 .settings-page 内，不外泄到其它页面。
+   基调对齐 budgetEditor.css 的 .budget-section：
+     白卡片 + #e4e8ef 边框 + 10px 圆角 + 两级轻阴影。
+   不重复定义按钮/输入框（由 agentPage.css 全局提供）。
+   ============================================================ */
+
+.settings-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.settings-page *,
+.settings-page *::before,
+.settings-page *::after {
+  box-sizing: border-box;
+}
+
+/* ---------- 页头 ---------- */
+.settings-page__header {
+  margin-bottom: 16px;
+}
+.settings-page__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: #1f2d3d;
+  letter-spacing: 0.2px;
+}
+.settings-page__subtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #8a94a6;
+}
+
+/* ---------- 顶部提示条 ---------- */
+.settings-page__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  background: #f0f7ff;
+  border: 1px solid #d6e7fb;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #2f6fb2;
+}
+.settings-page__notice .anticon {
+  margin-top: 2px;
+  flex: none;
+}
+
+/* ---------- 双列骨架 ---------- */
+.settings-page__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .settings-page__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------- 卡片 ---------- */
+.settings-page__card {
+  padding: 20px 22px;
+  background: #fff;
+  border: 1px solid #e4e8ef;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(30, 41, 59, 0.04), 0 1px 4px rgba(30, 41, 59, 0.05);
+}
+.settings-page__side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.settings-page__card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.settings-page__card-title h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2d3d;
+}
+
+/* ---------- 胶囊 chip ---------- */
+.settings-page__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.settings-page__chip--current {
+  background: #f0f5ff;
+  color: #2f6fb2;
+}
+.settings-page__chip--live {
+  background: #f6ffed;
+  color: #52c41a;
+}
+.settings-page__chip--ok {
+  background: #f6ffed;
+  color: #389e0d;
+}
+.settings-page__chip--fail {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: #fff2f0;
+  color: #cf1322;
+}
+.settings-page__chip--tag {
+  background: #f0f5ff;
+  color: #2f6fb2;
+}
+
+/* ---------- 「当前激活」键值行 ---------- */
+.settings-page__kv {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-page__kv-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+.settings-page__kv-label {
+  font-size: 12px;
+  color: #8a94a6;
+}
+.settings-page__kv-value {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #1f2d3d;
+  word-break: break-all;
+}
+.settings-page__kv-value--mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+/* ---------- 「可用提供商」列表 ---------- */
+.settings-page__provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.settings-page__provider-item {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+.settings-page__provider-item:hover {
+  background: #f7fafd;
+}
+.settings-page__provider-item--selected {
+  background: #f0f7ff;
+  border-color: #cfe3f7;
+}
+.settings-page__provider-item--saved::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: #2f6fb2;
+}
+.settings-page__provider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settings-page__provider-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2d3d;
+}
+.settings-page__provider-summary {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #8a94a6;
+}
+.settings-page__provider-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+/* ---------- 「配置说明」 ---------- */
+.settings-page__notes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-page__notes li {
+  display: flex;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #5b6b7c;
+}
+.settings-page__note-index {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: #f0f5ff;
+  color: #2f6fb2;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* ---------- 操作条 ---------- */
+.settings-page__actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.settings-page__actions-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.settings-page__actions-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---------- 空态 ---------- */
+.settings-page__empty {
+  padding: 8px 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #a9b2c0;
+}
+
+/* ---------- 下拉项富渲染 ---------- */
+.settings-page__option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-page__option-name {
+  font-weight: 500;
+}
+.settings-page__option-summary {
+  font-size: 12px;
+  color: #8a94a6;
+}
