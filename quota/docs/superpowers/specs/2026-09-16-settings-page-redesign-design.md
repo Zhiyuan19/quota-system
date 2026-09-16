@@ -1,0 +1,297 @@
+# 模型提供商设置页重构 — 设计
+
+**日期：** 2026-09-16
+**状态：** 已确认，待实施
+**范围：** 纯前端。只改设置页内容区；`AppLayout` 一行不动
+**参考：** 用户提供设计图《模型提供商配置界面_v2》
+**影响端点：** 只消费既有端点 `GET /settings/llm/providers`、`GET /settings/llm/active`、`PUT /settings/llm/active`、`POST /settings/llm/test`，**零后端改动**
+
+---
+
+## 1. 背景与目标
+
+### 1.1 背景
+
+`/settings`（`frontend/src/pages/SettingsPage.jsx`）现在是单列 antd `Card`（`maxWidth: 800` 居中），问题是：
+
+- 信息平铺，**看不到"当前到底生效的是哪套配置"** —— 只有一个贴在按钮旁的 `Tag`
+- 提供商的能力差异（哪个支持 `reasoning_content`、哪个支持流式）藏在 `description` 里，下拉展开前完全不可见
+- 提供商的 `default_model` 没有任何展示位
+- 底部 `Alert` 里塞着三条产品说明，视觉重量与主流程不匹配
+
+### 1.2 目标
+
+- **G1** 落地参考图的双列布局：左栏配置表单 + 右栏信息栏
+- **G2** 右栏「可用提供商」可点击切换，与左栏下拉**双向联动**
+- **G3** 提供商元信息（名称 / 摘要 / 能力标签）由 `description` **纯前端派生**，不依赖后端新字段
+- **G4** 测试连接结果**内联反馈**，表单一旦变更即自动清除
+- **G5** 全部新样式**作用域化**在 `.settings-page` 下，不污染其它页面
+
+### 1.3 非目标
+
+- ❌ **不动 `AppLayout`**。参考图里还有「工作台」分组标题、侧栏底部「Agent 服务运行中」、顶栏面包屑「系统设置 › 模型提供商」、右上角头像 —— 这些属于**全局外壳**，会同时影响「Agent 预算助手」「设备映射规则」「耗材映射规则」三个页面，本轮明确不做
+- ❌ 不改任何后端端点 / schema / provider 列表
+- ❌ 不改 masked key 的**传输语义**（未改动则传空串保留原值）
+- ❌ 不引入 UI 组件库 / CSS 框架 / 图标库
+- ❌ 不新增前端测试框架，不跑 `vite build`
+
+---
+
+## 2. 现状关键事实（本设计的地基）
+
+| # | 事实 | 依据 |
+|---|---|---|
+| F1 | antd **6.3.7**，全库**没有** `ConfigProvider`，使用默认主题 | `frontend/package.json:16`；全库搜索 `ConfigProvider` 无结果 |
+| F2 | `agentPage.css` 在 `main.jsx` 全局引入，规则以 `.ant-layout` 为前缀 ⇒ **对设置页同样生效** | `main.jsx:5`；`agentPage.css:8-236` |
+| F3 | 其中 `.ant-layout .ant-card` 给卡片加了 **半透明玻璃拟态 + 入场位移动画** | `agentPage.css:16-28` |
+| F4 | 主按钮被全局定为渐变 `#3b7ac0 → #2f6fb2`，圆角 8，hover 上浮 1px | `agentPage.css:41-68` |
+| F5 | 输入框/下拉圆角 8、focus 蓝光 `0 0 0 3px rgba(47,111,178,.12)` 由全局提供 | `agentPage.css:217-231` |
+| F6 | 后端 provider 共 **8 个**，字段 `id / name / default_base_url / default_model / description` | `backend/app/api/settings.py:38-71`；`app/agent/llm_config_schemas.py` 的 `LLMProviderInfo` |
+| F7 | 用户从未配置时，`GET /active` 返回**全空对象**（`provider=""`，非 404） | `settings.py:112-113` |
+| F8 | `api_key_masked` 由后端生成：`plain[:6] + "***" + plain[-6:]`；长度 ≤8 时返回 `"***"` | `settings.py:76-82` |
+| F9 | `PUT /active` 语义：同 provider 复用旧记录；`api_key` 为空串则**保留旧 key**；新 provider 且无 key ⇒ 400「请填写 API Key」（`ollama` 除外） | `settings.py:190-213` |
+| F10 | 页面级 CSS 的引入方式是组件顶部 `import '../xxx.css'` | `BudgetEditorPage.jsx:10` |
+| F11 | 纯 `div` + 类名做卡片已有先例，样式与本次目标视觉一致 | `budgetEditor.css:37-44` 的 `.budget-section` |
+
+**F3 是本设计最关键的约束**：它直接把"用不用 antd `Card`"这个选择定了下来（见 D2）。
+
+---
+
+## 3. 决策记录
+
+| # | 决策 | 理由 |
+|---|---|---|
+| **D1** | 只改设置页内容区，`AppLayout` 一行不动 | 用户裁定；外壳改动会波及另 3 个页面 |
+| **D2** | 卡片用**纯 `div` + CSS 类**，**不用 antd `Card`** | ① 规避 F3 的玻璃拟态与入场动画（参考图卡片是实心白、无动画）；② 参考图卡片没有 `Card` 的 head 分隔线结构；③ 与 F11 的既有做法一致 |
+| **D3** | 抽纯函数 `frontend/src/lib/providerMeta.js` | 括号拆标签是本次唯一的新逻辑，抽出来可脱离 React 单独验证；符合项目「纯函数层」惯例（`services/preview_rows.py`、`lib/rowOps.js`） |
+| **D4** | 全量渲染后端返回的 8 个 provider，**零后端改动** | 用户裁定 |
+| **D5** | 标签从 `description` 括号内派生；**副标用去掉括号后的剩余文本** | 若副标直接用 `description` 原文，标签会成为它的子串 ⇒ 同一句话渲染两遍 |
+| **D6** | 右栏列表可点击切换；`当前` chip 标「已保存」项，高亮标「表单在编」项 | 用户裁定；两个状态来源不同，必须能同时表达 |
+| **D7** | 测试结果用操作条内联 chip，表单变更时清除 | 用户裁定 |
+| **D8** | 主按钮沿用项目蓝灰渐变，本页**不覆盖** | 用户裁定；与其它页面视觉统一 |
+| **D9** | 右栏为**三张独立白卡片** | 用户裁定 |
+| **D10** | 把「key 是否改动过」的判据从 `includes('***')` 改为 `值 === activeConfig.api_key_masked && activeConfig.api_key_set` | 现存判据会误伤"真含 `***` 的 key"；这段代码本次本来就要重写，属于"顺手修掉正在改的代码里的缺陷"。**若认为超出范围可在 spec review 时否决** |
+
+---
+
+## 4. 页面结构与组件边界
+
+### 4.1 结构
+
+```
+div.settings-page                                    ← CSS 作用域根；max-width 1120px 居中
+├─ header.settings-page__header
+│   ├─ h1「模型提供商配置」
+│   └─ p 「为 Agent 选择推理服务商，并配置访问凭据与默认模型。」
+├─ div.settings-page__notice                          ← 蓝色提示条
+│   切换模型提供商后，下次 Agent 请求立即生效，无需重启服务
+└─ div.settings-page__grid                            ← 双列：main 1fr / side 340px
+    ├─ section.settings-page__card（左栏，表单）
+    │   ├─ Form：
+    │   │   ├─ 提供商      Select（下拉项富渲染：名称 + summary + tags）
+    │   │   ├─ API Key     Input.Password（仅 antd 自带眼睛）
+    │   │   ├─ Base URL(14) │ 模型(10)
+    │   │   └─ 操作条：测试连接 · 保存配置 · [测试结果 chip]  ┊（右）[当前激活 chip]
+    └─ aside.settings-page__side
+        ├─ 卡片一「当前激活」  [已生效 chip] + 提供商 / 模型 / Base URL 三行
+        ├─ 卡片二「可用提供商」8 项可点击列表
+        └─ 卡片三「配置说明」  3 条编号说明
+```
+
+### 4.2 文件与职责
+
+| 文件 | 职责 | 动作 |
+|---|---|---|
+| `frontend/src/pages/SettingsPage.jsx` | 数据加载 / 保存 / 测试 + 布局编排 | **重写** |
+| `frontend/src/lib/providerMeta.js` | `parseProvider(provider)` → `{ summary, tags }`，纯函数、无 React 依赖 | **新建** |
+| `frontend/src/settingsPage.css` | 全部新样式，**每条规则以 `.settings-page` 为前缀** | **新建** |
+
+不拆 `ProviderForm` / `ActiveConfigPanel` 等子组件：这两个块的职责就是"渲染"，没有独立状态或可测逻辑，拆了只是为了拆。`SettingsPage.jsx` 重写后预计 380 行上下，与 `BudgetWorkbook.jsx` 量级相当，可接受。
+
+### 4.3 `parseProvider` 契约
+
+```js
+/**
+ * 把 provider 的 description 拆成「摘要 + 能力标签」。
+ * @param {{ name?: string, description?: string, default_model?: string }} provider
+ * @returns {{ summary: string, tags: string[] }}
+ */
+export function parseProvider(provider)
+```
+
+规则：
+
+1. 用 `/[（(]([^）)]*)[）)]/g` 抽取**所有**括号内容（半角 `()` 与全角 `（）` 都吃）→ `tags`；逐项 `trim`，丢弃空串
+2. `summary` = `description` 去掉上述匹配段后，把连续空白与残留的 `·、,/` 归一，再 `trim`
+3. `summary` 为空 ⇒ 回退 `default_model || name || ''`
+4. `description` 为空 / 非字符串 ⇒ `{ summary: default_model || name || '', tags: [] }`
+5. 纯函数：不修改入参，无副作用
+
+示例（用真实数据）：
+
+| 输入 `description` | `summary` | `tags` |
+|---|---|---|
+| `OpenAI 官方 (GPT-4o / 4o-mini / o1)` | `OpenAI 官方` | `["GPT-4o / 4o-mini / o1"]` |
+| `深度求索 DeepSeek (支持 reasoning_content)` | `深度求索 DeepSeek` | `["支持 reasoning_content"]` |
+| `MiniMax M3 (支持 reasoning_content + 流式)` | `MiniMax M3` | `["支持 reasoning_content + 流式"]` |
+| `智谱 GLM-4 系列` | `智谱 GLM-4 系列` | `[]` |
+| `Moonshot Kimi` | `Moonshot Kimi` | `[]` |
+| `阿里通义千问（OpenAI 兼容模式）` | `阿里通义千问` | `["OpenAI 兼容模式"]` |
+| `本地 Ollama，无需 API key` | `本地 Ollama，无需 API key` | `[]` |
+| `任意 OpenAI 兼容协议端点` | `任意 OpenAI 兼容协议端点` | `[]` |
+| `""`（`default_model = "gpt-4o-mini"`） | `gpt-4o-mini` | `[]` |
+| `"  (A)  (B)  "`（`default_model = "m"`） | `m`（回退） | `["A", "B"]` |
+
+### 4.4 元信息的三处渲染口径
+
+| 位置 | 主标 | 副标 | 标签 |
+|---|---|---|---|
+| 左栏下拉**选项** | `name` | `summary` | `tags` |
+| 左栏下拉**选中态显示** | `name` | — | — |
+| 右栏**列表项** | `name` | `summary` | `tags` |
+
+> 下拉选中态必须保持简洁：`Select` 的 `label` 传纯文本（`name`），富内容用 `optionRender` 渲染选项行。若把 ReactNode 传给 `label`，选中后会把整行富内容回显到触发器里。
+
+---
+
+## 5. 数据流与状态
+
+### 5.1 组件状态
+
+| 状态 | 类型 | 说明 |
+|---|---|---|
+| `providers` | `LLMProviderInfo[]` | `GET /settings/llm/providers` |
+| `activeConfig` | `LLMConfigOut \| null` | `GET /settings/llm/active`；**已保存**的配置，右栏「当前激活」与「当前」chip 的唯一来源 |
+| `loading` | bool | 首屏加载 |
+| `saving` / `testing` | bool | 按钮 loading |
+| `testResult` | `{ok, message} \| null` | 「测试连接」结果 |
+| `form` | antd `FormInstance` | `provider` 字段同时驱动左栏下拉与右栏高亮 |
+
+### 5.2 流程
+
+1. **挂载**：`Promise.all([GET /providers, GET /active])`
+   - `/active` 有 `provider` ⇒ `setFieldsValue({ provider, base_url, model, api_key: api_key_masked })`
+   - `/active` 的 `provider` 为空串 ⇒ **不回填表单**，右栏走空态
+2. **选提供商**（左栏 `Select.onChange` **或** 右栏列表 `onClick`）→ 统一走同一个 `selectProvider(id)`：
+   ```
+   form.setFieldsValue({ provider: id, base_url: p.default_base_url, model: p.default_model })
+   ```
+   语义：无条件置为该项默认值（沿用现状 `handleProviderChange` 的行为，不做"用户改过就保留"的智能判断）
+3. **表单变更**：`Form.onValuesChange` → `setTestResult(null)`（D7）
+4. **测试连接**：`validateFields()` → `POST /settings/llm/test`
+   - D10 判据命中「key 未改动」⇒ 按现状传 `api_key: ''`。`/test` 端点**没有**「保留旧值」逻辑，会把空 key 判为「缺少 API Key」并返回 `ok:false` ⇒ 失败 chip 如实展示这条信息。**这是既有缺陷，本次不修**，理由与缓解手段见 §10 第 3 条
+5. **保存配置**：`validateFields()` → `PUT /settings/llm/active`
+   - D10 判据命中 ⇒ 传 `api_key: ''`（后端保留旧 key）
+   - 成功 ⇒ toast + 重新 `GET /active` 刷新右栏 + 把 `api_key` 重新填为新的 masked + 清 `testResult`
+   - 失败 ⇒ toast 显示后端 `detail`（保持现状）
+
+### 5.3 两个必须区分的状态（易错点）
+
+右栏列表项同时承载两个**来源不同**的状态：
+
+| 视觉 | 来源 | 含义 |
+|---|---|---|
+| 「当前」chip | `activeConfig.provider` | **已保存生效**的 provider |
+| 列表项高亮底色 | `form` 里的 `provider` 值 | **正在编辑**的 provider |
+
+改了但没保存时二者不同：**chip 留在旧项，高亮跟到新项**。这是有意的，不是 bug。
+
+---
+
+## 6. 视觉规格
+
+### 6.1 Token（全部对齐项目已有值，不引入新色系）
+
+| 元素 | 规格 |
+|---|---|
+| 页面底色 | 沿用 `agentPage.css` 的 `.ant-layout` 渐变（`#f7f9fc → #fcfdff`），本页**不自设**背景 |
+| 卡片 | `#fff`、圆角 `10px`、`1px solid #e4e8ef`、`box-shadow: 0 1px 2px rgba(30,41,59,.04), 0 1px 4px rgba(30,41,59,.05)`、padding `20px 22px` |
+| 文字 | 主 `#1f2d3d` / 次 `#8a94a6` |
+| 标题 | h1 `18px / 600`；副标题 `13px / #8a94a6` |
+| 提示条 | 底 `#f0f7ff`、边框 `1px solid #d6e7fb`、文字 `#2f6fb2`、圆角 `8`、`InfoCircleOutlined` |
+| 「当前」chip | 底 `#f0f5ff` / 字 `#2f6fb2` / 圆角 `999` / `11px` |
+| 「已生效」chip | 底 `#f6ffed` / 字 `#52c41a` |
+| 测试成功 chip | 底 `#f6ffed` / 字 `#389e0d` |
+| 测试失败 chip | 底 `#fff2f0` / 字 `#cf1322`；文案 `max-width 280px` + 省略号，`Tooltip` 给完整错误 |
+| 右栏列表项 | padding `10px 12px`、圆角 `8`、hover `#f7fafd`；表单选中态 `#f0f7ff` + `1px solid #cfe3f7`；已保存项左侧 `3px` 蓝色竖条 |
+| 「当前激活」三行 | 左标签 `12px #8a94a6`，右值 `13px #1f2d3d`（`base_url` 用等宽字体 `var(--mono)` 并允许换行） |
+| 「配置说明」 | 有序列表，序号为圆形数字徽标，`13px`，行高 `1.7` |
+| 响应式 | 视口 `< 1100px` ⇒ `.settings-page__grid` 降为单列，右栏折到主卡下方 |
+
+**不重复定义**的部分：按钮圆角/hover/主按钮渐变（F4）、输入框圆角与 focus 蓝光（F5）—— 均由 `agentPage.css` 全局提供。
+
+### 6.2 类名约定
+
+页面内所有类名以 `settings-page` 开头（BEM 风格的 `settings-page__x`），**不出现裸的 antd 类名选择器**，保证样式不外泄。
+
+### 6.3 「配置说明」文案
+
+承接原底部 warning `Alert` 的三条，措辞产品化（信息不丢）：
+
+1. API Key 会被加密存储在本地，不会上传到任何第三方服务
+2. 未配置时，系统会回退到环境变量中的默认模型
+3. 配置仅对当前登录账号生效，不影响其他用户
+
+---
+
+## 7. 边界与错误处理
+
+| 场景 | 处理 |
+|---|---|
+| 从未配置过（F7，`provider === ""`） | 右栏「当前激活」显示「尚未配置」，三行值显示 `—`，**不显示**「已生效」chip；表单不回填 |
+| `GET /providers` 失败 | `message.error`；左栏下拉空、右栏列表走空态文案 |
+| `GET /active` 失败 | `message.error`；右栏空态 |
+| 加载中 | 左栏卡片内 `Skeleton`（不用整卡 `loading` 遮罩，避免布局跳动） |
+| `custom` 提供商 | `default_base_url` / `default_model` 均为空串 ⇒ 切换后两个输入框为空，提交时被既有 `required` 校验拦住（保持现状） |
+| `ollama` | 不需要 API Key，`api_key` 维持非必填（保持现状） |
+| 保存 400（新 provider 且无 key） | toast 显示后端 `detail`（保持现状） |
+| `providers` 返回空数组 | 右栏「可用提供商」显示空态文案，不崩 |
+
+---
+
+## 8. 行为变更清单（相对现状）
+
+| # | 变更 | 类型 |
+|---|---|---|
+| B1 | 右栏「可用提供商」变为**可点击切换** | 新增交互 |
+| B2 | 表单任意字段变化 ⇒ 测试结果 chip **自动清除** | 新增行为 |
+| B3 | 原底部 warning `Alert` 三条内容**迁移**到右栏「配置说明」（措辞产品化） | 位置 + 文案 |
+| B4 | 去掉冗余的 `<a>显示</a>` 链接，只保留 antd 自带眼睛图标 | 简化 |
+| B5 | 页面宽度 `maxWidth: 800` → `1120px` 双列 | 布局 |
+| B6 | 「key 是否改动」判据改为与 `api_key_masked` 严格比对（D10） | 健壮性 |
+
+**保持不变**：masked key 传输语义、切换提供商自动填默认 URL/模型、保存成功/失败 toast、字段必填校验、`/test` 的现有行为。
+
+---
+
+## 9. 验收方式
+
+遵循项目惯例（前端零自动化测试框架，且不跑 `vite build`）：
+
+1. **静态检查**：`npx eslint frontend/src/pages/SettingsPage.jsx frontend/src/lib/providerMeta.js` → 0 error（含 `react-hooks` 规则）
+2. **纯函数验证**：一次性 node 断言脚本，覆盖 §4.3 示例表的 10 个用例 + 反证（改坏 `parseProvider` 必须让用例失败）→ 验完**删除**脚本
+3. **交互验证**：一次性 Playwright 脚本（**不进仓库**，跑完删除），覆盖：
+   - a. 打开 `/settings`，右栏「当前激活」与 `GET /active` 一致
+   - b. 点右栏另一个 provider ⇒ 左栏下拉、Base URL、模型同步为该 provider 默认值；「当前」chip 仍在原 provider，高亮跟到新 provider（§5.3）
+   - c. 改任意表单字段 ⇒ 测试结果 chip 消失
+   - d. 「测试连接」用一个无效 key ⇒ 失败 chip 出现，hover 显示完整错误
+   - e. 「保存配置」⇒ toast 成功，「当前」chip 迁到新 provider，左栏 chip 文本更新
+   - f. 刷新页面 ⇒ 配置持久
+   - g. 视觉：卡片为实心白（无玻璃拟态、无入场动画）、无横向滚动条、视口 1000px 时右栏折到下方
+4. **视觉比对**：脚本产出 `/settings` 全页截图，与参考图并排人工比对
+
+🔴 **手测风险提示**：「保存配置」会**真实改写** `user_llm_configs` 表里当前账号的激活配置。安全做法：先 `GET /settings/llm/active` 记录原值，测完手工恢复。
+
+---
+
+## 10. 未决 / 已知取舍
+
+1. **全局外壳不做**。参考图里的面包屑、侧栏「工作台」分组、底部「Agent 服务运行中」、右上角头像均属 `AppLayout`，本轮明确排除。若后续要做，需另开一轮 spec（会波及另 3 个页面）。
+2. **右栏副标写法与参考图不同**。参考图写的是 `MiniMax-M3 · 流式 + reasoning` 这类"模型名 + 能力"的合成串，但后端没有对应字段，纯前端合成属于编造数据。本设计改用 `description` 去括号后的文本（真实数据）。
+3. **「key 未改动」时点测试连接必然失败**（既有缺陷，本轮不修）。
+   - 现状链路：加载后 `api_key` 字段是 masked 值（F8）⇒ 用户不改它直接点「测试连接」⇒ D10 判据命中 ⇒ 前端传 `api_key: ''` ⇒ `/test` 没有「保留旧值」逻辑 ⇒ 返回 `ok:false`「缺少 API Key」
+   - **影响面**：这是**既有缺陷**（现版本行为完全相同），但重构会让它更显眼——反馈从"按钮旁的 Tag"升级成独立 chip 后，用户更容易去点测试按钮
+   - **正确修法是后端改动**（`/test` 支持 `api_key` 为空时取该用户已存 key），违反本轮「零后端改动」约束，**不做**
+   - **本轮可选的低成本缓解**：失败文案为「缺少 API Key」时追加一句「未修改 Key 时需重新输入完整 Key 才能测试」。纯前端、零风险；不做也可以
+4. **右栏会变长**。8 个 provider（参考图只画了 4 个）会让右栏明显高于左栏。首版不做限高滚动，先看实际观感。
+5. **`optionRender` 在 antd 6 的可用性需在实施时核实**（若不可用，退化为把 `name` 与 `summary` 拼成纯文本 `label`）。
