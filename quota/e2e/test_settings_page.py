@@ -20,6 +20,13 @@ def open_settings(page, frontend_url):
     page.wait_for_selector('[data-testid="provider-list"]')
 
 
+@pytest.fixture(autouse=True)
+def assert_no_js_errors(page):
+    """本目录的既有约定：跑完断言前端没有未捕获异常（conftest 已在收集 `page.page_errors`）。"""
+    yield
+    assert page.page_errors == [], f"前端有未捕获异常：{page.page_errors}"
+
+
 @pytest.fixture
 def providers(api):
     resp = api.get("/api/settings/llm/providers")
@@ -34,12 +41,19 @@ def active_config(api):
     return resp.json()
 
 
-def test_active_config_matches_api(page, frontend_url, active_config):
+def test_active_config_matches_api(page, frontend_url, providers, active_config):
     """T1：右栏「当前激活」三行值 == GET /api/settings/llm/active 的真值。"""
     open_settings(page, frontend_url)
 
     if active_config.get("provider"):
-        assert page.get_by_test_id("active-provider").inner_text().strip()
+        # 必须比对**名称**真值，不能只断言"非空"：否则「退化成直接显示 provider id」
+        # 这种 bug 也不会变红（id 同样非空）。模型/Base URL 两行同理。
+        expected_name = next(
+            p["name"] for p in providers if p["id"] == active_config["provider"]
+        )
+        assert (
+            page.get_by_test_id("active-provider").inner_text().strip() == expected_name
+        )
         assert page.get_by_test_id("active-model").inner_text().strip() == active_config["model"]
         assert (
             page.get_by_test_id("active-base-url").inner_text().strip()
@@ -112,11 +126,14 @@ def test_failed_test_result_cleared_by_edit(page, frontend_url, providers):
     assert text_el.count() == 1, "失败 chip 的文案必须包在 .settings-page__chip-text 里"
     cs = text_el.evaluate(
         "el => { const s = getComputedStyle(el);"
-        " return { tf: s.textOverflow, ov: s.overflowX, mw: s.minWidth }; }"
+        " return { tf: s.textOverflow, ov: s.overflowX, mw: s.minWidth, ws: s.whiteSpace }; }"
     )
     assert cs["tf"] == "ellipsis", cs
     assert cs["ov"] == "hidden", cs
     assert cs["mw"] == "0px", cs
+    # 省略号还依赖 white-space: nowrap（从 .settings-page__chip 继承）；
+    # 少了它文本会折行、省略号消失，而上面三项**依然成立**
+    assert cs["ws"] == "nowrap", cs
 
     # 路径一：改表单字段 ⇒ 清除（靠 Form.onValuesChange）
     page.get_by_label("模型", exact=True).fill("settings-e2e-temp-model")
@@ -216,13 +233,16 @@ def test_provider_meta_invariants(page, frontend_url, providers):
         ]
         assert got == expected, f'{p["id"]}: 标签应为 {expected}，实际 {got}'
 
+        # 无条件断言：8 条真实 description 的摘要都非空。若写成 `if count():`，
+        # 一旦摘要行因拼写/条件写错而不再渲染，用例会**静默跳过**、照样全绿。
         summary_el = item.locator(".settings-page__provider-summary")
-        if summary_el.count():
-            text = summary_el.inner_text().strip()
-            for tag in got:
-                assert tag not in text, (
-                    f'{p["id"]}: 摘要 "{text}" 含标签 "{tag}" ⇒ D5 回归（同一句话渲染两遍）'
-                )
+        assert summary_el.count() == 1, f'{p["id"]}: 摘要行必须渲染'
+        text = summary_el.inner_text().strip()
+        assert text, f'{p["id"]}: 摘要不得为空'
+        for tag in got:
+            assert tag not in text, (
+                f'{p["id"]}: 摘要 "{text}" 含标签 "{tag}" ⇒ D5 回归（同一句话渲染两遍）'
+            )
 
 
 def test_select_dropdown_rich_render(page, frontend_url, providers, active_config):
@@ -230,6 +250,9 @@ def test_select_dropdown_rich_render(page, frontend_url, providers, active_confi
 
     Task 3 Step 0 的整个决策押在 antd 的 `optionRender` 上（存在才走富渲染），
     这里给它一个持久断言 —— 若哪天升 antd 把它拿掉，退路会自动暴露。
+
+    依赖：副本库里存在 active 配置（全量跑时由真实库带入，且 T4 会先写入 ollama）。
+    单跑本用例而库里无 active 配置时，触发器只有 placeholder ⇒ 末段断言会失败。
     """
     open_settings(page, frontend_url)
 
@@ -253,6 +276,17 @@ def test_select_dropdown_rich_render(page, frontend_url, providers, active_confi
         assert opt.locator(".settings-page__chip--tag").count() == len(expected), (
             f'{p["id"]}: 下拉项标签数应为 {len(expected)}'
         )
+        # 摘要也要在**下拉项**里被守护：只断言"标签个数"的话，在 optionRender 里
+        # 渲染 description 原文（正是 D5 要避免的写法）不会变红。
+        # 注意下拉项用的是 `.settings-page__option-summary`，与右栏的
+        # `.settings-page__provider-summary` 是两个类名（§6.2 的 `settings-page__option-*` 一族）。
+        option_summary = opt.locator(".settings-page__option-summary")
+        assert option_summary.count() == 1, f'{p["id"]}: 下拉项必须渲染摘要'
+        option_text = option_summary.inner_text().strip()
+        for tag in expected:
+            assert tag not in option_text, (
+                f'{p["id"]}: 下拉项摘要 "{option_text}" 含标签 "{tag}" ⇒ D5 回归'
+            )
 
     # 关掉下拉，断言**触发器**只显示名称（说明 label 传的是纯文本，没回显富内容）
     page.keyboard.press("Escape")
@@ -262,4 +296,43 @@ def test_select_dropdown_rich_render(page, frontend_url, providers, active_confi
     )
     assert page.locator(".ant-select-content").inner_text().strip() == expected_name, (
         "下拉选中态必须只显示名称（label 传纯文本），否则会把整行富内容回显到触发器里"
+    )
+
+
+def test_masked_key_is_sent_as_empty(page, frontend_url, api, providers):
+    """T8：key 未改动时前端必须传**空串**（守护 §1.3「不改 masked key 传输语义」+ B6/D10）。
+
+    为什么必须有这条：掩码对自己是**幂等**的（后端 `_mask_key` 对掩码再算一次结果相同），
+    所以"保存后掩码没变"这类朴素断言，在"把掩码当明文提交"的回归下**照样通过**。
+    唯一确定的证据是后端的空 key 分支：`/test` 收到空 key 就直接返回「缺少 API Key」。
+
+    ⚠️ 本用例同时把设计 §10.3 的已知缺陷固化了（未改 Key 时点「测试连接」必然 ok:false）。
+    那个缺陷被修好时，本用例必须同步改写。
+    """
+    # 给一个**非 ollama** 的 provider 装上 key：ollama 不需要 key，测不到空 key 分支
+    target = next(p for p in providers if p["id"] == "openai")
+    resp = api.put(
+        "/api/settings/llm/active",
+        data={
+            "provider": "openai",
+            "base_url": target["default_base_url"],
+            "model": target["default_model"],
+            "api_key": "sk-e2e-fake-key-for-mask-test",
+        },
+    )
+    assert resp.ok, resp.text
+
+    open_settings(page, frontend_url)
+
+    # 页面加载后 Key 字段是**掩码**；不做任何修改直接点「测试连接」
+    key_value = page.locator("#api_key").input_value()
+    assert "***" in key_value, f"Key 字段应显示掩码，实际 {key_value!r}"
+
+    page.get_by_role("button", name=TEST_BUTTON).click()
+    page.wait_for_selector(".settings-page__chip--fail", timeout=30000)
+
+    detail = page.locator(".settings-page__chip--fail").inner_text()
+    assert "缺少 API Key" in detail, (
+        f"前端应传空串（后端据此返回「缺少 API Key」），实际失败原因 {detail!r}"
+        " —— 若变成鉴权/连接错误，说明掩码被当成明文提交了"
     )
