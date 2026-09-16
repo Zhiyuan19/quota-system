@@ -1,11 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  Card, Form, Select, Input, Button, Space, message, Tag, Alert, Row, Col,
+  Button, Col, Form, Input, Row, Select, Skeleton, Tooltip, message,
 } from 'antd';
 import {
-  ApiOutlined, CheckCircleOutlined, CloseCircleOutlined, LoadingOutlined,
+  ApiOutlined, CheckCircleOutlined, CloseCircleOutlined,
+  InfoCircleOutlined, LoadingOutlined,
 } from '@ant-design/icons';
 import api from '../api';
+import { parseProvider } from '../lib/providerMeta';
+import '../settingsPage.css';
+
+const NOTES = [
+  'API Key 会被加密存储在本地，不会上传到任何第三方服务',
+  '未配置时，系统会回退到环境变量中的默认模型',
+  '配置仅对当前登录账号生效，不影响其他用户',
+];
 
 const SettingsPage = () => {
   const [providers, setProviders] = useState([]);
@@ -14,237 +23,357 @@ const SettingsPage = () => {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
-  const [showKey, setShowKey] = useState(false);
   const [form] = Form.useForm();
 
-  // 加载 provider 列表 + 当前激活配置
+  // 表单里正在编辑的 provider —— 驱动右栏高亮
+  const selectedProviderId = Form.useWatch('provider', form);
+  // 已保存生效的 provider —— 驱动「当前」chip 与「当前激活」卡片
+  const activeProviderId = activeConfig?.provider || '';
+  const activeProvider = providers.find((p) => p.id === activeProviderId);
+
   useEffect(() => {
+    let cancelled = false;
     (async () => {
-      setLoading(true);
+      // 刻意不在这里 setLoading(true)：loading 初值已经是 true，
+      // 而在 effect 体内同步 setState 会触发 eslint 的 react-hooks/set-state-in-effect。
       try {
         const [provRes, cfgRes] = await Promise.all([
           api.get('/settings/llm/providers'),
           api.get('/settings/llm/active'),
         ]);
-        setProviders(provRes.data);
-        setActiveConfig(cfgRes.data);
-        // 把当前配置填到表单
-        if (cfgRes.data && cfgRes.data.provider) {
+        if (cancelled) return;
+        const list = Array.isArray(provRes.data) ? provRes.data : [];
+        const cfg = cfgRes.data || null;
+        setProviders(list);
+        setActiveConfig(cfg);
+        if (cfg && cfg.provider) {
           form.setFieldsValue({
-            provider: cfgRes.data.provider,
-            base_url: cfgRes.data.base_url,
-            model: cfgRes.data.model,
-            api_key: cfgRes.data.api_key_masked || '',  // 后端返回的是 mask
+            provider: cfg.provider,
+            base_url: cfg.base_url,
+            model: cfg.model,
+            api_key: cfg.api_key_masked || '',
           });
         }
       } catch (e) {
-        message.error('加载配置失败：' + (e.message || ''));
+        if (!cancelled) message.error('加载配置失败：' + (e.message || ''));
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
+    return () => { cancelled = true; };
   }, [form]);
 
-  // 当 provider 改变时，自动填默认 base_url / model（仅当用户没改过）
-  const handleProviderChange = (providerId) => {
-    const prov = providers.find(p => p.id === providerId);
+  /** 选定提供商：左栏下拉与右栏列表共用同一条路径 */
+  const selectProvider = useCallback((providerId) => {
+    const prov = providers.find((p) => p.id === providerId);
     if (!prov) return;
-    const cur = form.getFieldsValue();
-    // 如果当前 base_url 或 model 是空的 / 等于上一个 provider 的默认值，才覆盖
     form.setFieldsValue({
       provider: providerId,
-      base_url: prov.default_base_url,
-      model: prov.default_model,
+      base_url: prov.default_base_url || '',
+      model: prov.default_model || '',
     });
-  };
+  }, [providers, form]);
+
+  /**
+   * key 未改动：字段值就是后端回给我们的掩码，且确实存过 key。
+   * 此时保存/测试都传空串，由后端保留旧值。
+   */
+  const isKeyUnchanged = useCallback((value) => (
+    Boolean(activeConfig?.api_key_set)
+    && Boolean(value)
+    && value === activeConfig.api_key_masked
+  ), [activeConfig]);
+
+  const buildPayload = (values) => ({
+    provider: values.provider,
+    base_url: values.base_url || '',
+    model: values.model || '',
+    api_key: isKeyUnchanged(values.api_key) ? '' : (values.api_key || ''),
+  });
 
   const handleTest = async () => {
+    let values;
     try {
-      const values = await form.validateFields();
-      setTesting(true);
-      setTestResult(null);
-      // 如果用户没改 api_key（还是 masked 的值），用后端存的旧 key
-      const isMaskedKey = values.api_key && values.api_key.includes('***');
-      const req = {
-        provider: values.provider,
-        base_url: values.base_url,
-        model: values.model,
-        api_key: isMaskedKey ? '' : (values.api_key || ''),
-      };
-      const res = await api.post('/settings/llm/test', req);
-      setTestResult(res.data);
+      values = await form.validateFields();
+    } catch {
+      message.warning('请先填写完整表单');
+      return;
+    }
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await api.post('/settings/llm/test', buildPayload(values));
+      setTestResult(res.data || null);
     } catch (e) {
-      if (e.errorFields) {
-        message.warning('请先填写完整表单');
-      } else {
-        message.error('测试失败：' + (e.message || ''));
-      }
+      message.error('测试失败：' + (e.message || ''));
     } finally {
       setTesting(false);
     }
   };
 
   const handleSave = async () => {
+    let values;
     try {
-      const values = await form.validateFields();
-      setSaving(true);
-      // 如果 api_key 是 mask（没改过），传空字符串表示保留原值
-      const isMaskedKey = values.api_key && values.api_key.includes('***');
-      const req = {
-        provider: values.provider,
-        base_url: values.base_url || '',
-        model: values.model || '',
-        api_key: isMaskedKey ? '' : (values.api_key || ''),
-      };
-      const res = await api.put('/settings/llm/active', req);
+      values = await form.validateFields();
+    } catch {
+      message.warning('请先填写完整表单');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await api.put('/settings/llm/active', buildPayload(values));
+      setActiveConfig(res.data || null);
       message.success('已保存配置，下次请求生效');
-      setActiveConfig(res.data);
-      // 重新拉一次 active 让 mask 更新
+      // 重新拉一次让掩码更新
       const cfgRes = await api.get('/settings/llm/active');
-      setActiveConfig(cfgRes.data);
-      form.setFieldsValue({
-        api_key: cfgRes.data.api_key_masked || '',
-      });
+      setActiveConfig(cfgRes.data || null);
+      form.setFieldsValue({ api_key: cfgRes.data?.api_key_masked || '' });
       setTestResult(null);
     } catch (e) {
-      if (e.errorFields) {
-        message.warning('请先填写完整表单');
-      } else {
-        const detail = e.response?.data?.detail || e.message;
-        message.error('保存失败：' + detail);
-      }
+      const detail = e.response?.data?.detail || e.message;
+      message.error('保存失败：' + detail);
     } finally {
       setSaving(false);
     }
   };
 
+  const handleProviderKeyDown = (event, providerId) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      selectProvider(providerId);
+    }
+  };
+
+  const providerOptions = providers.map((p) => {
+    const meta = parseProvider(p);
+    return { value: p.id, label: p.name, summary: meta.summary, tags: meta.tags };
+  });
+
   return (
-    <Card
-      title={<Space><ApiOutlined /><span>模型提供商配置</span></Space>}
-      style={{ maxWidth: 800, margin: '24px auto' }}
-      loading={loading}
-    >
-      <Alert
-        type="info"
-        showIcon
-        message="切换模型提供商后，下次 agent 请求立即生效（无需重启服务）"
-        style={{ marginBottom: 24 }}
-      />
+    <div className="settings-page">
+      <header className="settings-page__header">
+        <h1 className="settings-page__title">模型提供商配置</h1>
+        <p className="settings-page__subtitle">
+          为 Agent 选择推理服务商，并配置访问凭据与默认模型。
+        </p>
+      </header>
 
-      <Form
-        form={form}
-        layout="vertical"
-        requiredMark="optional"
-      >
-        <Form.Item
-          name="provider"
-          label="提供商"
-          rules={[{ required: true, message: '请选择提供商' }]}
-        >
-          <Select
-            placeholder="选择模型提供商"
-            onChange={handleProviderChange}
-            options={providers.map(p => ({
-              value: p.id,
-              label: (
-                <Space>
-                  <span>{p.name}</span>
-                  <span style={{ color: '#999', fontSize: 12 }}>{p.description}</span>
-                </Space>
-              ),
-            }))}
-          />
-        </Form.Item>
+      <div className="settings-page__notice">
+        <InfoCircleOutlined />
+        <span>切换模型提供商后，下次 Agent 请求立即生效，无需重启服务。</span>
+      </div>
 
-        <Form.Item
-          name="api_key"
-          label="API Key"
-          tooltip="已配置过的 Key 会以 mask 显示，不修改请直接保存"
-          rules={[{ required: false }]}
-        >
-          <Input.Password
-            placeholder="sk-..."
-            autoComplete="off"
-            visibilityToggle={{ visible: showKey, onVisibleChange: setShowKey }}
-            addonAfter={
-              <a onClick={() => setShowKey(s => !s)} style={{ fontSize: 12 }}>
-                {showKey ? '隐藏' : '显示'}
-              </a>
-            }
-          />
-        </Form.Item>
+      <div className="settings-page__grid">
+        <section className="settings-page__card">
+          {loading ? (
+            <Skeleton active paragraph={{ rows: 6 }} />
+          ) : (
+            <Form
+              form={form}
+              layout="vertical"
+              requiredMark="optional"
+              onValuesChange={() => setTestResult(null)}
+            >
+              <Form.Item
+                name="provider"
+                label="提供商"
+                rules={[{ required: true, message: '请选择提供商' }]}
+              >
+                <Select
+                  placeholder="选择模型提供商"
+                  style={{ width: '100%' }}
+                  onChange={selectProvider}
+                  options={providerOptions}
+                  optionRender={(option) => (
+                    <div className="settings-page__option">
+                      <span className="settings-page__option-name">{option.data.label}</span>
+                      {option.data.summary ? (
+                        <span className="settings-page__option-summary">{option.data.summary}</span>
+                      ) : null}
+                      {option.data.tags.map((tag) => (
+                        <span key={tag} className="settings-page__chip settings-page__chip--tag">
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                />
+              </Form.Item>
 
-        <Row gutter={16}>
-          <Col span={14}>
-            <Form.Item
-              name="base_url"
-              label="Base URL"
-              rules={[{ required: true, message: '请填写 Base URL' }]}
-            >
-              <Input placeholder="https://api.example.com/v1" />
-            </Form.Item>
-          </Col>
-          <Col span={10}>
-            <Form.Item
-              name="model"
-              label="模型"
-              rules={[{ required: true, message: '请填写模型名称' }]}
-            >
-              <Input placeholder="gpt-4o-mini" />
-            </Form.Item>
-          </Col>
-        </Row>
+              <Form.Item
+                name="api_key"
+                label="API Key"
+                tooltip="已配置过的 Key 会以掩码显示，不修改请直接保存"
+              >
+                <Input.Password placeholder="sk-..." autoComplete="off" />
+              </Form.Item>
 
-        <Form.Item>
-          <Space>
-            <Button
-              type="default"
-              icon={testing ? <LoadingOutlined /> : <ApiOutlined />}
-              onClick={handleTest}
-              loading={testing}
-            >
-              测试连接
-            </Button>
-            <Button
-              type="primary"
-              onClick={handleSave}
-              loading={saving}
-            >
-              保存配置
-            </Button>
-            {testResult && (
-              testResult.ok ? (
-                <Tag icon={<CheckCircleOutlined />} color="success">
-                  {testResult.message}
-                </Tag>
-              ) : (
-                <Tag icon={<CloseCircleOutlined />} color="error">
-                  {testResult.message}
-                </Tag>
-              )
+              <Row gutter={16}>
+                <Col xs={24} md={14}>
+                  <Form.Item
+                    name="base_url"
+                    label="Base URL"
+                    rules={[{ required: true, message: '请填写 Base URL' }]}
+                  >
+                    <Input placeholder="https://api.example.com/v1" />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} md={10}>
+                  <Form.Item
+                    name="model"
+                    label="模型"
+                    rules={[{ required: true, message: '请填写模型名称' }]}
+                  >
+                    <Input placeholder="gpt-4o-mini" />
+                  </Form.Item>
+                </Col>
+              </Row>
+
+              <div className="settings-page__actions">
+                <div className="settings-page__actions-main">
+                  <Button
+                    icon={testing ? <LoadingOutlined /> : <ApiOutlined />}
+                    onClick={handleTest}
+                    loading={testing}
+                  >
+                    测试连接
+                  </Button>
+                  <Button type="primary" onClick={handleSave} loading={saving}>
+                    保存配置
+                  </Button>
+                  {testResult ? (
+                    testResult.ok ? (
+                      <span className="settings-page__chip settings-page__chip--ok">
+                        <CheckCircleOutlined />
+                        连接成功
+                      </span>
+                    ) : (
+                      <Tooltip title={testResult.message}>
+                        <span className="settings-page__chip settings-page__chip--fail">
+                          <CloseCircleOutlined />
+                          <span className="settings-page__chip-text">{testResult.message}</span>
+                        </span>
+                      </Tooltip>
+                    )
+                  ) : null}
+                </div>
+                <div className="settings-page__actions-right">
+                  <span className="settings-page__chip settings-page__chip--current">
+                    {activeProviderId
+                      ? `当前激活 · ${activeProviderId} / ${activeConfig?.model || '—'}`
+                      : '当前未配置'}
+                  </span>
+                </div>
+              </div>
+            </Form>
+          )}
+        </section>
+
+        <aside className="settings-page__side">
+          <div className="settings-page__card">
+            <div className="settings-page__card-title">
+              <h2>当前激活</h2>
+              {activeProviderId ? (
+                <span className="settings-page__chip settings-page__chip--live">已生效</span>
+              ) : null}
+            </div>
+            {activeProviderId ? (
+              <div className="settings-page__kv">
+                <div className="settings-page__kv-row">
+                  <span className="settings-page__kv-label">提供商</span>
+                  <span className="settings-page__kv-value" data-testid="active-provider">
+                    {activeProvider?.name || activeProviderId}
+                  </span>
+                </div>
+                <div className="settings-page__kv-row">
+                  <span className="settings-page__kv-label">模型</span>
+                  <span className="settings-page__kv-value" data-testid="active-model">
+                    {activeConfig?.model || '—'}
+                  </span>
+                </div>
+                <div className="settings-page__kv-row">
+                  <span className="settings-page__kv-label">Base URL</span>
+                  <span
+                    className="settings-page__kv-value settings-page__kv-value--mono"
+                    data-testid="active-base-url"
+                  >
+                    {activeConfig?.base_url || '—'}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="settings-page__empty">尚未配置，保存一次配置后在此显示。</div>
             )}
-            {activeConfig && activeConfig.provider && (
-              <Tag color="processing">
-                当前激活：{activeConfig.provider} / {activeConfig.model}
-              </Tag>
-            )}
-          </Space>
-        </Form.Item>
-      </Form>
+          </div>
 
-      <Alert
-        type="warning"
-        showIcon
-        message="提示"
-        description={
-          <ul style={{ marginBottom: 0, paddingLeft: 20 }}>
-            <li>API Key 会用 Fernet（AES）加密后存入 SQLite</li>
-            <li>如果不配置，会 fallback 到 <code>.env</code> 里的 <code>OPENAI_API_KEY / OPENAI_BASE_URL / LLM_MODEL</code></li>
-            <li>配置仅影响您自己的 agent 请求，不影响其他用户</li>
-          </ul>
-        }
-      />
-    </Card>
+          <div className="settings-page__card">
+            <div className="settings-page__card-title">
+              <h2>可用提供商</h2>
+            </div>
+            {providers.length === 0 ? (
+              <div className="settings-page__empty">暂无可用的提供商信息。</div>
+            ) : (
+              <div className="settings-page__provider-list" data-testid="provider-list">
+                {providers.map((p) => {
+                  const meta = parseProvider(p);
+                  const isSaved = p.id === activeProviderId;
+                  const isSelected = p.id === selectedProviderId;
+                  const className = [
+                    'settings-page__provider-item',
+                    isSelected ? 'settings-page__provider-item--selected' : '',
+                    isSaved ? 'settings-page__provider-item--saved' : '',
+                  ].filter(Boolean).join(' ');
+                  return (
+                    <div
+                      key={p.id}
+                      role="button"
+                      tabIndex={0}
+                      data-provider-id={p.id}
+                      className={className}
+                      onClick={() => selectProvider(p.id)}
+                      onKeyDown={(event) => handleProviderKeyDown(event, p.id)}
+                    >
+                      <div className="settings-page__provider-head">
+                        <span className="settings-page__provider-name">{p.name}</span>
+                        {isSaved ? (
+                          <span className="settings-page__chip settings-page__chip--current">当前</span>
+                        ) : null}
+                      </div>
+                      {meta.summary ? (
+                        <div className="settings-page__provider-summary">{meta.summary}</div>
+                      ) : null}
+                      {meta.tags.length > 0 ? (
+                        <div className="settings-page__provider-tags">
+                          {meta.tags.map((tag) => (
+                            <span key={tag} className="settings-page__chip settings-page__chip--tag">
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="settings-page__card">
+            <div className="settings-page__card-title">
+              <h2>配置说明</h2>
+            </div>
+            <ol className="settings-page__notes">
+              {NOTES.map((text, index) => (
+                <li key={text}>
+                  <span className="settings-page__note-index">{index + 1}</span>
+                  <span>{text}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </aside>
+      </div>
+    </div>
   );
 };
 
