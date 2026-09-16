@@ -650,13 +650,18 @@ git commit -m "feat(web): 新增设置页样式层（作用域 .settings-page，
 
 **先决策一件事**：`optionRender` 是 antd 5.11+ 的 Select API，本步骤必须核实它在 antd 6.3.7 里确实存在。
 
-- [ ] **Step 0: 核实 `optionRender` 在 antd 6.3.7 可用**
+- [ ] **Step 0: 核实 `optionRender` 在本仓库实装的 antd 版本里可用**
+
+⚠️ **先取实际版本**：`package.json` 写的是 `^6.3.7`，caret 会漂移 —— 实测装的是 **6.4.3**。
+用 `node -p "require('antd/package.json').version"` 取真值，**不要照抄计划里的版本号**。
 
 Run:
 ```bash
-cd /home/clawhelper/telechat-latest/quota/frontend && grep -rn "optionRender" node_modules/antd/es/select/index.d.ts node_modules/rc-select/es/Select.d.ts 2>/dev/null | head -20
+cd /home/clawhelper/telechat-latest/quota/frontend && node -p "require('antd/package.json').version" && grep -rn "optionRender" node_modules/@rc-component/select/es/Select.d.ts | head -5
 ```
-Expected: 出现 `optionRender` 的签名声明。
+Expected: 打印出实际版本；并出现 `optionRender?: (oriOption: FlattenOptionData<OptionType>, info: { index: number }) => React.ReactNode`。
+
+🔴 **不要**用 `node_modules/rc-select/...` 这条路径 —— antd 6 已把 `rc-select` 换成 `@rc-component/select`，该文件不存在。更阴的是：`grep` 一个不存在的文件会**静默返回空 + exit 0**，极易被误读成"`optionRender` 不存在"从而错误地走退路。
 
 - 若**有** ⇒ 按下面 Step 1 的代码写。
 - 若**没有** ⇒ 删掉 `optionRender` 属性，并把 `providerOptions` 改成纯文本 label：
@@ -739,10 +744,17 @@ const SettingsPage = () => {
     return () => { cancelled = true; };
   }, [form]);
 
-  /** 选定提供商：左栏下拉与右栏列表共用同一条路径 */
+  /**
+   * 选定提供商：左栏下拉与右栏列表共用同一条路径。
+   *
+   * 必须显式清 testResult：`form.setFieldsValue`（source: 'external'）**不会**触发
+   * Form 的 onValuesChange —— 只有用户直接操作控件才会。少了这行，"从右栏点另一个
+   * provider"这条路径上的测试结果会原样残留（而左栏下拉路径会被 onValuesChange 清掉）。
+   */
   const selectProvider = useCallback((providerId) => {
     const prov = providers.find((p) => p.id === providerId);
     if (!prov) return;
+    setTestResult(null);
     form.setFieldsValue({
       provider: providerId,
       base_url: prov.default_base_url || '',
@@ -796,21 +808,29 @@ const SettingsPage = () => {
       return;
     }
     setSaving(true);
+    let saved = false;
     try {
       const res = await api.put('/settings/llm/active', buildPayload(values));
       setActiveConfig(res.data || null);
+      saved = true;
       message.success('已保存配置，下次请求生效');
-      // 重新拉一次让掩码更新
-      const cfgRes = await api.get('/settings/llm/active');
-      setActiveConfig(cfgRes.data || null);
-      form.setFieldsValue({ api_key: cfgRes.data?.api_key_masked || '' });
-      setTestResult(null);
     } catch (e) {
       const detail = e.response?.data?.detail || e.message;
       message.error('保存失败：' + detail);
-    } finally {
-      setSaving(false);
     }
+    // 保存成功后再刷新掩码。这一步失败**不能**被报成"保存失败"（保存其实已经生效了），
+    // 所以必须出上面的 try —— 否则用户会以为没保存、重复操作。
+    if (saved) {
+      try {
+        const cfgRes = await api.get('/settings/llm/active');
+        setActiveConfig(cfgRes.data || null);
+        form.setFieldsValue({ api_key: cfgRes.data?.api_key_masked || '' });
+        setTestResult(null);
+      } catch {
+        // 掩码没刷新不影响保存结果，保持现状即可
+      }
+    }
+    setSaving(false);
   };
 
   const handleProviderKeyDown = (event, providerId) => {
@@ -921,7 +941,7 @@ const SettingsPage = () => {
                     testResult.ok ? (
                       <span className="settings-page__chip settings-page__chip--ok">
                         <CheckCircleOutlined />
-                        连接成功
+                        {testResult.message}
                       </span>
                     ) : (
                       <Tooltip title={testResult.message}>
@@ -1061,6 +1081,15 @@ export default SettingsPage;
 Run: `cd /home/clawhelper/telechat-latest/quota/frontend && npx eslint src/pages/SettingsPage.jsx src/lib/providerMeta.js`
 Expected: 无输出（0 error）。
 
+**已知必须偏离计划的一处（实测）**：计划 Step 1 的代码块开头是
+`import React, { useCallback, useEffect, useState } from 'react';`
+但本仓库用 vite 的 automatic JSX runtime，`React` 从不被引用 ⇒ eslint 报：
+```
+  1:8  error  'React' is defined but never used  no-unused-vars
+```
+**修法：删掉默认导入**，写成 `import { useCallback, useEffect, useState } from 'react';`。
+（全仓另有 15 条同类存量错误与本次无关，**不要**顺手清。）
+
 若仍报 `react-hooks/set-state-in-effect`：说明 effect 体内还有**同步**的 setState。**不要**用 `eslint-disable` 掩盖——把那个 setState 挪到 `await` 之后，或改用 state 初值来表达。最终处理方式写进 Task 4 的执行记录。
 
 - [ ] **Step 3: 目视检查（真浏览器）**
@@ -1170,7 +1199,10 @@ def test_clicking_side_provider_syncs_form(page, frontend_url, providers, active
     assert (
         page.locator(".settings-page__provider-item").count() == len(providers)
     ), "右栏应渲染后端返回的全部 provider"
-    assert page.locator(".ant-select-selection-item").inner_text().strip() == target["name"]
+    # ⚠️ antd 6 单选态的 DOM 类名是 `.ant-select-content`；旧版的 `.ant-select-selection-item`
+    # 在 antd 6 只由**多选**生成（`@rc-component/select/.../MultipleContent.js`），
+    # 用它做 locator 会命中 0 个节点 ⇒ 超时失败而非断言失败。
+    assert page.locator(".ant-select-content").inner_text().strip() == target["name"]
 
     # Base URL / 模型被填成该 provider 的默认值
     assert page.get_by_label("Base URL", exact=True).input_value() == target["default_base_url"]
@@ -1198,14 +1230,17 @@ def test_clicking_side_provider_syncs_form(page, frontend_url, providers, active
     assert bg != "rgb(247, 250, 253)", f"悬停时选中高亮被 :hover 覆盖（实际 {bg}）"
 
 
-def test_failed_test_result_cleared_by_edit(page, frontend_url):
-    """T3：制造失败结果 ⇒ 改动表单后 chip 消失。"""
+def test_failed_test_result_cleared_by_edit(page, frontend_url, providers):
+    """T3：失败结果被清除（两条路径都覆盖）+ 省略号必须落在子元素上。"""
     open_settings(page, frontend_url)
 
-    # 不可达的 base_url ⇒ 连接被拒，快速失败（不用等 10s 超时）
-    page.get_by_label("Base URL", exact=True).fill("http://127.0.0.1:9/v1")
-    page.get_by_role("button", name=TEST_BUTTON).click()
-    page.wait_for_selector(".settings-page__chip--fail", timeout=30000)
+    def make_failure():
+        # 不可达的 base_url ⇒ 连接被拒，快速失败（不用等 10s 超时）
+        page.get_by_label("Base URL", exact=True).fill("http://127.0.0.1:9/v1")
+        page.get_by_role("button", name=TEST_BUTTON).click()
+        page.wait_for_selector(".settings-page__chip--fail", timeout=30000)
+
+    make_failure()
 
     # 单行省略号必须落在**子元素**上并真正生效：容器是 inline-flex，
     # 把 text-overflow 写在容器上不会生效（只会硬裁切）。这三个是必要前提。
@@ -1219,9 +1254,18 @@ def test_failed_test_result_cleared_by_edit(page, frontend_url):
     assert cs["ov"] == "hidden", cs
     assert cs["mw"] == "0px", cs
 
-    # 改任意字段 ⇒ 结果 chip 被清除
+    # 路径一：改表单字段 ⇒ 清除（靠 Form.onValuesChange）
     page.get_by_label("模型", exact=True).fill("settings-e2e-temp-model")
     assert page.locator(".settings-page__chip--fail").count() == 0
+
+    # 路径二：从**右栏点击**切 provider ⇒ 也必须清除。
+    # `form.setFieldsValue` 是 source:'external'，**不会**触发 onValuesChange，
+    # 这条路径只能靠 `selectProvider` 里显式 `setTestResult(null)` 兜住。
+    make_failure()
+    page.locator(f'[data-provider-id="{providers[0]["id"]}"]').click()
+    assert page.locator(".settings-page__chip--fail").count() == 0, (
+        "右栏点击切 provider 后测试结果应被清除（setFieldsValue 不触发 onValuesChange）"
+    )
 
 
 def test_save_and_persist_after_reload(page, frontend_url, api, providers):
@@ -1315,6 +1359,46 @@ def test_provider_meta_invariants(page, frontend_url, providers):
                 assert tag not in text, (
                     f'{p["id"]}: 摘要 "{text}" 含标签 "{tag}" ⇒ D5 回归（同一句话渲染两遍）'
                 )
+
+
+def test_select_dropdown_rich_render(page, frontend_url, providers, active_config):
+    """T7：下拉项富渲染真的生效 + 选中态保持纯文本（§4.4 的三处渲染口径）。
+
+    Task 3 Step 0 的整个决策押在 antd 的 `optionRender` 上（存在才走富渲染），
+    这里给它一个持久断言 —— 若哪天升 antd 把它拿掉，退路会自动暴露。
+    """
+    open_settings(page, frontend_url)
+
+    page.get_by_label("提供商", exact=True).click()
+    page.wait_for_selector(".settings-page__option", timeout=10000)
+
+    options = page.locator(".settings-page__option")
+    assert options.count() == len(providers), "下拉项数量应等于 provider 数量"
+
+    for p in providers:
+        expected = [
+            t.strip()
+            for t in DESC_BRACKET_RE.findall(p.get("description") or "")
+            if t.strip()
+        ]
+        opt = options.filter(
+            has=page.locator(f'.settings-page__option-name:text-is("{p["name"]}")')
+        )
+        assert opt.count() == 1, f'{p["id"]}: 下拉项应恰有 1 个'
+        assert opt.locator(".settings-page__option-name").inner_text().strip() == p["name"]
+        assert opt.locator(".settings-page__chip--tag").count() == len(expected), (
+            f'{p["id"]}: 下拉项标签数应为 {len(expected)}'
+        )
+
+    # 关掉下拉，断言**触发器**只显示名称（说明 label 传的是纯文本，没回显富内容）
+    page.keyboard.press("Escape")
+    expected_name = next(
+        (p["name"] for p in providers if p["id"] == active_config.get("provider")),
+        providers[0]["name"],
+    )
+    assert page.locator(".ant-select-content").inner_text().strip() == expected_name, (
+        "下拉选中态必须只显示名称（label 传纯文本），否则会把整行富内容回显到触发器里"
+    )
 ```
 
 - [ ] **Step 2: 跑用例，确认全绿**
@@ -1323,7 +1407,7 @@ Run:
 ```bash
 cd /home/clawhelper/telechat-latest/quota/e2e && python3 -m pytest test_settings_page.py -v
 ```
-Expected: `6 passed`（首次启动隔离前后端会慢一些）
+Expected: `7 passed`（首次启动隔离前后端会慢一些）
 
 - [ ] **Step 3: 反证（必须做）**
 
@@ -1346,7 +1430,7 @@ Expected: **FAILED**（摘要里出现了标签）
 **还原两条改动**，再跑全量确认通过：
 
 Run: `python3 -m pytest test_settings_page.py -v`
-Expected: `6 passed`
+Expected: `7 passed`
 
 - [ ] **Step 4: 确认真实库零写入**
 
@@ -1371,7 +1455,7 @@ Expected: 无输出。
 
 - [ ] **Step 7: 同步 `quota/e2e/README.md`**
 
-读一遍 `quota/e2e/README.md`：如果里面有 e2e 用例文件的清单，把 `test_settings_page.py`（6 条：当前激活 / 点击联动 / 结果清除 / 保存持久化 / 视觉回归 / D5 元信息不变式）补进去，格式照抄既有条目。若 README 没有文件清单，跳过本步并在执行记录里写明"README 无文件清单，未改"。
+读一遍 `quota/e2e/README.md`：如果里面有 e2e 用例文件的清单，把 `test_settings_page.py`（7 条：当前激活 / 点击联动 / 结果清除 / 保存持久化 / 视觉回归 / D5 元信息不变式 / 下拉富渲染）补进去，格式照抄既有条目。若 README 没有文件清单，跳过本步并在执行记录里写明"README 无文件清单，未改"。
 
 - [ ] **Step 8: 在 spec 末尾追加执行记录**
 
@@ -1392,7 +1476,7 @@ Expected: 无输出。
 ```bash
 cd /home/clawhelper/telechat-latest
 git add quota/e2e/test_settings_page.py quota/e2e/README.md quota/docs/superpowers/specs/2026-09-16-settings-page-redesign-design.md
-git commit -m "test(e2e): 设置页用例入库（6 条：当前激活/点击联动/结果清除/保存持久化/视觉回归/D5 元信息不变式）; docs(spec): 执行记录"
+git commit -m "test(e2e): 设置页用例入库（7 条：当前激活/点击联动/结果清除/保存持久化/视觉回归/D5 元信息不变式/下拉富渲染）; docs(spec): 执行记录"
 ```
 
 提交后用 `git show --stat HEAD` 确认**只有这 3 个文件**，`quota/data/quota.db` 不在其中。
@@ -1403,7 +1487,7 @@ git commit -m "test(e2e): 设置页用例入库（6 条：当前激活/点击联
 
 - [ ] `parseProvider` 有临时用例覆盖并通过反证（脚本已删除）
 - [ ] `SettingsPage.jsx` 重写完成；`npx eslint` 对两个前端文件均 0 error
-- [ ] `quota/e2e/test_settings_page.py` 6 用例全过，且 **T3 与 T6 都通过反证**
+- [ ] `quota/e2e/test_settings_page.py` 7 用例全过，且 **T3 与 T6 都通过反证**
 - [ ] `quota/data/quota.db` 的 md5 全程未变
 - [ ] 每个 Task 各自成一次提交；`git status --porcelain` 中除 `quota/data/quota.db` 外无未提交改动
 - [ ] spec 第 11 节执行记录已填写（无占位符）

@@ -242,7 +242,7 @@ export function parseProvider(provider)
 
 | 场景 | 处理 |
 |---|---|
-| 从未配置过（F7，`provider === ""`） | 右栏「当前激活」显示「尚未配置」，三行值显示 `—`，**不显示**「已生效」chip；表单不回填 |
+| 从未配置过（F7，`provider === ""`） | 右栏「当前激活」显示一句空态文案「尚未配置，保存一次配置后在此显示。」，**不渲染**那三行、也**不显示**「已生效」chip；表单不回填 |
 | `GET /providers` 失败 | `message.error`；左栏下拉空、右栏列表走空态文案 |
 | `GET /active` 失败 | `message.error`；右栏空态 |
 | 加载中 | 左栏卡片内 `Skeleton`（不用整卡 `loading` 遮罩，避免布局跳动） |
@@ -287,6 +287,7 @@ export function parseProvider(provider)
 | T4 保存 + 刷新持久化 | 切 `ollama`（无需 key ⇒ 避开 §7 的 400）保存 ⇒「当前」chip 迁移；reload 后仍生效 |
 | T5 视觉回归 | 卡片 `background-color` 为不透明白 + `backdrop-filter: none`（证明 D2 生效）、无横向滚动条、1000px 视口下折为单列 |
 | T6 元信息不变式 | **D5 的持久保护**：每个 provider 的标签集合 == `description` 括号内容，且摘要文本**不含**任何标签（防同一句话渲染两遍）。`parseProvider` 的临时 node 用例按 §1.3 不入库，因此 T6 是该纯函数**唯一**的长期回归网——反证时必须能看到它变红 |
+| T7 下拉富渲染 | §4.4 三处渲染口径的持久断言：下拉项渲染 name + summary + 标签（证明 antd `optionRender` 真的被调用），且**触发器只显示名称**（证明 `label` 传的是纯文本、没回显富内容） |
 
 ---
 
