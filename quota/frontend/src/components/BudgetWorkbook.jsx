@@ -35,6 +35,7 @@ import { createUniverInstance, disposeUniver } from '../lib/univer/setup';
 import { getPreview, savePreview, rowOp } from '../lib/api/preview';
 import PreviewRowToolbar from './PreviewRowToolbar';
 import QuotaPickerModal from './QuotaPickerModal';
+import WorkItemPickerModal from './WorkItemPickerModal';
 import { parseRowOpError, buildInsertPayload, QUOTA_SHEETS, rowEntryOf } from '../lib/preview/rowOps';
 
 const { Text } = Typography;
@@ -719,6 +720,14 @@ const BudgetWorkbook = ({ sessionId }) => {
           <QuotaPickerModal
             open={pickerOpen}
             budgetType={selection.sheetName === '表三丙' ? 'instrument' : 'construction'}
+            submitting={saving}
+            onCancel={() => setPickerOpen(false)}
+            onPick={handlePickQuota}
+          />
+        )}
+        {selection.sheetName === '集成工作量细表' && (
+          <WorkItemPickerModal
+            open={pickerOpen}
             submitting={saving}
             onCancel={() => setPickerOpen(false)}
             onPick={handlePickQuota}
