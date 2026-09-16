@@ -85,7 +85,7 @@ def test_discard_restores_grid(workbook, api):
 
 
 def test_leave_guard_pushstate_navigation(workbook, api):
-    """网内导航（点「返回预算表编辑器」）→ 必须弹确认；取消则留在本页。"""
+    """网内导航（点「返回预算助手」）→ 必须弹确认；取消则留在本页。"""
     dialogs = []
     workbook.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
 
@@ -93,7 +93,7 @@ def test_leave_guard_pushstate_navigation(workbook, api):
     _set_cell(workbook, SHEET, row, col, 7)
     workbook.get_by_text("保存修改（1）").wait_for(timeout=30_000)
 
-    workbook.get_by_role("button", name="返回预算表编辑器").click()
+    workbook.get_by_role("button", name="返回预算助手").click()
     workbook.wait_for_timeout(1500)
     assert dialogs and dialogs[0] == CONFIRM_TEXT, f"应弹确认，实际 {dialogs}"
     assert "/workbook" in workbook.url, "取消后必须留在预览页"

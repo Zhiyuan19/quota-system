@@ -20,9 +20,15 @@ const BudgetWorkbookPage = () => {
             type="text"
             icon={<ArrowLeftOutlined />}
             size="large"
-            onClick={() => navigate(`/agent/${sessionId}/budget`)}
+            onClick={() => {
+              // 回预算助手聊天页并**恢复当前会话**：聊天页只在挂载时读一次
+              // quota_last_session（读完即删），离开前重写这个键即可带上 sessionId。
+              // 原先这里回 /budget 编辑器；该编辑器已废弃（入口改指本预览页），暂保留页面不删。
+              localStorage.setItem('quota_last_session', String(sessionId));
+              navigate('/agent');
+            }}
           >
-            返回预算表编辑器
+            返回预算助手
           </Button>
           <Text strong style={{ fontSize: 16 }}>预算表在线预览</Text>
           <Text type="secondary">数据区可编辑 · 灰底只读</Text>

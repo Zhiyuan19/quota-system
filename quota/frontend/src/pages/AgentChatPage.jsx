@@ -1264,7 +1264,7 @@ const AgentChatPage = () => {
               <Space>
                 {budgetReady && (
                   <Button size="small" type="primary"
-                    onClick={() => navigate(`/agent/${activeSession?.id}/budget`)}
+                    onClick={() => navigate(`/agent/${activeSession?.id}/workbook`)}
                   >
                     预览预算
                   </Button>
