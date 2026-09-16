@@ -63,10 +63,17 @@ const SettingsPage = () => {
     return () => { cancelled = true; };
   }, [form]);
 
-  /** 选定提供商：左栏下拉与右栏列表共用同一条路径 */
+  /**
+   * 选定提供商：左栏下拉与右栏列表共用同一条路径。
+   *
+   * 必须显式清 testResult：`form.setFieldsValue`（source: 'external'）**不会**触发
+   * Form 的 onValuesChange —— 只有用户直接操作控件才会。少了这行，"从右栏点另一个
+   * provider"这条路径上的测试结果会原样残留（而左栏下拉路径会被 onValuesChange 清掉）。
+   */
   const selectProvider = useCallback((providerId) => {
     const prov = providers.find((p) => p.id === providerId);
     if (!prov) return;
+    setTestResult(null);
     form.setFieldsValue({
       provider: providerId,
       base_url: prov.default_base_url || '',
@@ -120,21 +127,29 @@ const SettingsPage = () => {
       return;
     }
     setSaving(true);
+    let saved = false;
     try {
       const res = await api.put('/settings/llm/active', buildPayload(values));
       setActiveConfig(res.data || null);
+      saved = true;
       message.success('已保存配置，下次请求生效');
-      // 重新拉一次让掩码更新
-      const cfgRes = await api.get('/settings/llm/active');
-      setActiveConfig(cfgRes.data || null);
-      form.setFieldsValue({ api_key: cfgRes.data?.api_key_masked || '' });
-      setTestResult(null);
     } catch (e) {
       const detail = e.response?.data?.detail || e.message;
       message.error('保存失败：' + detail);
-    } finally {
-      setSaving(false);
     }
+    // 保存成功后再刷新掩码。这一步失败**不能**被报成"保存失败"（保存其实已经生效了），
+    // 所以必须出上面的 try —— 否则用户会以为没保存、重复操作。
+    if (saved) {
+      try {
+        const cfgRes = await api.get('/settings/llm/active');
+        setActiveConfig(cfgRes.data || null);
+        form.setFieldsValue({ api_key: cfgRes.data?.api_key_masked || '' });
+        setTestResult(null);
+      } catch {
+        // 掩码没刷新不影响保存结果，保持现状即可
+      }
+    }
+    setSaving(false);
   };
 
   const handleProviderKeyDown = (event, providerId) => {
@@ -245,7 +260,7 @@ const SettingsPage = () => {
                     testResult.ok ? (
                       <span className="settings-page__chip settings-page__chip--ok">
                         <CheckCircleOutlined />
-                        连接成功
+                        {testResult.message}
                       </span>
                     ) : (
                       <Tooltip title={testResult.message}>
