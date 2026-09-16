@@ -1,0 +1,265 @@
+"""模型提供商设置页（/settings）的端到端用例。
+
+复用 e2e/conftest.py 的隔离基建：
+  - 隔离后端跑在**副本库**上，所以「保存配置」只写副本，真实库零写入。
+  - 登录态由 token fixture 直接签 JWT（username=GPDI），不需要密码。
+"""
+import re
+
+import pytest
+
+TEST_BUTTON = re.compile(r"测\s*试\s*连\s*接")
+SAVE_BUTTON = re.compile(r"保\s*存\s*配\s*置")
+#: 后端 description 里的括号段（与前端 providerMeta 的 BRACKET_RE 同口径）
+DESC_BRACKET_RE = re.compile(r"[（(]([^）)]*)[）)]")
+
+
+def open_settings(page, frontend_url):
+    """打开设置页并等到右栏提供商列表渲染出来。"""
+    page.goto(f"{frontend_url}/settings")
+    page.wait_for_selector('[data-testid="provider-list"]')
+
+
+@pytest.fixture
+def providers(api):
+    resp = api.get("/api/settings/llm/providers")
+    assert resp.ok, resp.text
+    return resp.json()
+
+
+@pytest.fixture
+def active_config(api):
+    resp = api.get("/api/settings/llm/active")
+    assert resp.ok, resp.text
+    return resp.json()
+
+
+def test_active_config_matches_api(page, frontend_url, active_config):
+    """T1：右栏「当前激活」三行值 == GET /api/settings/llm/active 的真值。"""
+    open_settings(page, frontend_url)
+
+    if active_config.get("provider"):
+        assert page.get_by_test_id("active-provider").inner_text().strip()
+        assert page.get_by_test_id("active-model").inner_text().strip() == active_config["model"]
+        assert (
+            page.get_by_test_id("active-base-url").inner_text().strip()
+            == active_config["base_url"]
+        )
+        assert page.locator(".settings-page__chip--live").count() == 1
+    else:
+        assert page.locator(".settings-page__chip--live").count() == 0
+
+
+def test_clicking_side_provider_syncs_form(page, frontend_url, providers, active_config):
+    """T2：点右栏提供商 ⇒ 左栏表单同步默认值；「当前」chip 不动，高亮跟随。"""
+    original = active_config.get("provider") or ""
+    target_id = "ollama" if original != "ollama" else "deepseek"
+    target = next(p for p in providers if p["id"] == target_id)
+
+    open_settings(page, frontend_url)
+    page.locator(f'[data-provider-id="{target_id}"]').click()
+
+    # 左栏下拉显示该 provider 的名称
+    assert (
+        page.locator(".settings-page__provider-item").count() == len(providers)
+    ), "右栏应渲染后端返回的全部 provider"
+    # ⚠️ antd 6 单选态的 DOM 类名是 `.ant-select-content`；旧版的 `.ant-select-selection-item`
+    # 在 antd 6 只由**多选**生成（`@rc-component/select/.../MultipleContent.js`），
+    # 用它做 locator 会命中 0 个节点 ⇒ 超时失败而非断言失败。
+    assert page.locator(".ant-select-content").inner_text().strip() == target["name"]
+
+    # Base URL / 模型被填成该 provider 的默认值
+    assert page.get_by_label("Base URL", exact=True).input_value() == target["default_base_url"]
+    assert page.get_by_label("模型", exact=True).input_value() == target["default_model"]
+
+    # 高亮跟到新项
+    assert "provider-item--selected" in (
+        page.locator(f'[data-provider-id="{target_id}"]').get_attribute("class") or ""
+    )
+
+    # 「当前」chip 仍在原来那个 provider 上（未保存，不迁移）
+    if original:
+        assert (
+            page.locator(f'[data-provider-id="{original}"] .settings-page__chip--current').count()
+            == 1
+        )
+    assert page.locator(f'[data-provider-id="{target_id}"] .settings-page__chip--current').count() == 0
+
+    # 选中项被 hover 时不能丢掉高亮（:hover 的特异性 (0,2,0) 高于 --selected (0,1,0)，
+    # 不显式兜住就会在指针移上去的一刻把"正在编辑"的高亮抹掉）
+    item = page.locator(f'[data-provider-id="{target_id}"]')
+    item.hover()
+    page.wait_for_timeout(300)  # 等 0.2s 过渡结束
+    bg = item.evaluate("el => getComputedStyle(el).backgroundColor")
+    assert bg != "rgb(247, 250, 253)", f"悬停时选中高亮被 :hover 覆盖（实际 {bg}）"
+
+
+def test_failed_test_result_cleared_by_edit(page, frontend_url, providers):
+    """T3：失败结果被清除（两条路径都覆盖）+ 省略号必须落在子元素上。"""
+    open_settings(page, frontend_url)
+
+    def make_failure():
+        # 不可达的 base_url ⇒ 连接被拒，快速失败（不用等 10s 超时）
+        page.get_by_label("Base URL", exact=True).fill("http://127.0.0.1:9/v1")
+        page.get_by_role("button", name=TEST_BUTTON).click()
+        page.wait_for_selector(".settings-page__chip--fail", timeout=30000)
+
+    make_failure()
+
+    # 单行省略号必须落在**子元素**上并真正生效：容器是 inline-flex，
+    # 把 text-overflow 写在容器上不会生效（只会硬裁切）。这三个是必要前提。
+    text_el = page.locator(".settings-page__chip--fail > .settings-page__chip-text")
+    assert text_el.count() == 1, "失败 chip 的文案必须包在 .settings-page__chip-text 里"
+    cs = text_el.evaluate(
+        "el => { const s = getComputedStyle(el);"
+        " return { tf: s.textOverflow, ov: s.overflowX, mw: s.minWidth }; }"
+    )
+    assert cs["tf"] == "ellipsis", cs
+    assert cs["ov"] == "hidden", cs
+    assert cs["mw"] == "0px", cs
+
+    # 路径一：改表单字段 ⇒ 清除（靠 Form.onValuesChange）
+    page.get_by_label("模型", exact=True).fill("settings-e2e-temp-model")
+    assert page.locator(".settings-page__chip--fail").count() == 0
+
+    # 路径二：从**右栏点击**切 provider ⇒ 也必须清除。
+    # `form.setFieldsValue` 是 source:'external'，**不会**触发 onValuesChange，
+    # 这条路径只能靠 `selectProvider` 里显式 `setTestResult(null)` 兜住。
+    make_failure()
+    page.locator(f'[data-provider-id="{providers[0]["id"]}"]').click()
+    assert page.locator(".settings-page__chip--fail").count() == 0, (
+        "右栏点击切 provider 后测试结果应被清除（setFieldsValue 不触发 onValuesChange）"
+    )
+
+
+def test_save_and_persist_after_reload(page, frontend_url, api, providers):
+    """T4：保存配置 ⇒「当前」chip 迁移；reload 后仍生效，且服务端真值同步。"""
+    # ollama 不需要 API Key ⇒ 避开「新 provider 且无 key ⇒ 400」
+    target = next(p for p in providers if p["id"] == "ollama")
+
+    open_settings(page, frontend_url)
+    page.locator('[data-provider-id="ollama"]').click()
+    page.get_by_role("button", name=SAVE_BUTTON).click()
+
+    # 等右栏「当前激活」刷新为新模型（保存成功后组件会重新拉一次 /active）
+    page.wait_for_function(
+        "expected => {"
+        " const el = document.querySelector('[data-testid=\"active-model\"]');"
+        " return !!el && el.textContent.trim() === expected;"
+        " }",
+        arg=target["default_model"],
+        timeout=15000,
+    )
+
+    cfg = api.get("/api/settings/llm/active").json()
+    assert cfg["provider"] == "ollama"
+    assert cfg["model"] == target["default_model"]
+
+    # 刷新后仍生效
+    page.reload()
+    page.wait_for_selector('[data-testid="provider-list"]')
+    assert page.get_by_test_id("active-model").inner_text().strip() == target["default_model"]
+    assert (
+        page.locator('[data-provider-id="ollama"] .settings-page__chip--current').count() == 1
+    )
+
+
+def test_cards_opaque_no_glass_no_h_scroll_and_stacks(page, frontend_url):
+    """T5：卡片实心白（证明没用 antd Card ⇒ 没被 agentPage.css 玻璃化）、无横滚、窄屏单列。"""
+    open_settings(page, frontend_url)
+
+    styles = page.locator(".settings-page__card").first.evaluate(
+        "el => { const s = getComputedStyle(el);"
+        " return { bg: s.backgroundColor, bd: s.backdropFilter }; }"
+    )
+    assert styles["bg"] == "rgb(255, 255, 255)", f"卡片应为实心白，实际 {styles['bg']}"
+    assert styles["bd"] in ("none", ""), f"卡片不应有 backdrop-filter，实际 {styles['bd']}"
+
+    assert page.evaluate(
+        "() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+    ), "不应出现横向滚动条"
+
+    # 宽视口两列
+    wide = page.locator(".settings-page__grid").evaluate(
+        "el => getComputedStyle(el).gridTemplateColumns"
+    )
+    assert len(wide.split()) == 2, f"宽视口应为两列，实际 {wide}"
+
+    # 窄视口单列
+    page.set_viewport_size({"width": 1000, "height": 900})
+    narrow = page.locator(".settings-page__grid").evaluate(
+        "el => getComputedStyle(el).gridTemplateColumns"
+    )
+    assert len(narrow.split()) == 1, f"窄视口应折为单列，实际 {narrow}"
+
+    # 留档截图，供与参考图人工比对
+    page.set_viewport_size({"width": 1700, "height": 1000})
+    page.screenshot(path="/tmp/settings-page.png", full_page=True)
+
+
+def test_provider_meta_invariants(page, frontend_url, providers):
+    """T6 / D5 的持久保护：标签口径与 description 括号内容一致，且摘要不含标签。
+
+    这是 `providerMeta.parseProvider` 唯一的长期回归保护 —— 它的临时 node 用例按计划
+    不入库（项目前端无测试框架）。把实现改成"直接用原文当摘要"时本用例必须变红
+    （同一改法在临时用例上会让 11 条 FAILED）。
+    """
+    open_settings(page, frontend_url)
+    for p in providers:
+        item = page.locator(f'[data-provider-id="{p["id"]}"]')
+
+        got = [t.strip() for t in item.locator(".settings-page__chip--tag").all_inner_texts()]
+        expected = [
+            t.strip()
+            for t in DESC_BRACKET_RE.findall(p.get("description") or "")
+            if t.strip()
+        ]
+        assert got == expected, f'{p["id"]}: 标签应为 {expected}，实际 {got}'
+
+        summary_el = item.locator(".settings-page__provider-summary")
+        if summary_el.count():
+            text = summary_el.inner_text().strip()
+            for tag in got:
+                assert tag not in text, (
+                    f'{p["id"]}: 摘要 "{text}" 含标签 "{tag}" ⇒ D5 回归（同一句话渲染两遍）'
+                )
+
+
+def test_select_dropdown_rich_render(page, frontend_url, providers, active_config):
+    """T7：下拉项富渲染真的生效 + 选中态保持纯文本（§4.4 的三处渲染口径）。
+
+    Task 3 Step 0 的整个决策押在 antd 的 `optionRender` 上（存在才走富渲染），
+    这里给它一个持久断言 —— 若哪天升 antd 把它拿掉，退路会自动暴露。
+    """
+    open_settings(page, frontend_url)
+
+    page.get_by_label("提供商", exact=True).click()
+    page.wait_for_selector(".settings-page__option", timeout=10000)
+
+    options = page.locator(".settings-page__option")
+    assert options.count() == len(providers), "下拉项数量应等于 provider 数量"
+
+    for p in providers:
+        expected = [
+            t.strip()
+            for t in DESC_BRACKET_RE.findall(p.get("description") or "")
+            if t.strip()
+        ]
+        opt = options.filter(
+            has=page.locator(f'.settings-page__option-name:text-is("{p["name"]}")')
+        )
+        assert opt.count() == 1, f'{p["id"]}: 下拉项应恰有 1 个'
+        assert opt.locator(".settings-page__option-name").inner_text().strip() == p["name"]
+        assert opt.locator(".settings-page__chip--tag").count() == len(expected), (
+            f'{p["id"]}: 下拉项标签数应为 {len(expected)}'
+        )
+
+    # 关掉下拉，断言**触发器**只显示名称（说明 label 传的是纯文本，没回显富内容）
+    page.keyboard.press("Escape")
+    expected_name = next(
+        (p["name"] for p in providers if p["id"] == active_config.get("provider")),
+        providers[0]["name"],
+    )
+    assert page.locator(".ant-select-content").inner_text().strip() == expected_name, (
+        "下拉选中态必须只显示名称（label 传纯文本），否则会把整行富内容回显到触发器里"
+    )

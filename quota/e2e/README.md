@@ -57,3 +57,20 @@ spec §8.3 / D11）驱动选区、读单元格。`vite preview` 提供的是**�
   ⇒ 用例要在重新插入/刷新后重新定位行，不能复用旧 id。
 - 用 API 造完数据**必须 `reload_workbook`**，否则按旧 coord_map 定位会删错行。
 - 删 TEMP 钩子判净时不要用 `grep -c "__wb"`（源码里有既存的 `__wbSentinel`）。
+
+## 设置页（`/settings`）的断言口径（写用例前先读）
+
+- 🔴 **antd 6 单选 Select 的 DOM 类名是 `.ant-select-content`**。旧版的
+  `.ant-select-selection-item` 在 antd 6 **只由多选生成** ⇒ 拿它做 locator 会命中
+  0 个节点，表现为**超时失败**而不是断言失败（很难看出根因）。
+- 🔴 **`form.setFieldsValue` 不触发 `Form.onValuesChange`**（rc-field-form 里它是
+  `source:'external'`，只有用户操作控件才走 `updateValue`）。所以"程序化改值也要清某个
+  UI 状态"的地方，组件必须自己显式做；用例要**分别覆盖**两条路径（用户改字段 / 右栏点击）。
+- 🔴 **`inline-flex` 容器上写 `text-overflow: ellipsis` 不生效**（文本成了匿名 flex 项，
+  只会在容器边界**硬裁切**）。省略号必须由**子元素**承担 ⇒ 断言要打在子元素的计算值上
+  （`textOverflow` / `overflowX` / `minWidth` 三项），不要断言容器。
+- ⚠️ **`:hover` 特异性 (0,2,0) 压过 `--selected` (0,1,0)**：要断言"选中态高亮"必须
+  **先 hover 再读背景色**，否则这个回归测不出来。
+- ⚠️ 保存配置的用例请切到 **`ollama`**：后端允许它没有 API Key（其他 provider 会因
+  「新 provider 且无 key ⇒ 400」而失败）。
+- T5 会把全页截图写到 `/tmp/settings-page.png`，供与设计稿人工比对（不进仓库）。

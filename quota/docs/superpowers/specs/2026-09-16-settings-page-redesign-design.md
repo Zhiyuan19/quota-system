@@ -302,3 +302,53 @@ export function parseProvider(provider)
    - **本轮可选的低成本缓解**：失败文案为「缺少 API Key」时追加一句「未修改 Key 时需重新输入完整 Key 才能测试」。纯前端、零风险；不做也可以
 4. **右栏会变长**。8 个 provider（参考图只画了 4 个）会让右栏明显高于左栏。首版不做限高滚动，先看实际观感。
 5. **`optionRender` 在 antd 6 的可用性需在实施时核实**（若不可用，退化为把 `name` 与 `summary` 拼成纯文本 `label`）。
+
+---
+
+## 11. 执行记录
+
+### Task 1 — `parseProvider` 纯函数
+
+- 临时 node 用例 **20 条全过**（计划初版写"14 条"是数错了：8 条参数化 + 9 条独立 = 17，本版又补 3 条 = 20）
+- ⚠️ 反证：**计划原本指定的反证方式咬不住** —— 把 `.replace(BRACKET_RE, ' ')` 的 `' '` 改成 `''`，在用例集上与正确实现**语义等价**（`trim()` 会吃掉边缘空格），跑出 0 FAILED。换成"`summary = description`（原文当摘要）"后 **11 条 FAILED**，反证才成立
+- eslint 0 error；`\p{L}` 未触发解析问题，**未降级实现**
+- 规格审查抓到 1 处 **design ↔ plan 不一致**：设计 §4.3 要求"残留的 `·、,/` 归一"，而计划代码只做了空白归一（`'A (甲) · (乙)'` → `"A ·"`，悬空分隔符在 UI 上可见）⇒ 补首尾清理
+- 质量审查又抓到**尾部字符类漏了半角 `,`**（`"支持流式, (实验)"` → 残留尾逗号）⇒ 收敛为具名常量 `EDGE_LEADING_RE` / `EDGE_TRAILING_RE`，并在注释里写明"改一处必须改两处"
+- 🔴 该模块的临时用例按 §1.3 **不入库**；它的长期回归保护是 Task 4 的 **T6**
+
+### Task 2 — `settingsPage.css`
+
+- 纯样式，**无独立验证**（eslint 不解析 `.css` —— 实测对本文件是"零覆盖"，不是"通过"）。与计划逐字一致；**47 条规则全部以 `.settings-page` 作用域化**；postcss 解析通过；与 `agentPage.css` 的选择器集合互斥（不会互相压过）；与 `budgetEditor.css` 的 `.budget-section` 逐值一致（4 项，padding 不在声称范围）
+- 质量审查用**真实 Chromium 对照实验**（A/B/C/D 四个变体）抓到 2 处真实失效：
+  1. `.chip--fail` 的 `text-overflow: ellipsis` 在 `inline-flex` 下**不生效**（只硬裁切，把错误信息截成半词）⇒ 改为由子元素 `.settings-page__chip-text` 承担三段式
+  2. `.provider-item:hover` 特异性 (0,2,0) 压过 `--selected` (0,1,0) ⇒ **鼠标悬停时"正在编辑"的高亮消失**，直接破坏 D6/§5.3 的语义 ⇒ 补 `--selected:hover`
+  - 另补 `:focus-visible` 焦点环（与 `agentPage.css` / `budgetEditor.css` 的既有做法一致）
+  - 这两条都写进了 T2/T3 的持久断言
+
+### Task 3 — `SettingsPage.jsx` 重写
+
+- eslint 0 error。**必须偏离计划一处**：计划代码首行 `import React, { ... } from 'react'` 中 `React` 未被引用 ⇒ `no-unused-vars` error（本仓库用 vite 的 automatic JSX runtime）⇒ 删掉默认导入。全仓另有 15 条同类存量错误，**未顺手清**
+- `optionRender` 核实结论：**存在且真的被调用**。但计划给的那条 grep 路径是错的 —— antd 6 已把 `rc-select` 换成 `@rc-component/select`，且 **`grep` 一个不存在的文件会静默返回空 + exit 0**，极易被误读成"该 API 不存在"而错误地走退路。**实装 antd 版本是 6.4.3**（`package.json` 写 `^6.3.7`，caret 漂移）
+- Step 3 的目视 7 项用一次性 Playwright 脚本提取客观指标：**22/22 通过**（双列栅格、当前激活与 API 逐字一致、8 个 provider + 「当前」chip + 左蓝竖条、点击联动含 chip 不迁移、卡片实心白且 `backdrop-filter: none`、无横滚、1000px 视口折单列、`pageerror` 为 0）
+- 质量审查抓到 **1 处真实路径缺口**：`selectProvider` 走 `form.setFieldsValue`，而它是 `source:'external'`、**不触发 `onValuesChange`** ⇒ "从右栏点击切 provider"这条路径上测试结果会残留（B2 的语义在右侧路径失效）⇒ 显式补 `setTestResult(null)`
+- 顺带修：保存成功后二次 `GET /active` 失败时**不再误报"保存失败"**（保存其实已生效，误报会让用户重复操作）
+- 审查还查出**计划里的 e2e 选择器已过期**：`.ant-select-selection-item` 在 antd 6 单选态**不存在** ⇒ T2 会超时失败 ⇒ 改为 `.ant-select-content`
+
+### Task 4 — e2e 入库 + 视觉比对
+
+- `quota/e2e/test_settings_page.py`：**7 用例全过**（约 9 秒，含隔离前后端启动）
+- 两条反证都真跑过、都成立，且都已还原（还原后全量 **7 passed**）：
+  - **A**（禁用 `onValuesChange`）⇒ `test_failed_test_result_cleared_by_edit` **FAILED**：`assert 1 == 0`（失败 chip 残留）
+  - **B**（把摘要改成 `description` 原文，即 D5 回归）⇒ `test_provider_meta_invariants` **FAILED**：`openai: 摘要 "OpenAI 官方 (GPT-4o / 4o-mini / o1)" 含标签 "GPT-4o / 4o-mini / o1"`
+- **真实库零写入**：`data/quota.db` 的 mtime 停在 `18:29:54`，而 e2e 在 `18:38` 之后跑了两轮 ⇒ 隔离生效（8000 上的常驻后端进程年龄 5h32m，与本次无关）
+- 视觉：`/tmp/settings-page.png`（full_page，1700×1000 视口）与 §6 逐块一致 —— 页头 / 蓝色提示条 / 双列 / 右栏三卡（当前激活 + 「已生效」chip、8 个可用提供商含摘要与标签 chip 及「当前」标记与蓝竖条、配置说明带圆形序号）/ 操作条右侧「当前激活 · ollama / llama3.1」
+- **与参考图的已知差异**：① 主按钮沿用项目蓝灰渐变（用户已拍板；参考图是亮蓝）；② 参考图的"可用提供商"只画了 4 项，实际渲染 8 项 ⇒ 右栏明显高于左栏
+- `quota/e2e/README.md` 无"用例文件清单"，但新增了一节「设置页（`/settings`）的断言口径」，把本轮踩到的 3 个硬坑（antd 6 类名、`setFieldsValue` 不触发 `onValuesChange`、`inline-flex` 省略号）记进去供后续写用例参考
+
+### 未验证 / 已知取舍
+
+- 触屏返回手势、`replaceState` / `navigate(x, {replace:true})` 的离开拦截不在本次范围（属既有 P1 边界）
+- §10.3 的既有缺陷（未改 API Key 时点「测试连接」必然 `ok:false`）**未修**；本轮也**未加**"需重新输入完整 Key"的文案缓解（spec 标为可选）
+- 已知 Minor 未修：M2（首屏加载期间右栏会先闪一下空态）、M3（`Promise.all` 把两个请求绑成一体，任一失败两边都空）、M5（切 provider 不重置 `api_key` 字段，既有取舍）
+- 视觉比对是**基于截图与设计逐块人工核对**，未做像素级 diff
+- `quota/data/quota.db` 在工作区仍为 `M`（常驻后端进程所写），**未提交、未 stash**
