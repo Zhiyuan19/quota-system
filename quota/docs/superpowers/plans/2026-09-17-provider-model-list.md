@@ -994,6 +994,7 @@ Expected: 无输出（0 problems）
 3. 输入 `flash` → 候选被过滤
 4. 选中 `deepseek-flash` → 输入框变为该值
 5. 手输 `my-own-model` → 值保留不被清空
+6. 确认「模型」与左侧 `Base URL` 两个控件**并排高度一致** —— 「模型」从 `.ant-input` 变成了 `.ant-select`，样式改由 `agentPage.css` 的 `.ant-select-selector` 规则接管，两个控件默认高度若不同会错位。**e2e 不覆盖视觉，只能手看。**
 
 - [ ] **Step 6: 提交**
 
@@ -1105,6 +1106,19 @@ git commit -m "chore(settings): 刷新 8 家 provider 的 default_model 与模�
 MODELS_ENDPOINT_GLOB = "**/api/settings/llm/providers/*/models"
 
 
+def model_options(page):
+    """「模型」下拉里**可见**的候选项。
+
+    ⚠️ 不能用全局 `.ant-select-item-option`：① 页面上有两个 Select 系控件
+    （提供商 `Select` + 模型 `AutoComplete`）；② antd 的 Popup 关闭后**仍留在 DOM**
+    （`*-hidden`）⇒ 上一下拉的隐藏残留项会被 `count()` 一并计入。
+    （同类坑已在本页踩过一次，见 `provider_trigger` 与 `quota/e2e/README.md`。）
+    """
+    return page.locator(
+        ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option"
+    )
+
+
 def test_model_field_is_input_and_still_label_accessible(page, frontend_url, providers):
     """T-M1：换控件后 `get_by_label("模型")` 必须仍命中一个可输入的 INPUT。
 
@@ -1126,9 +1140,9 @@ def test_model_dropdown_lists_candidates_and_selects(page, frontend_url):
 
     field = page.get_by_label("模型", exact=True)
     field.click()
-    page.wait_for_selector(".ant-select-item-option", timeout=20000)
 
-    options = page.locator(".ant-select-item-option")
+    options = model_options(page)
+    options.first.wait_for(timeout=20000)
     assert options.count() >= 1, "deepseek 应至少有 1 个候选"
 
     wanted = options.first.inner_text().strip()
@@ -1194,7 +1208,7 @@ cd /home/clawhelper/telechat-latest/quota/e2e && python3 -m pytest test_settings
 
 Expected: **4 passed**
 
-> ⚠️ 若 `test_model_dropdown_lists_candidates_and_selects` 在 `wait_for_selector(".ant-select-item-option")` 超时：
+> ⚠️ 若 `test_model_dropdown_lists_candidates_and_selects` 在 `model_options(page).first.wait_for(...)` 超时：
 > 1. 先确认后端新端点已生效（Task 8 Step 1 的重启）—— 未重启的后端会返回 404，候选为空
 > 2. 再用 `page.locator('[role="option"]')` 替代类名定位（antd 版本间类名会变，`role` 更稳）
 >

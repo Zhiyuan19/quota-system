@@ -63,6 +63,12 @@ spec §8.3 / D11）驱动选区、读单元格。`vite preview` 提供的是**�
 - 🔴 **antd 6 单选 Select 的 DOM 类名是 `.ant-select-content`**。旧版的
   `.ant-select-selection-item` 在 antd 6 **只由多选生成** ⇒ 拿它做 locator 会命中
   0 个节点，表现为**超时失败**而不是断言失败（很难看出根因）。
+- 🔴 **但设置页上有 2 个 `.ant-select-content`**（「提供商」是 `Select`、「模型」是
+  `AutoComplete`）⇒ **不能用全局 locator**（会 `strict mode violation: resolved to 2
+  elements`）。要断言提供商触发器用 `test_settings_page.py` 里的 `provider_trigger(page)`。
+  同理断言「模型」的候选项必须限定到**可见** dropdown 的 `model_options(page)` ——
+  antd 的 Popup 关闭后**仍留在 DOM**（`*-hidden`），全局 `.ant-select-item-option`
+  会把上一下拉的隐藏残留项一并计入 `count()`。
 - 🔴 **`form.setFieldsValue` 不触发 `Form.onValuesChange`**（rc-field-form 里它是
   `source:'external'`，只有用户操作控件才走 `updateValue`）。所以"程序化改值也要清某个
   UI 状态"的地方，组件必须自己显式做；用例要**分别覆盖**两条路径（用户改字段 / 右栏点击）。
