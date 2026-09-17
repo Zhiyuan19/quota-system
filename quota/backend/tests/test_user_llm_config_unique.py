@@ -185,3 +185,75 @@ async def test_model_declares_identical_unique_indexes_as_migration(isolated_db,
             f"索引 {name} 新鲜库定义与迁移库定义分叉：\n"
             f"  create_all: {fresh[name]}\n  _migrate  : {migrated[name]}"
         )
+
+
+async def test_put_active_survives_concurrent_insert(isolated_db, monkeypatch):
+    """T4：并发插入撞唯一约束时，PUT /active 必须 200 且把已存在那条更新掉。
+
+    让 IntegrityError **真的发生**：patch 掉 AsyncSession.commit，第一次调用时先用
+    另一个 session 插入一条同 (user_id, provider) 的记录 —— 本 session 的 commit
+    随后就会真的撞唯一约束，从而走进重试分支。
+
+    ⚠️ 不要改成"用 asyncio.gather 发两个真并发请求"：SQLite 的写锁会把它们串行化，
+    第二个请求多半走 existing_same 正常分支、根本触发不到重试，用例会假绿。
+    """
+    import httpx
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.agent.models import UserLLMConfig
+    from app.database import async_session, engine, init_db
+    from app.main import app
+    from app.models import User
+    from app.services.auth import create_access_token
+
+    await init_db()
+
+    async with async_session() as db:
+        user = User(username="settings-unique-t4", hashed_password="", display_name="t4")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+        uid = user.id
+        token = create_access_token({"sub": str(uid)})
+
+    real_commit = AsyncSession.commit
+    state = {"first": True}
+
+    async def commit_with_race(self):
+        if state["first"]:
+            state["first"] = False
+            async with async_session() as other:      # 模拟"另一个请求先提交了"
+                other.add(UserLLMConfig(
+                    user_id=uid, provider="openai", api_key_encrypted="",
+                    base_url="https://raced.example/v1", model="raced-model",
+                    is_active=False,
+                ))
+                await real_commit(other)
+        return await real_commit(self)
+
+    monkeypatch.setattr(AsyncSession, "commit", commit_with_race)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.put(
+            "/api/settings/llm/active",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"provider": "openai", "api_key": "sk-t4-plain-key",
+                  "base_url": "https://mine.example/v1", "model": "my-model"},
+        )
+
+    assert resp.status_code == 200, resp.text
+
+    from sqlalchemy import text
+    async with engine.begin() as conn:
+        rows = (await conn.execute(text(
+            "SELECT id, is_active, base_url, model FROM user_llm_configs "
+            "WHERE user_id = :u"
+        ), {"u": uid})).fetchall()
+
+    assert len(rows) == 1, f"该用户应只有一条配置，实际 {[tuple(r) for r in rows]}"
+    _, is_active, base_url, model = rows[0]
+    assert is_active == 1
+    assert base_url == "https://mine.example/v1", "重试分支应把已存在那条改成本次提交的值"
+    assert model == "my-model"

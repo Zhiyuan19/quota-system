@@ -12,6 +12,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -201,8 +202,12 @@ async def set_active_config(
         api_key_plain = req.api_key
         if not api_key_plain and req.provider != "ollama":
             raise HTTPException(400, "请填写 API Key")
+        # 先把 user.id 取出来：下面一旦撞唯一约束，`db.rollback()` 会 expire 本 session
+        # 内**所有**对象（含 user），重试分支里再访问 user.id 会触发同步 lazy load，
+        # 在 async 上下文里直接抛 MissingGreenlet。
+        _uid = user.id
         row = UserLLMConfig(
-            user_id=user.id,
+            user_id=_uid,
             provider=req.provider,
             api_key_encrypted=encrypt_api_key(api_key_plain) if api_key_plain else "",
             base_url=req.base_url or _PROVIDERS_BY_ID[req.provider]["default_base_url"],
@@ -211,6 +216,36 @@ async def set_active_config(
             updated_at=_utcnow(),
         )
         db.add(row)
+        try:
+            await db.commit()
+        except IntegrityError:
+            # 并发：另一个请求刚插入了同 (user_id, provider)，唯一约束拒绝了本条。
+            # 回滚后改走"更新已存在那条"。
+            # ⚠️ 上面那次 commit 也回滚了"把其它 active 置 false"，这里必须重做。
+            await db.rollback()
+            row = (await db.execute(
+                select(UserLLMConfig).where(
+                    UserLLMConfig.user_id == _uid,
+                    UserLLMConfig.provider == req.provider,
+                )
+            )).scalar_one_or_none()
+            if row is None:
+                raise            # 不是"同 provider 并发"造成的，原样抛出
+            for other in (await db.execute(
+                select(UserLLMConfig).where(
+                    UserLLMConfig.user_id == _uid,
+                    UserLLMConfig.is_active == True,      # noqa: E712
+                    UserLLMConfig.id != row.id,
+                )
+            )).scalars().all():
+                other.is_active = False
+            if req.api_key:
+                row.api_key_encrypted = encrypt_api_key(req.api_key)
+            row.base_url = req.base_url or _PROVIDERS_BY_ID[req.provider]["default_base_url"]
+            row.model = req.model or _PROVIDERS_BY_ID[req.provider]["default_model"]
+            row.is_active = True
+            row.updated_at = _utcnow()
+            await db.commit()
 
     await db.commit()
     await db.refresh(row)
