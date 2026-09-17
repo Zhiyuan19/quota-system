@@ -95,11 +95,17 @@ def test_c7_excludes_older_than_one_year(monkeypatch):
 
 
 def test_c7_month_granularity_is_not_falsely_dropped(monkeypatch):
-    """spec F15 的核心陷阱：release_date 存在 'YYYY-MM' 粒度。
+    """release_date 存在 'YYYY-MM' 粒度，且它可能恰好落在边界上被误杀。
 
-    裸字符串比较会把 '2026-09' 判为小于 '2025-09-17' 而**误杀**月粒度记录。
+    ⚠️ 为什么必须让 cutoff 落在**月初**：字典序比较是逐字符的。
+    `"2026-09" < "2025-09-17"` 在第 4 个字符（6 vs 5）就分出了大小，长度根本没参与比较
+    —— 用这种值写出来的用例是**恒真**的（去掉规范化照样绿，实测过，等于没有护栏）。
+    只有当年份与月份都相同、且 cutoff 恰好是某月 01 日时，才会出现
+    `"2025-10" < "2025-10-01"` 为真（短串更小）的误判 —— 而规范化后两者相等、应当保留。
     """
-    got = _ids(monkeypatch, {"glm-month": _entry(release_date="2026-09")})
+    today = date(2026, 10, 1)          # ⇒ cutoff = 2025-10-01（365 天前）
+    _patch(monkeypatch, {"glm-month": _entry(release_date="2025-10")})
+    got = pm.list_provider_models("zhipu", today=today).models
     assert got == ["glm-month"], "月粒度 release_date 被误杀（未规范化）"
 
 
