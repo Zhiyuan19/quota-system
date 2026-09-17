@@ -292,11 +292,20 @@ def test_c7_excludes_older_than_one_year(monkeypatch):
 
 
 def test_c7_month_granularity_is_not_falsely_dropped(monkeypatch):
-    """spec F15 的核心陷阱：release_date 存在 'YYYY-MM' 粒度。
+    """release_date 存在 'YYYY-MM' 粒度，且它可能恰好落在边界上被误杀。
 
-    裸字符串比较会把 '2026-09' 判为小于 '2025-09-17' 而**误杀**月粒度记录。
+    ⚠️ 为什么必须让 cutoff 落在**月初**：字典序比较是逐字符的。
+    `"2026-09" < "2025-09-17"` 在第 4 个字符（6 vs 5）就分出了大小，长度根本没参与比较
+    —— 用这种值写出来的用例是**恒真**的（去掉规范化照样绿，实测过，等于没有护栏）。
+    只有当年份与月份都相同、且 cutoff 恰好是某月 01 日时，才会出现
+    `"2025-10" < "2025-10-01"` 为真（短串更小）的误判 —— 而规范化后两者相等、应当保留。
+
+    🔴 实测记录（2026-09-17）：本用例最初取的是 `release_date="2026-09"` + 默认 TODAY，
+    反证时**没有变红**（恒真）。改成下面这组值后才真正守住 —— 详见 Task 2 的偏差记录。
     """
-    got = _ids(monkeypatch, {"glm-month": _entry(release_date="2026-09")})
+    today = date(2026, 10, 1)          # ⇒ cutoff = 2025-10-01（365 天前）
+    _patch(monkeypatch, {"glm-month": _entry(release_date="2025-10")})
+    got = pm.list_provider_models("zhipu", today=today).models
     assert got == ["glm-month"], "月粒度 release_date 被误杀（未规范化）"
 
 
@@ -348,7 +357,9 @@ def test_malformed_payload_degrades_to_empty(monkeypatch):
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_provider_models.py -q
 ```
 
-Expected: **collection error** —— `ModuleNotFoundError: No module named 'app.services.provider_models'`
+Expected: **collection error** —— `ImportError: cannot import name 'provider_models' from 'app.services'`
+
+（`app/services/__init__.py` 存在，所以失败形态是 package 上的属性错误，而不是 `ModuleNotFoundError`。净效果一样：收集阶段即中断。）
 
 - [ ] **Step 3: 实现纯函数层**
 
@@ -550,16 +561,21 @@ Expected: **1 failed**（`deepseek-v4-pro` / `glm-5.3` / `kimi-k3` 混进了 das
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_provider_models.py -q -k "degrades"
 ```
 
-Expected: **2 failed**
+Expected: **`1 failed, 1 passed`**
+
+- `test_fetch_exception_degrades_to_empty` **必须 FAILED**（异常直接穿透出来）
+- `test_malformed_payload_degrades_to_empty` **仍然 PASS** —— 它走的是 `isinstance(models, dict)` 那条**显式分支**提前返回，根本不经过 `except`。所以 `-k "degrades"` 选中的两条里只有一条会变红，**这里注定凑不出 2 failed**；别为了对齐数字去改断言。
 
 三条都还原后确认工作区干净：
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_provider_models.py -q
-git -C /home/clawhelper/telechat-latest diff --stat -- quota/backend/app/services/provider_models.py
+git -C /home/clawhelper/telechat-latest status --porcelain -- quota/backend/app/services/provider_models.py quota/backend/tests/test_provider_models.py
 ```
 
-Expected: **13 passed**，且 `diff --stat` 无输出（无残留改动）
+Expected: **13 passed**，且 `status --porcelain` 对这两个文件**无输出**（无残留改动）
+
+> ⚠️ **不要**用 `git diff --stat` 做这个检查：这两个文件在 Step 6 提交**之前**仍是未跟踪状态，而 `git diff` 对未跟踪文件天然什么都不显示 —— 那样的"无输出"是**假的干净**。
 
 > ⚠️ 还原时**直接改回代码**，不要用 `git checkout --`（本项目吃过 `git stash` 替换 inode 的亏，见 `MEMORY.md`）。
 
