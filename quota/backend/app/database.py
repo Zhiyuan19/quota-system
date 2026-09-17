@@ -264,4 +264,57 @@ async def init_db():
                                 "WHERE agent_session_id = :sess_id AND sort_order = :idx"
                             ), {"cat": cat, "sess_id": sess_id, "idx": idx})
                     print(f"[migration] 回填 {empty_cnt} 条 equipment_category")
+
+            # ── user_llm_configs：去重 + 唯一约束 ──
+            if "user_llm_configs" in tables:
+                # 1) 同 (user_id, provider) 只保留一行：
+                #    is_active 优先 → updated_at 最新 → id 最小（确定性）
+                #    仅在有重复时才 DELETE（常规启动零写入）
+                dup = conn.execute(text(
+                    "SELECT user_id, provider, COUNT(*) FROM user_llm_configs "
+                    "GROUP BY user_id, provider HAVING COUNT(*) > 1"
+                )).fetchall()
+                for user_id, provider, cnt in dup:
+                    keep = conn.execute(text(
+                        "SELECT id FROM user_llm_configs "
+                        "WHERE user_id = :u AND provider = :p "
+                        "ORDER BY is_active DESC, updated_at DESC, id ASC LIMIT 1"
+                    ), {"u": user_id, "p": provider}).scalar()
+                    conn.execute(text(
+                        "DELETE FROM user_llm_configs "
+                        "WHERE user_id = :u AND provider = :p AND id != :keep"
+                    ), {"u": user_id, "p": provider, "keep": keep})
+                    print(f"[migration] user_llm_configs 重复行 (user={user_id}, "
+                          f"provider={provider}) 共 {cnt} 行，保留 id={keep}，"
+                          f"删除 {cnt - 1} 行")
+
+                # 2) 同一用户多条 active：保留 updated_at 最新的一条，其余置 0
+                multi = conn.execute(text(
+                    "SELECT user_id, COUNT(*) FROM user_llm_configs "
+                    "WHERE is_active = 1 GROUP BY user_id HAVING COUNT(*) > 1"
+                )).fetchall()
+                for user_id, cnt in multi:
+                    keep = conn.execute(text(
+                        "SELECT id FROM user_llm_configs "
+                        "WHERE user_id = :u AND is_active = 1 "
+                        "ORDER BY updated_at DESC, id ASC LIMIT 1"
+                    ), {"u": user_id}).scalar()
+                    conn.execute(text(
+                        "UPDATE user_llm_configs SET is_active = 0 "
+                        "WHERE user_id = :u AND is_active = 1 AND id != :keep"
+                    ), {"u": user_id, "keep": keep})
+                    print(f"[migration] user={user_id} 有 {cnt} 条 active，"
+                          f"保留 id={keep}，其余置为非 active")
+
+                # 3) 建唯一索引（幂等）
+                # ⚠️ 必须在 1)/2) 之后：有重复时先建索引会直接抛 IntegrityError，
+                #    导致 init_db 失败、服务起不来。
+                conn.execute(text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_user_llm_configs_user_provider "
+                    "ON user_llm_configs (user_id, provider)"
+                ))
+                conn.execute(text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_user_llm_configs_active "
+                    "ON user_llm_configs (user_id) WHERE is_active = 1"
+                ))
         await conn.run_sync(_migrate)
