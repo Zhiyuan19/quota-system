@@ -110,11 +110,19 @@ def _pick_models(
     cutoff = (today - timedelta(days=WINDOW_DAYS)).isoformat()
     hits: list[tuple[str, str]] = []
     for model_id, entry in models.items():
-        if not isinstance(entry, dict):
+        try:
+            if not isinstance(entry, dict):
+                continue
+            if not _is_candidate(model_id, entry, prefix):
+                continue
+            released = _normalize_release_date(entry.get("release_date"))
+        except Exception:
+            # 单条脏数据只掉它自己，**不能连坐整份清单**。models.dev 是社区维护库
+            # （spec R2），schema 漂移不是零概率事件 —— 例如 modalities 存在但不是 dict
+            # 时，`"text".get(...)` 会抛 AttributeError 并被最外层兜底吞掉，
+            # 结果是整份候选清单变成空（实测复现过）。
+            logger.debug("skip malformed models.dev entry: %s", model_id)
             continue
-        if not _is_candidate(model_id, entry, prefix):
-            continue
-        released = _normalize_release_date(entry.get("release_date"))
         if released < cutoff:                                        # C7
             continue
         hits.append((released, model_id))

@@ -78,6 +78,31 @@ def test_c4_does_not_swallow_normal_ids(monkeypatch):
     assert got == ["glm-v4-flash"]
 
 
+def test_c4_vl_family_is_excluded(monkeypatch):
+    """`-vl` 分支的样本 —— 它是 dashscope 唯一会踩的坑。
+
+    alibaba-cn 上 `qwen*-vl-*` 是个庞大的视觉族。`-vl` 一旦回归，dashscope 的候选
+    清单会被视觉模型污染，而**此前 13 条用例一条都不会红**（C4 用例当时只用了 `glm-*`
+    样本，实测确认删掉 `-vl` 分支全套仍绿）。
+    """
+    got = _ids(monkeypatch, {
+        "qwen3.6-plus": _entry(),
+        "qwen3-vl-72b": _entry(),
+        "qwen2.5-vl-instruct": _entry(),
+    }, provider="dashscope", key="alibaba-cn")
+    assert got == ["qwen3.6-plus"]
+
+
+def test_c4_image_and_rerank_are_excluded(monkeypatch):
+    """`image` / `rerank` 分支的样本（同样是"有 alternates、无样本"的缺口）。"""
+    got = _ids(monkeypatch, {
+        "glm-keep": _entry(),
+        "glm-image-x": _entry(),
+        "glm-rerank-x": _entry(),
+    })
+    assert got == ["glm-keep"]
+
+
 def test_c6_excludes_preview(monkeypatch):
     got = _ids(monkeypatch, {
         "glm-keep": _entry(),
@@ -107,6 +132,18 @@ def test_c7_month_granularity_is_not_falsely_dropped(monkeypatch):
     _patch(monkeypatch, {"glm-month": _entry(release_date="2025-10")})
     got = pm.list_provider_models("zhipu", today=today).models
     assert got == ["glm-month"], "月粒度 release_date 被误杀（未规范化）"
+
+
+def test_c7_month_granularity_before_cutoff_is_dropped(monkeypatch):
+    """钉住「补齐成 **当月 01 日**」这个目标值，而不只是"补齐这件事存在"。
+
+    cutoff = 2025-09-17（月中）时，'2025-09' 必须按 2025-09-01 计算 ⇒ 早于 cutoff、剔除。
+    若把补齐改成 `-31`（或任何日数 > 17），它会变成"未过期"而被**错误保留** ——
+    而只测"月初 cutoff"的那条用例抓不到这个（补 01 与补 31 都 ≥ cutoff，实测确认）。
+    """
+    _patch(monkeypatch, {"glm-sep": _entry(release_date="2025-09")})
+    got = pm.list_provider_models("zhipu", today=date(2026, 9, 17)).models
+    assert got == [], "月粒度应按当月 01 日（保守）计算，'2025-09' 早于 cutoff 应被剔除"
 
 
 def test_c8_caps_at_eight_and_sorts_desc(monkeypatch):
@@ -149,3 +186,18 @@ def test_fetch_exception_degrades_to_empty(monkeypatch):
 def test_malformed_payload_degrades_to_empty(monkeypatch):
     monkeypatch.setattr(pm, "_fetch_models_dev", lambda: {"zhipuai": {"models": "oops"}})
     assert pm.list_provider_models("zhipu", today=TODAY).models == []
+
+
+def test_malformed_entry_does_not_nuke_the_whole_list(monkeypatch):
+    """一条脏 entry 只掉它自己，不能把整份候选清单打没。
+
+    ⚠️ 关键样本是 `"modalities": "text"` —— 它**存在但不是 dict**。
+    没有循环内兜底时，`"text".get(...)` 会抛 AttributeError，被最外层兜底吞掉
+    ⇒ 整份清单变成 `[]`（实测复现过）。这正是本次补上的实现缺口。
+    """
+    got = _ids(monkeypatch, {
+        "glm-ok": _entry(),
+        "glm-bad-not-dict": "oops",
+        "glm-bad-modalities": _entry(modalities="text"),
+    })
+    assert got == ["glm-ok"], "单条脏数据把整份清单打没了"
