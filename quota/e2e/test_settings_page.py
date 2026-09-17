@@ -358,3 +358,100 @@ def test_key_unchanged_sends_empty_string(page, frontend_url, api, providers):
         " —— 若非空，说明掩码被当成了明文提交"
     )
     assert payload["provider"] == "openai"
+
+
+MODELS_ENDPOINT_GLOB = "**/api/settings/llm/providers/*/models"
+
+
+def model_options(page):
+    """「模型」下拉里**可见**的候选项。
+
+    ⚠️ 不能用全局 `.ant-select-item-option`：① 页面上有两个 Select 系控件
+    （提供商 `Select` + 模型 `AutoComplete`）；② antd 的 Popup 关闭后**仍留在 DOM**
+    （`*-hidden`）⇒ 上一下拉的隐藏残留项会被 `count()` 一并计入。
+    （同类坑已在本页踩过一次，见 `provider_trigger` 与 `quota/e2e/README.md`。）
+    """
+    return page.locator(
+        ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option"
+    )
+
+
+def test_model_field_is_input_and_still_label_accessible(page, frontend_url, providers):
+    """T-M1：换控件后 `get_by_label("模型")` 必须仍命中一个可输入的 INPUT。
+
+    这是本次改动的最大回归面：既有 T2/T3 都靠这个 label 定位，
+    一旦 antd AutoComplete 没有把 `id` 透传到内部 input，那些用例会**超时**而非断言失败。
+    """
+    open_settings(page, frontend_url)
+    field = page.get_by_label("模型", exact=True)
+    assert field.count() == 1, "「模型」label 应恰好命中 1 个控件"
+    assert field.evaluate("el => el.tagName") == "INPUT", "命中的应是真正的 input 元素"
+    field.fill("probe-model")
+    assert field.input_value() == "probe-model"
+
+
+def test_model_dropdown_lists_candidates_and_selects(page, frontend_url):
+    """T-M2：点开「模型」能看到后端候选，选中后写回输入框。"""
+    open_settings(page, frontend_url)
+    page.locator('[data-provider-id="deepseek"]').click()
+
+    field = page.get_by_label("模型", exact=True)
+    field.click()
+
+    options = model_options(page)
+    options.first.wait_for(timeout=20000)
+    assert options.count() >= 1, "deepseek 应至少有 1 个候选"
+
+    wanted = options.first.inner_text().strip()
+    options.first.click()
+    assert field.input_value() == wanted, (
+        f"选中后输入框应为 {wanted!r}，实际 {field.input_value()!r}"
+    )
+
+
+def test_model_free_text_survives_save(page, frontend_url, api, providers):
+    """T-M3：候选之外的自定义模型名仍可保存（自由输入没被控件破坏）。"""
+    custom_model = "e2e-custom-model-xyz"
+
+    open_settings(page, frontend_url)
+    page.locator('[data-provider-id="ollama"]').click()
+    page.get_by_label("模型", exact=True).fill(custom_model)
+    page.get_by_role("button", name=SAVE_BUTTON).click()
+
+    page.wait_for_function(
+        "expected => {"
+        " const el = document.querySelector('[data-testid=\"active-model\"]');"
+        " return !!el && el.textContent.trim() === expected;"
+        " }",
+        arg=custom_model,
+        timeout=15000,
+    )
+    cfg = api.get("/api/settings/llm/active").json()
+    assert cfg["provider"] == "ollama"
+    assert cfg["model"] == custom_model
+
+
+def test_models_endpoint_failure_does_not_block_save(page, frontend_url, api, providers):
+    """T-M4：候选端点 500 时，页面不报错、仍能手输并保存成功（设计 G4）。"""
+    page.route(
+        MODELS_ENDPOINT_GLOB,
+        lambda route: route.fulfill(
+            status=500, content_type="application/json", body='{"detail":"boom"}'
+        ),
+    )
+    fallback_model = "e2e-fallback-model"
+
+    open_settings(page, frontend_url)
+    page.locator('[data-provider-id="ollama"]').click()
+    page.get_by_label("模型", exact=True).fill(fallback_model)
+    page.get_by_role("button", name=SAVE_BUTTON).click()
+
+    page.wait_for_function(
+        "expected => {"
+        " const el = document.querySelector('[data-testid=\"active-model\"]');"
+        " return !!el && el.textContent.trim() === expected;"
+        " }",
+        arg=fallback_model,
+        timeout=15000,
+    )
+    assert page.page_errors == [], f"候选拉取失败不该产生未捕获异常：{page.page_errors}"
