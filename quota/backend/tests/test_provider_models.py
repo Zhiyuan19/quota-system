@@ -253,6 +253,9 @@ def test_ollama_failure_falls_back_to_static_list(monkeypatch):
     result = pm.list_provider_models("ollama")
 
     assert result.models == pm.OLLAMA_FALLBACK_MODELS
+    # 单独再断言一次非空：上面那句是拿 SUT 自己的常量自比，把该常量清空后照样绿，
+    # 而 spec T10 要求的是"兜底列表**非空**"（用户至少要有东西可选）。
+    assert result.models, "兜底列表为空 ⇒ 用户连一个可选项都看不到"
     assert result.source == "ollama_fallback"
 
 

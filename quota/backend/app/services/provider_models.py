@@ -193,7 +193,9 @@ def _list_ollama_local_models(base_url: str = "") -> ProviderModels:
             if isinstance(item, dict) and item.get("name")
         ]
         if names:
-            return ProviderModels(names[:MAX_MODELS], "ollama_local")
+            # 本地路径**不套用 MAX_MODELS**：C8 的"上限 8"是为 models.dev 的"当前主力"
+            # 启发式定义的，而这里要回答的是"我本地装了什么"（D6）—— 截断会丢信息。
+            return ProviderModels(names, "ollama_local")
     except Exception as e:      # noqa: BLE001 — 本机没装/没跑 Ollama 是常态
         logger.info("ollama local tags unavailable (%s): %s", url, e)
     return ProviderModels(list(OLLAMA_FALLBACK_MODELS), "ollama_fallback")

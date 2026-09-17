@@ -432,13 +432,21 @@ def test_model_free_text_survives_save(page, frontend_url, api, providers):
 
 
 def test_models_endpoint_failure_does_not_block_save(page, frontend_url, api, providers):
-    """T-M4：候选端点 500 时，页面不报错、仍能手输并保存成功（设计 G4）。"""
-    page.route(
-        MODELS_ENDPOINT_GLOB,
-        lambda route: route.fulfill(
+    """T-M4：候选端点 500 时，页面不报错、仍能手输并保存成功（设计 G4）。
+
+    ⚠️ 必须断言"端点真的被请求过"：否则本条在"前端根本不发请求"的实现下**照样全绿**
+    （已反证：把 `loadModelOptions` 首行改成恒 return，本条仍 passed）—— 那样它守护的
+    只是"保存路径与候选无关"，而不是我们要的"候选失败时仍可保存"。
+    """
+    hits = []
+
+    def handler(route):
+        hits.append(route.request.url)
+        route.fulfill(
             status=500, content_type="application/json", body='{"detail":"boom"}'
-        ),
-    )
+        )
+
+    page.route(MODELS_ENDPOINT_GLOB, handler)
     fallback_model = "e2e-fallback-model"
 
     open_settings(page, frontend_url)
@@ -454,4 +462,39 @@ def test_models_endpoint_failure_does_not_block_save(page, frontend_url, api, pr
         arg=fallback_model,
         timeout=15000,
     )
-    assert page.page_errors == [], f"候选拉取失败不该产生未捕获异常：{page.page_errors}"
+
+    assert hits, "候选端点根本没被请求过 ⇒ 本条并未覆盖降级路径（断言恒真）"
+    cfg = api.get("/api/settings/llm/active").json()
+    assert cfg["provider"] == "ollama"
+    assert cfg["model"] == fallback_model
+
+
+def test_model_options_survive_provider_switch_back(page, frontend_url):
+    """C1 回归保护：切走再切回同一 provider，候选必须仍在。
+
+    实测过的真 bug：候选缓存只记「拉过」而不存结果，而每次切换 provider 都会清空
+    `modelOptions` ⇒ 第二次进入同一 provider 时命中「拉过」标记直接 return，
+    候选永远填不回来 —— 现象是下拉只剩「未获取到候选，可直接输入模型名」占位文案。
+    触发路径极普通：点 DeepSeek → 点 OpenAI → 再点 DeepSeek。
+    """
+    open_settings(page, frontend_url)
+
+    field = page.get_by_label("模型", exact=True)
+    page.locator('[data-provider-id="deepseek"]').click()
+    field.click()
+    options = model_options(page)
+    options.first.wait_for(timeout=20000)
+    first_count = options.count()
+    assert first_count >= 1, "deepseek 应至少有 1 个候选"
+    page.keyboard.press("Escape")
+
+    # 切走，再切回
+    page.locator('[data-provider-id="openai"]').click()
+    page.locator('[data-provider-id="deepseek"]').click()
+    field.click()
+
+    options = model_options(page)
+    options.first.wait_for(timeout=10000)
+    assert options.count() == first_count, (
+        "切回同一 provider 后候选丢失 —— 缓存只记「拉过」不存结果（C1 回归）"
+    )

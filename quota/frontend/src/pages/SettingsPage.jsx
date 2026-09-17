@@ -26,8 +26,13 @@ const SettingsPage = () => {
   const [form] = Form.useForm();
   const [modelOptions, setModelOptions] = useState([]);
   const [modelsLoading, setModelsLoading] = useState(false);
-  // 已拉取过的 provider（成功才保留，失败要允许重试）
-  const fetchedProvidersRef = useRef(new Set());
+  // 候选缓存：providerId → options[] —— 必须**存结果**，不能只记"拉过"。
+  // ⚠️ 只记"拉过"会出真 bug：每次切 provider 都会清空 modelOptions，而命中
+  // "拉过"标记就直接 return ⇒ 切回来时那家的候选永远填不回去（已实测复现：
+  // 点 DeepSeek → OpenAI → DeepSeek，候选为空且只剩"未获取到候选"的占位文案）。
+  const optionsCacheRef = useRef(new Map());
+  // 请求序号：判定"我是不是最新那次请求"，用于丢弃过期响应与守卫 loading 态
+  const reqSeqRef = useRef(0);
 
   // 表单里正在编辑的 provider —— 驱动右栏高亮
   const selectedProviderId = Form.useWatch('provider', form);
@@ -68,29 +73,52 @@ const SettingsPage = () => {
   }, [form]);
 
   /**
-   * 懒加载某 provider 的候选模型。同一 provider 只拉一次（失败可重试）。
+   * 还原某 provider 的候选（命中缓存时）。返回是否命中。
+   *
+   * 命中时必须**把候选写回 state** —— 这是上面那个 bug 的修复点：
+   * 只标记"拉过"而不还原，会让切走的 provider 再切回来时永久没有候选。
+   */
+  const showCachedOptions = useCallback((providerId) => {
+    const cached = optionsCacheRef.current.get(providerId);
+    if (!cached) return false;
+    setModelOptions(cached);
+    return true;
+  }, []);
+
+  /**
+   * 懒加载某 provider 的候选模型。
    *
    * 拉不到就退化成空候选 —— 用户仍可手输模型名（设计 D8/G4）。
+   * 失败与空结果都**不进缓存**，所以下次聚焦会重试。
    */
   const loadModelOptions = useCallback(async (providerId) => {
-    if (!providerId || fetchedProvidersRef.current.has(providerId)) return;
-    fetchedProvidersRef.current.add(providerId);
+    if (!providerId) return;
+    if (showCachedOptions(providerId)) return;
+
+    const seq = ++reqSeqRef.current;
     setModelsLoading(true);
     try {
       const res = await api.get(`/settings/llm/providers/${providerId}/models`);
-      // 竞态守卫：用户可能在响应回来前已切到别的 provider（首次拉取约 2s，足够发生）。
-      // 那批候选与当前 provider 不匹配，必须丢弃 —— 否则用户会看到别家的模型名并误选。
-      if (form.getFieldValue('provider') !== providerId) return;
       const list = Array.isArray(res.data?.models) ? res.data.models : [];
-      setModelOptions(list.map((m) => ({ value: m, label: m })));
+      const options = list.map((m) => ({ value: m, label: m }));
+
+      // 只有"真拿到候选"才入缓存。注意 D8 的降级形态是 200 + 空列表 + source='none'，
+      // 它不是成功 —— 缓存了会让用户整个页面会话都拿不到候选、也没有重试机会。
+      const source = res.data?.source;
+      const isReal = (source === 'models_dev' || source === 'ollama_local') && list.length > 0;
+      if (isReal) optionsCacheRef.current.set(providerId, options);
+
+      // 过期响应（用户已切走、或又发了新请求）：丢弃，绝不覆盖当前候选
+      if (seq !== reqSeqRef.current) return;
+      setModelOptions(options);
     } catch {
-      // 失败：清空候选并允许重试，绝不弹错（G4）
-      fetchedProvidersRef.current.delete(providerId);
-      if (form.getFieldValue('provider') === providerId) setModelOptions([]);
+      if (seq !== reqSeqRef.current) return;
+      setModelOptions([]);          // 失败只清空，绝不弹错（G4）
     } finally {
-      setModelsLoading(false);
+      // ⚠️ 必须带守卫：无条件置 false 会让"后发请求"的 loading 被旧请求提前关掉
+      if (seq === reqSeqRef.current) setModelsLoading(false);
     }
-  }, [form]);
+  }, [showCachedOptions]);
 
   /**
    * 选定提供商：左栏下拉与右栏列表共用同一条路径。
@@ -282,7 +310,7 @@ const SettingsPage = () => {
                         modelsLoading ? <Spin size="small" /> : '未获取到候选，可直接输入模型名'
                       }
                     >
-                      <Input placeholder="gpt-4o-mini" />
+                      <Input placeholder="gpt-6-astra" />
                     </AutoComplete>
                   </Form.Item>
                 </Col>

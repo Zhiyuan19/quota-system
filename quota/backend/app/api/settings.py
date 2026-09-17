@@ -3,6 +3,8 @@ Settings API — 用户级 LLM 配置管理
 
 端点：
 - GET  /api/settings/llm/providers        返回所有内置 provider 元信息（无需登录）
+- GET  /api/settings/llm/providers/{id}/models  返回该 provider 的候选模型清单
+                                          （无需登录；按需从 models.dev 拉取，失败降级为空列表）
 - GET  /api/settings/llm/active          返回当前用户激活的 LLM 配置（masked key）
 - PUT  /api/settings/llm/active          创建或更新配置；切换 is_active=true
 - POST /api/settings/llm/test            用提交的 key 测试连通性
@@ -307,7 +309,7 @@ async def test_config(
         _PROVIDERS_BY_ID.get(req.provider, {}).get("default_base_url", "")
     )
     model = req.model or (
-        _PROVIDERS_BY_ID.get(req.provider, {}).get("default_model", "gpt-4o-mini")
+        _PROVIDERS_BY_ID.get(req.provider, {}).get("default_model", "gpt-6-astra")
     )
     # 前端在"用户没改 Key"时只能传空串（掩码不可逆，见 _mask_key）⇒ 回退取该用户
     # **该 provider** 的已存 key。与 PUT /active 的"空 = 保留旧值"语义保持一致。
