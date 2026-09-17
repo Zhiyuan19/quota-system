@@ -5,8 +5,10 @@
 为什么全部离线：models.dev 在本机可达，但 CI / 离线环境不保证；`_fetch_models_dev`
 一律被替换成合成数据，用例才具备确定性。
 """
+import httpx
 from datetime import date
 
+from app.main import app
 from app.services import provider_models as pm
 
 TODAY = date(2026, 9, 17)
@@ -264,3 +266,36 @@ def test_ollama_empty_tags_falls_back(monkeypatch):
 
     monkeypatch.setattr(pm.httpx, "get", lambda url, **kw: FakeResp())
     assert pm.list_provider_models("ollama").source == "ollama_fallback"
+
+
+async def _get(url):
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.get(url)
+
+
+async def test_endpoint_returns_models(monkeypatch):
+    _patch(monkeypatch, {"glm-5.3": _entry()})
+    resp = await _get("/api/settings/llm/providers/zhipu/models")
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["models"] == ["glm-5.3"]
+    assert body["source"] == "models_dev"
+
+
+async def test_endpoint_unknown_provider_is_404(monkeypatch):
+    _patch(monkeypatch, {"glm-5.3": _entry()})
+    resp = await _get("/api/settings/llm/providers/nope/models")
+    assert resp.status_code == 404
+
+
+async def test_endpoint_degrades_to_200_not_500(monkeypatch):
+    def boom():
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(pm, "_fetch_models_dev", boom)
+    resp = await _get("/api/settings/llm/providers/zhipu/models")
+
+    assert resp.status_code == 200, "候选拉不到不该 5xx（spec D8）"
+    assert resp.json()["models"] == []

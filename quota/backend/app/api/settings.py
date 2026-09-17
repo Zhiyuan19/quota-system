@@ -8,6 +8,7 @@ Settings API — 用户级 LLM 配置管理
 - POST /api/settings/llm/test            用提交的 key 测试连通性
 - GET  /api/settings/llm/history         返回该用户所有历史配置
 """
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -25,8 +26,10 @@ from app.services.encryption import encrypt_api_key, decrypt_api_key
 from app.agent.models import UserLLMConfig
 from app.agent.llm_config_schemas import (
     LLMProviderInfo, LLMConfigOut, LLMConfigUpdate, LLMTestRequest, LLMTestResponse,
+    ProviderModelsOut,
 )
 from app.agent.models import _utcnow
+from app.services.provider_models import list_provider_models
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +98,20 @@ async def list_providers():
         )
         for p in LLM_PROVIDERS
     ]
+
+
+@router.get("/providers/{provider_id}/models", response_model=ProviderModelsOut)
+async def get_provider_models(provider_id: str) -> ProviderModelsOut:
+    """按需返回该 provider 的候选模型清单。
+
+    无需登录：与 GET /providers 一样是静态元信息，不含用户数据。
+    """
+    if provider_id not in _PROVIDERS_BY_ID:
+        raise HTTPException(404, f"未知的 provider: {provider_id}")
+    # ⚠️ fetch_models_dev() 内部是同步 requests，新进程首次约 2s（spec F10/F13）
+    # ⇒ 必须挪出事件循环，否则这 2s 会把整个后端的所有请求一起卡住。
+    result = await asyncio.to_thread(list_provider_models, provider_id)
+    return ProviderModelsOut(models=result.models, source=result.source)
 
 
 @router.get("/active", response_model=LLMConfigOut)

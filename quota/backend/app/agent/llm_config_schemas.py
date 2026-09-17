@@ -12,6 +12,12 @@ class LLMProviderInfo(BaseModel):
     description: str = ""
 
 
+class ProviderModelsOut(BaseModel):
+    """某 provider 的候选模型清单（按需拉取 models.dev）"""
+    models: list[str] = []
+    source: str = ""   # models_dev | ollama_local | ollama_fallback | none
+
+
 class LLMConfigOut(BaseModel):
     """返回用户当前激活的 LLM 配置（api_key 是 mask，不返回明文）"""
     id: Optional[int] = None
