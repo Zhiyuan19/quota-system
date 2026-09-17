@@ -2,7 +2,7 @@
 import datetime
 from sqlalchemy import (
     Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, JSON,
-    String, Text, UniqueConstraint, text,
+    String, Text, text,
 )
 from sqlalchemy.orm import relationship
 from app.database import Base
@@ -64,8 +64,17 @@ class UserLLMConfig(Base):
     """用户级 LLM 配置 — 切换 provider 后下次请求立即生效"""
     __tablename__ = "user_llm_configs"
     __table_args__ = (
-        # 同一用户同一 provider 只允许一条（并发 PUT 曾会各自插入，见设计 §1）
-        UniqueConstraint("user_id", "provider", name="uq_user_llm_configs_user_provider"),
+        # 同一用户同一 provider 只允许一条（并发 PUT 曾会各自插入，见设计 §1）。
+        # 用 Index(unique=True) 而非 UniqueConstraint：迁移里建的是
+        # `CREATE UNIQUE INDEX uq_user_llm_configs_user_provider`，两者同名同义；
+        # 若用 UniqueConstraint，SQLite 还会额外生成一个 sqlite_autoindex_* 隐式索引，
+        # 同一语义就出现两个索引（本项目已有"新鲜库 vs 迁移库定义分叉"的教训）。
+        Index(
+            "uq_user_llm_configs_user_provider",
+            "user_id",
+            "provider",
+            unique=True,
+        ),
         # 同一用户至多一条 active（部分唯一索引，SQLite 支持）
         Index(
             "uq_user_llm_configs_active",
