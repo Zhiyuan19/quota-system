@@ -1,0 +1,158 @@
+"""模型提供商 → 候选模型清单（动态来自 models.dev）。
+
+设计：`quota/docs/superpowers/specs/2026-09-17-provider-model-list-design.md`
+
+职责边界：本模块只回答"这个 provider 现在有哪些主力模型可选"，
+不做 HTTP、不碰 DB、不认识 FastAPI。失败一律降级为空清单（spec D8）。
+"""
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+# 本项目 provider id → models.dev provider key。
+# ⚠️ 国内站优先：本项目的 default_base_url 全部指向国内站点
+#   （api.minimaxi.com / open.bigmodel.cn / api.moonshot.cn / dashscope.aliyuncs.com）
+# ⇒ 清单必须取国内站条目，否则会"列了模型但该站点没有"。
+# ollama 走本地 API、custom 无候选 ⇒ 都不在此表。
+PROVIDER_TO_MODELS_DEV_KEY: dict[str, str] = {
+    "openai": "openai",
+    "deepseek": "deepseek",
+    "minimax": "minimax-cn",
+    "zhipu": "zhipuai",
+    "moonshot": "moonshotai-cn",
+    "dashscope": "alibaba-cn",
+}
+
+# 这些站点在 models.dev 里**混装了第三方模型**（alibaba-cn 下挂着
+# deepseek-v4-pro / glm-5.3 / kimi-k3）⇒ 按名字前缀收敛到本家。
+NAME_PREFIX: dict[str, str] = {
+    "zhipu": "glm",
+    "moonshot": "kimi",
+    "dashscope": "qwen",
+}
+
+MAX_MODELS = 8
+WINDOW_DAYS = 365
+
+OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434/v1"
+OLLAMA_FALLBACK_MODELS = ["qwen3.5", "gemma4", "gpt-oss:20b"]
+
+# C4：非对话类别 + 视觉变体。
+# `\dv` 覆盖智谱的 glm-5v-turbo / glm-4.6v；`-vl` 覆盖 qwen3-vl-*；
+# `vision` 覆盖 deepseek-v4-flash-vision-exp。
+# ⚠️ 只匹配"数字后跟 v"，所以 deepseek-v4-flash（v 后跟数字）不受影响。
+_EXCLUDE_RE = re.compile(
+    r"embed|rerank|tts|whisper|transcri|moderation|image|video|audio|realtime"
+    r"|ocr|asr|speech|music|voice|dall|sora|vision|-vl|\dv",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class ProviderModels:
+    """清单结果。source 让前端与测试能区分"真候选"与"降级"。"""
+
+    models: list[str] = field(default_factory=list)
+    source: str = "none"   # models_dev | ollama_local | ollama_fallback | none
+
+
+def _fetch_models_dev() -> dict[str, Any]:
+    """惰性 import：hermes 是 vendored 框架，它 import 失败不该拖垮后端启动。"""
+    from app.agent.hermes.agent.models_dev import fetch_models_dev
+
+    return fetch_models_dev()
+
+
+def _normalize_release_date(raw: Any) -> str:
+    """把 release_date 规范化成可比较的 'YYYY-MM-DD'。
+
+    ⚠️ models.dev 同时存在 '2026-09-04' 与 '2026-09' 两种粒度（spec F15）。
+    裸字符串比较会把 '2026-09' 判为**小于** '2025-09-17'（逐字符比到短串结束）
+    而误杀月粒度记录 —— 必须先把 YYYY-MM 补成 YYYY-MM-01。
+    """
+    text = str(raw or "").strip()
+    if len(text) == 7 and text[4] == "-":
+        return text + "-01"
+    return text
+
+
+def _is_candidate(model_id: str, entry: dict[str, Any], prefix: str | None) -> bool:
+    if not entry.get("tool_call"):                                   # C1
+        return False
+    modalities = entry.get("modalities") or {}
+    if "text" not in (modalities.get("output") or []):               # C2
+        return False
+    if str(entry.get("status") or "").lower() in ("deprecated", "retired"):   # C3
+        return False
+    if _EXCLUDE_RE.search(model_id):                                 # C4
+        return False
+    lowered = model_id.lower()
+    if "preview" in lowered:                                         # C6
+        return False
+    if prefix and not lowered.startswith(prefix):                    # C5
+        return False
+    return True
+
+
+def _pick_models(
+    models: dict[str, Any], prefix: str | None, today: date,
+) -> list[str]:
+    """C1–C8 一把过：筛选 → 时间窗 → 倒序 → 截断。"""
+    cutoff = (today - timedelta(days=WINDOW_DAYS)).isoformat()
+    hits: list[tuple[str, str]] = []
+    for model_id, entry in models.items():
+        if not isinstance(entry, dict):
+            continue
+        if not _is_candidate(model_id, entry, prefix):
+            continue
+        released = _normalize_release_date(entry.get("release_date"))
+        if released < cutoff:                                        # C7
+            continue
+        hits.append((released, model_id))
+    hits.sort(reverse=True)
+    return [model_id for _, model_id in hits[:MAX_MODELS]]           # C8
+
+
+def list_provider_models(
+    provider_id: str, base_url: str = "", today: date | None = None,
+) -> ProviderModels:
+    """取该 provider 的候选模型清单（主力口径：最近 1 年 + 上限 8）。
+
+    任何失败都降级为空清单（spec D8）：候选是"锦上添花"，
+    拿不到不该让用户看到报错，更不该阻塞保存。
+
+    Args:
+        provider_id: 本项目 provider id（openai / deepseek / ... / custom）
+        base_url: 仅 ollama 有意义；空则用 OLLAMA_DEFAULT_BASE_URL
+        today: 注入用（测试固定时间），空则取当天
+    """
+    if provider_id == "ollama":
+        return _list_ollama_local_models(base_url)
+
+    mdev_key = PROVIDER_TO_MODELS_DEV_KEY.get(provider_id)
+    if not mdev_key:
+        return ProviderModels([], "none")
+
+    try:
+        payload = _fetch_models_dev()
+        provider_data = payload.get(mdev_key) or {}
+        models = provider_data.get("models")
+        if not isinstance(models, dict):
+            logger.warning("models.dev payload for %s is malformed", mdev_key)
+            return ProviderModels([], "none")
+        hits = _pick_models(models, NAME_PREFIX.get(provider_id), today or date.today())
+        return ProviderModels(hits, "models_dev" if hits else "none")
+    except Exception as e:      # noqa: BLE001 — 降级是设计要求，不是兜底偷懒
+        logger.warning("list_provider_models(%s) failed: %s", provider_id, e)
+        return ProviderModels([], "none")
+
+
+def _list_ollama_local_models(base_url: str = "") -> ProviderModels:
+    """Task 3 实现。"""
+    return ProviderModels(list(OLLAMA_FALLBACK_MODELS), "ollama_fallback")
