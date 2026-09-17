@@ -186,3 +186,52 @@ def test_key_unchanged_sends_empty_string(page, frontend_url, api, providers):
 1. **"故意清空 key"无法与"未改动"区分**（方案 A 固有代价，用户已接受）
 2. **e2e 不再覆盖"未改 Key 时测试真的成功"这条真实链路** —— 那需要一把真实可用的 key，e2e 环境没有。该链路目前只在后端 pytest 的 T1 里被覆盖（它断言"回退拿到了正确的明文 key 并传给了 client"）。**如实记录**，不要误以为 e2e 覆盖了端到端成功路径
 3. 前端「成功 chip」文案取自 `testResult.message`（上一批已改），后端成功文案仍是「连接成功」，无需改
+
+---
+
+## 10. 执行记录
+
+### Task 1 — 后端回退逻辑 + pytest
+
+- 新建 `backend/tests/test_settings_llm_test.py`，**3 条用例全过**
+- TDD 顺序属实：实现前跑出 `1 failed, 2 passed`，T1 失败在 `assert resp.json()["ok"] is True` —— 正是计划预测的那一行
+- **后端全量：244 → 247 passed，0 failed**（实测基线 244；计划里写的"约 243"是估值，以实测为准）
+- 反证：把「缺少 API Key」判断挪到回退**之前** ⇒ `test_empty_key_falls_back_to_stored_key` **FAILED**；还原后 `git diff` 干净
+- 偏离计划：**代码零偏离**。计划里标为"待验证假设"的几点实测全部吻合：`create_access_token({"sub": ...})` 走 `auth.py:72-80` 的 legacy 分支、各 import 路径正确、`pytest.ini` 的 `asyncio_mode=auto` 让 async 用例无需 marker
+
+### Task 1 审查后的测试补强
+
+审查结论为**批准**，但指出原 3 条的种子数据都是"单行且 `is_active=True`"⇒ 一个违反 **D2**（回退取"当前 active 配置"而非"该 provider"）的实现会让它们**全绿**。补齐 4 条并各做反证：
+
+| 新增用例 | 守护点 | 反证结果 |
+|---|---|---|
+| `test_empty_key_uses_submitted_provider_not_active_one` | **D2** + §7「切到另一个已存 provider」 | ✅ 把 `provider == req.provider` 改成 `is_active == True` ⇒ **恰好且仅有**这条 FAILED，其余 6 条全绿 —— 直接证实原 3 条守不住 D2 |
+| `test_ollama_uses_placeholder_and_ignores_stored_key` | §7「ollama 不查库」 | ✅ 去掉 ollama 豁免 ⇒ FAILED |
+| `test_nonempty_key_skips_stored_key` | §7「提交非空 key ⇒ 不查库」 | ✅ 改成"总是回退覆盖" ⇒ FAILED |
+| `test_corrupted_cipher_returns_missing_key_not_500` | §7「坏密文不 500」 | ✅ 去掉 `decrypt_api_key` 的 `except` 兜底 ⇒ FAILED（`InvalidToken` 穿透即 500） |
+
+- 本文件 **7 passed**；后端全量 **251 passed, 0 failed**（247 + 4）
+- ⚠️ `test_nonempty_key_skips_stored_key` 的守护有天然上限：仅凭"client 拿到哪个 key"无法区分"查了库但没用"与"根本没查库"。它守护的是**可观察契约**（用户输入优先、不被已存 key 顶掉），已在用例 docstring 写明
+
+### Task 2 — e2e T8 改写
+
+- T8 从"断言界面文案含「缺少 API Key」"改为用 `page.route` 拦截 `/api/settings/llm/test` 并直接断言请求体 `api_key == ""`
+- e2e 全量 **8 passed**（约 13.5 秒）
+- 反证：把前端 `isKeyUnchanged` 改成恒 `false` ⇒ **T8 FAILED**，报错原文 `实际 'sk-e2e***k-test'`（掩码被当明文传）—— 正是这条断言要抓的东西；还原后 `git diff` 干净
+
+### Task 3 — 生效验证 + 文档收尾
+
+- **重启了 8000 的常驻 uvicorn**（它不带 `--reload`）：旧 pid 58288（已跑 20h07m）⇒ 新 pid 89181；`/docs` 返回 200；空 body `POST /api/settings/llm/test` 返回 **401「未登录」**（而非 404）⇒ 路由存活
+- **真实环境端到端验证（最有说服力的一条）**，用 GPDI（`user_id=4`）的 token：
+  - `GET /api/settings/llm/active` → `provider=minimax`、`api_key_set=true`、`api_key_masked="sk-cp-***NxVrok"`
+  - `POST /api/settings/llm/test` 且 **`api_key: ""`** → **`{"ok":true,"message":"连接成功"}`**
+  - ⇒ 修复前这里必然返回「缺少 API Key」；现在真的回退取到了库里的 key 并连通了 MiniMax
+- 全程只读（`GET /active` + `POST /test`），`/test` 不写库 ⇒ **未改动任何配置**
+
+### 附带发现（不在本设计范围，**未修**）
+
+审查过程中发现 `user_llm_configs` 上**没有 `(user_id, provider)` 唯一约束**，而 `GET /active`、`PUT /active`、本次的 `/test` 回退都用 `.scalar_one_or_none()` 查这个维度 ⇒ **一旦出现重复行就会抛 `MultipleResultsFound` ⇒ 500**。审查者用探针实测确认 `/test` 与 `PUT /active` 都会炸，并指出 **`/test` 的这个 500 面是本次改动新增的**（改动前 `/test` 空 key 直接短路、从不查库）。
+
+- **实际严重度（只读核对生产库）**：`GROUP BY user_id, provider HAVING COUNT(*)>1` ⇒ **无重复行**；`user_llm_configs` 共 2 行，均属 `user_id=4`（`minimax` active + `deepseek` 非 active）⇒ **潜在风险，尚未发生**
+- 触发条件：并发 `PUT /active` 用同一新 provider（双击保存 / 双标签页），或历史脏数据
+- **建议另开任务**：要么给 `(user_id, provider)` 加唯一约束 + 一次性去重迁移，要么把三处查询统一改成有确定序的单行读取。⚠️ **只修 `/test` 一处是无效修补** —— 探针已证明 `PUT /active` 的同形查询也会炸
