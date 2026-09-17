@@ -244,13 +244,28 @@ async def test_config(
     model = req.model or (
         _PROVIDERS_BY_ID.get(req.provider, {}).get("default_model", "gpt-4o-mini")
     )
-    if not req.api_key and req.provider != "ollama":
+    # 前端在"用户没改 Key"时只能传空串（掩码不可逆，见 _mask_key）⇒ 回退取该用户
+    # **该 provider** 的已存 key。与 PUT /active 的"空 = 保留旧值"语义保持一致。
+    # 注意：必须按 req.provider 取，不能取"当前 active 配置" —— 用户可能已经在表单里
+    # 切到了另一个 provider（尚未保存），拿旧 provider 的 key 去测新 provider 是错的。
+    api_key = req.api_key
+    if not api_key and req.provider != "ollama":
+        row = (await db.execute(
+            select(UserLLMConfig).where(
+                UserLLMConfig.user_id == user.id,
+                UserLLMConfig.provider == req.provider,
+            )
+        )).scalar_one_or_none()
+        if row and row.api_key_encrypted:
+            api_key = decrypt_api_key(row.api_key_encrypted)
+
+    if not api_key and req.provider != "ollama":
         return LLMTestResponse(ok=False, message="缺少 API Key")
     if not base_url:
         return LLMTestResponse(ok=False, message="缺少 base_url")
 
     try:
-        client = AsyncOpenAI(api_key=req.api_key or "ollama", base_url=base_url)
+        client = AsyncOpenAI(api_key=api_key or "ollama", base_url=base_url)
         # 用最少 token 的调用验证连通性（限制 5s 超时）
         resp = await client.chat.completions.create(
             model=model,
