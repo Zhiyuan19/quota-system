@@ -280,13 +280,20 @@ async def init_db():
                         "WHERE user_id = :u AND provider = :p "
                         "ORDER BY is_active DESC, updated_at DESC, id ASC LIMIT 1"
                     ), {"u": user_id, "p": provider}).scalar()
-                    conn.execute(text(
+                    # 打印的必须是**实际**被删的 id 与 DELETE 的 rowcount：
+                    # 用 cnt - 1 推算的话，将来 DELETE 谓词与 GROUP BY 谓词一旦不一致，
+                    # 日志就会说谎（设计 D3 要求每一组都列出被删/被改的 id）。
+                    deleted_ids = [row[0] for row in conn.execute(text(
+                        "SELECT id FROM user_llm_configs "
+                        "WHERE user_id = :u AND provider = :p AND id != :keep"
+                    ), {"u": user_id, "p": provider, "keep": keep}).fetchall()]
+                    del_cur = conn.execute(text(
                         "DELETE FROM user_llm_configs "
                         "WHERE user_id = :u AND provider = :p AND id != :keep"
                     ), {"u": user_id, "p": provider, "keep": keep})
                     print(f"[migration] user_llm_configs 重复行 (user={user_id}, "
                           f"provider={provider}) 共 {cnt} 行，保留 id={keep}，"
-                          f"删除 {cnt - 1} 行")
+                          f"删除 {del_cur.rowcount} 行：id={deleted_ids}")
 
                 # 2) 同一用户多条 active：保留 updated_at 最新的一条，其余置 0
                 multi = conn.execute(text(
@@ -299,12 +306,18 @@ async def init_db():
                         "WHERE user_id = :u AND is_active = 1 "
                         "ORDER BY updated_at DESC, id ASC LIMIT 1"
                     ), {"u": user_id}).scalar()
-                    conn.execute(text(
+                    # 同上：列出实际被置为非 active 的 id，并用 UPDATE 的 rowcount。
+                    deactivated_ids = [row[0] for row in conn.execute(text(
+                        "SELECT id FROM user_llm_configs "
+                        "WHERE user_id = :u AND is_active = 1 AND id != :keep"
+                    ), {"u": user_id, "keep": keep}).fetchall()]
+                    upd_cur = conn.execute(text(
                         "UPDATE user_llm_configs SET is_active = 0 "
                         "WHERE user_id = :u AND is_active = 1 AND id != :keep"
                     ), {"u": user_id, "keep": keep})
                     print(f"[migration] user={user_id} 有 {cnt} 条 active，"
-                          f"保留 id={keep}，其余置为非 active")
+                          f"保留 id={keep}，置为非 active 的 {upd_cur.rowcount} 条："
+                          f"id={deactivated_ids}")
 
                 # 3) 建唯一索引（幂等）
                 # ⚠️ 必须在 1)/2) 之后：有重复时先建索引会直接抛 IntegrityError，

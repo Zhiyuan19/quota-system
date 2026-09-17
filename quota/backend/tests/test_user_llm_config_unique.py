@@ -139,3 +139,49 @@ async def test_unique_constraint_on_active(isolated_db):
         with pytest.raises(IntegrityError):
             await db.commit()
         await db.rollback()
+
+
+async def test_model_declares_identical_unique_indexes_as_migration(isolated_db, tmp_path):
+    """T4：模型 `__table_args__` 的声明 == 迁移建的索引，逐字相同。
+
+    为什么必须单独有这条：T1/T2/T3 都在 `init_db()`（= create_all + _migrate）之后断言，
+    而 `_migrate` 对**新鲜库**也会补建同名唯一索引 ⇒ 把模型里的 `Index(...)` 全删掉，
+    T2/T3 仍然全绿，模型侧声明没有任何测试守护。本用例**只**跑 `create_all`
+    （**不跑** `_migrate` / `init_db`），并把新鲜库的索引定义与「老库跑完 `init_db()`」
+    的同名索引逐字比对，守护「create_all 建的新鲜库 vs 迁移来的生产库定义分叉」
+    （见 app/database.py:131-132 的教训）。
+    """
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.database import Base, engine, init_db
+
+    uq_names = ["uq_user_llm_configs_active", "uq_user_llm_configs_user_provider"]
+
+    async def _uq_index_sql(eng):
+        async with eng.begin() as conn:
+            rows = (await conn.execute(text(
+                "SELECT name, sql FROM sqlite_master WHERE type='index' "
+                "AND tbl_name='user_llm_configs' AND name LIKE 'uq_%' ORDER BY name"
+            ))).fetchall()
+        return {name: sql for name, sql in rows}
+
+    # 老库（裸表、无唯一索引）跑完整 init_db()：两条唯一索引由 _migrate 建
+    _make_legacy_table(tmp_path / "quota.db").close()
+    await init_db()
+    migrated = await _uq_index_sql(engine)
+
+    # 新鲜库：只 create_all ⇒ 两条唯一索引必须来自模型 __table_args__ 的声明
+    fresh_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/fresh.db")
+    async with fresh_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    fresh = await _uq_index_sql(fresh_engine)
+
+    assert sorted(fresh) == uq_names, (
+        f"模型 __table_args__ 未声明完整唯一索引：新鲜库只有 {sorted(fresh)}"
+    )
+    for name in uq_names:
+        assert fresh[name] == migrated[name], (
+            f"索引 {name} 新鲜库定义与迁移库定义分叉：\n"
+            f"  create_all: {fresh[name]}\n  _migrate  : {migrated[name]}"
+        )
