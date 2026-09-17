@@ -186,7 +186,9 @@ base_url 默认 "http://localhost:11434/v1"
 ```
 - 超时 3s；任何异常 → 兜底静态列表 `["qwen3.5", "gemma4", "gpt-oss:20b"]`
 - ⚠️ **本机无 Ollama（F12）⇒ 该路径无法端到端验证**，只能靠 mock 单测 + 反证覆盖（§6.1），如实标注见 §9
-- ⚠️ 用户可能把 base_url 指向远程 Ollama：同样按此推导，不自作主张改协议
+- 🔴 **实测修正（2026-09-17 代码审查）**：`base_url` **端到端从未被传递** —— 端点的形参只有 `provider_id`，前端也不传，所以恒走 `OLLAMA_DEFAULT_BASE_URL`；`list_provider_models(provider_id, base_url=...)` 的这个参数只有纯函数单测在用。**结论：远程 Ollama 场景本轮未实现** —— 用户把 Ollama 装在内网另一台机器（或非默认端口）时，下拉拿到的是 `localhost:11434` 的探测结果（失败即静态兜底）。
+  - 若将来要支持：**不能只加 `?base_url=`**。该端点**无鉴权**，一旦接受调用方传入的 URL 就变成 SSRF 面（可被指向内网任意地址），必须同时加 `get_current_user` 依赖 + 协议/白名单校验
+- 📌 另一处实测修正：本地路径**不套用** `MAX_MODELS`（C8 的"上限 8"是为 models.dev 的"当前主力"启发式定义的，而这里要回答的是"我本地装了什么"，截断会丢信息）
 
 ### 5.5 端点
 
@@ -297,7 +299,7 @@ class ProviderModelsOut(BaseModel):
 | models.dev 结构改版（key 消失） | 返回 `[]`（同上），不 500 |
 | 慢：首次 2.07s（F10） | `asyncio.to_thread`（D3）；前端显示 loading，**不阻塞表单其他操作** |
 | 未运行 Ollama（本机现状 F12） | 兜底静态列表，用户仍可手输 |
-| 用户把 ollama base_url 指向远程 | 同样推导 `/api/tags`，失败即兜底 |
+| 用户把 ollama base_url 指向远程 | ⚠️ **本轮未实现**（见 §5.4 实测修正）：端到端恒走默认 `localhost:11434`，探测失败即静态兜底 |
 | `custom` | 空清单，纯手输（语义如此） |
 | 未知 provider id | 404 |
 | 用户输入任意自定义模型名 | 原样保存（`PUT /active` 不做白名单校验，本设计不改这个行为） |
@@ -339,4 +341,62 @@ class ProviderModelsOut(BaseModel):
 
 ## 10. 执行记录
 
-（实施后回填）
+**结果：8 个 Task 全部交付。** 后端 **281 passed** / e2e **13 passed**（既有 8 + 新增 5）/ `npx eslint` 0 problems。
+
+### 10.1 Task 逐一
+
+| Task | 提交 | 结果 | 反证（必须变红，全部实测） |
+|---|---|---|---|
+| 1 控件验证 | `0ad7cfa` `eb5f03a` | e2e 8 passed | 换回全局 locator ⇒ **2 failed** ✅ |
+| 2 纯函数层 | `9f3c815` `ea516de` `7a71c24` | 17 passed | 月份规范化 / C5 前缀 / 降级 **三条全 FAILED**（`3 failed, 14 passed`）✅ |
+| 3 Ollama | `0527699` | 21 passed | 删 `/v1` 剥离 ⇒ **1 failed** ✅ |
+| 4 端点 | `4ec5922` | 24 passed（全量 **281**） | 删 404 分支 ⇒ **1 failed** ✅ |
+| 5 前端懒加载 | `be98a24` `482b8d1` | eslint 0；真机 curl 实测 | —（视觉部分见 10.4） |
+| 6 静态数据 | `a5b75fa` | 全量 281；e2e 8 passed | 约束核对 + e2e `no_h_scroll` / `meta_invariants` 守住 ✅ |
+| 7 e2e 补充 | `9497c16` | 12 passed（4 新增） | `loadModelOptions` 恒 return ⇒ **1 failed** ✅ |
+| 审查后修复 | `62fd790` | 后端 281 / e2e **13** | 去掉「命中时还原候选」⇒ 新回归用例 **1 failed** ✅ |
+
+### 10.2 计划有 4 处预测不准（都以实测为准修正，**没有改断言去迁就**）
+
+| # | 计划预测 | 实测 | 处置 |
+|---|---|---|---|
+| 1 | R1：`get_by_label("模型")` 可能失效（最高风险） | **仍可用**（`id` 透传成功）；真回归是页面上**两个** `.ant-select-content` | 改 Task 1 为 e2e 作用域收窄；spec §7 新增 R4 |
+| 2 | C7 用例：裸字符串比较会误杀月粒度 | 该用例**恒真**（跨年取值，长度不参与比较） | 改用 cutoff 落在月初的边界值 |
+| 3 | Task 3 Step 2：`2 failed, 2 passed` | **`4 failed`**（兜底用例也依赖 `pm.httpx` 存在） | 更正计划 |
+| 4 | Task 4 Step 2：`3 failed` | **`2 failed, 1 passed`**（路由不存在时 FastAPI 也返 404 ⇒ 该用例实现前恒真） | 更正计划 |
+
+另：spec 与 plan 里原先写的"e2e 既有 10 条"是错的，**实际 8 条**（以 `pytest --collect-only` 为准），已全部更正。
+
+### 10.3 代码审查发现并修复的问题
+
+**C1（Critical，实测复现）**：候选缓存只记"拉过"、不存结果，而每次切 provider 都清空候选 ⇒ **切走再切回同一 provider，候选永久为空**。触发路径极普通（点 DeepSeek → OpenAI → DeepSeek）。修法：缓存改为 `Map<providerId, options[]>` **存结果**，并用请求序号 `reqSeqRef` 判定过期响应（同时解决 loading 态错乱与降级 200 被当成成功缓存两个问题）。已补 e2e 回归用例。
+
+| 编号 | 问题 | 处置 |
+|---|---|---|
+| C1 | 切走再切回候选丢失（缓存语义错） | 缓存存结果 + 请求序号；补回归用例 |
+| I1 | `finally` 无条件关 loading ⇒ 后发请求的 loading 被旧请求提前关掉 | 加序号守卫 |
+| I2 | 降级 200（`source="none"`）被当成功缓存 ⇒ 整个会话无法重试 | 按 `source` + 非空判定是否入缓存 |
+| I3 | T-M4 **恒真**（前端不请求也绿） | 加"端点确实被请求过"断言 + 保存结果校验 |
+| I4 | 远程 Ollama 实际未实现（`base_url` 端到端从未传递） | 改文档（§5.4 / §7 已如实标注） |
+| S1 | Ollama 本地清单被 `MAX_MODELS` 截断（C8 不该管本地路径） | 不截断 |
+| S2 | 兜底列表断言拿常量自比（清空常量仍绿） | 补 `assert result.models` |
+| S3 | 模块 docstring 未登记新端点 | 补一行 |
+| S4 | `placeholder` / `test_config` 回退值仍是 `gpt-4o-mini` | 同步为 `gpt-6-astra` |
+
+### 10.4 如实记录的未验证项（**不要误读成"已验证"**）
+
+1. **Ollama 本地 HTTP 路径**：本机没有运行 Ollama（`127.0.0.1:11434` 无响应），`ollama_local` 分支**只有 monkeypatch 单测覆盖**，没有真实端到端验证。实测到的只是**降级路径**（`source=ollama_fallback`）。
+2. **视觉确认**：候选是否真的弹出、过滤、选中回填已由 e2e 覆盖；但「模型」字段（`.ant-select`）与 Base URL（`.ant-input`）**并排高度是否一致**只有人工目视能发现，**e2e 不覆盖** —— 本轮未做。
+3. **远程 Ollama**：本轮未实现（见 §5.4）。
+4. `asyncio.to_thread`：加不加它对任何断言结果都无影响（只影响是否阻塞事件循环 2s），**只能靠代码审查守护**，不是测试守护。
+
+### 10.5 真机验证证据
+
+- `GET /api/settings/llm/providers/deepseek/models` ⇒ `{"models":["deepseek-v4-flash","deepseek-flash","deepseek-v4-pro"],"source":"models_dev"}`
+- `GET .../providers/__nope__/models` ⇒ **404**；`GET .../providers/custom/models` ⇒ 200 + 空列表（D7/D8 一致）
+- `GET /api/settings/llm/providers` ⇒ 8 家的 `default_model` / `description` 均为刷新后的值（约束核对：每条恰 1 个括号段、标签 ≤26 字符、摘要不含标签）
+
+### 10.6 遗留（非阻塞）
+
+- `ProviderModelsOut.source` 现已真正被前端使用（I2 修复时启用），不再是死字段
+- 审查还记录了 5 处「子行为无护栏」（C3/C5 的 `.lower()`、C7 空 `release_date` 的隐含行为等），经评估**未补**，留档于此

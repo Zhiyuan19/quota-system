@@ -1155,7 +1155,7 @@ git commit -m "chore(settings): 刷新 8 家 provider 的 default_model 与模�
 ### Task 7: e2e 补充用例
 
 **Files:**
-- Modify: `quota/e2e/test_settings_page.py`（追加 3 条用例）
+- Modify: `quota/e2e/test_settings_page.py`（追加 **4** 条用例）
 
 - [ ] **Step 1: 追加用例**
 
