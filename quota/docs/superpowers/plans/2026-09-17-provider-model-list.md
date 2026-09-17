@@ -956,7 +956,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 ```
 
-在 `isKeyUnchanged` 之前插入：
+在 **`selectProvider` 之前**插入（🔴 **位置是硬要求，不是风格问题**）：
 
 ```jsx
   /**
@@ -970,17 +970,29 @@ import { useCallback, useEffect, useRef, useState } from 'react';
     setModelsLoading(true);
     try {
       const res = await api.get(`/settings/llm/providers/${providerId}/models`);
+      // 竞态守卫：用户可能在响应回来前已切到别的 provider（首次拉取约 2s，足够发生）。
+      // 那批候选与当前 provider 不匹配，必须丢弃 —— 否则用户会看到别家的模型名并误选。
+      if (form.getFieldValue('provider') !== providerId) return;
       const list = Array.isArray(res.data?.models) ? res.data.models : [];
       setModelOptions(list.map((m) => ({ value: m, label: m })));
     } catch {
       // 失败：清空候选并允许重试，绝不弹错（G4）
       fetchedProvidersRef.current.delete(providerId);
-      setModelOptions([]);
+      if (form.getFieldValue('provider') === providerId) setModelOptions([]);
     } finally {
       setModelsLoading(false);
     }
-  }, []);
+  }, [form]);
 ```
+
+> 🔴 **为什么必须放在 `selectProvider` 之前**：`selectProvider` 的 `useCallback` 依赖数组
+> `[providers, form, loadModelOptions]` 是**在渲染期求值**的。若 `loadModelOptions` 用 `const`
+> 声明在其后，就会触发 TDZ —— `ReferenceError: Cannot access 'loadModelOptions' before
+> initialization`，**页面直接白屏**（实测：把这两块的顺序对调，浏览器控制台立刻报这个错）。
+>
+> ⚠️ 竞态守卫的两处 `form.getFieldValue('provider')` 是**后补的**（首轮实现漏了）：不加它，
+> 快速从 A 切到 B 时 A 的响应后到会覆盖 B 的候选。`loadModelOptions` 的依赖数组因此从 `[]`
+> 变成 `[form]`。
 
 - [ ] **Step 2: 在 `selectProvider` 里触发拉取**
 

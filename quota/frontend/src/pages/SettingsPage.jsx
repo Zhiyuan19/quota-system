@@ -78,16 +78,19 @@ const SettingsPage = () => {
     setModelsLoading(true);
     try {
       const res = await api.get(`/settings/llm/providers/${providerId}/models`);
+      // 竞态守卫：用户可能在响应回来前已切到别的 provider（首次拉取约 2s，足够发生）。
+      // 那批候选与当前 provider 不匹配，必须丢弃 —— 否则用户会看到别家的模型名并误选。
+      if (form.getFieldValue('provider') !== providerId) return;
       const list = Array.isArray(res.data?.models) ? res.data.models : [];
       setModelOptions(list.map((m) => ({ value: m, label: m })));
     } catch {
       // 失败：清空候选并允许重试，绝不弹错（G4）
       fetchedProvidersRef.current.delete(providerId);
-      setModelOptions([]);
+      if (form.getFieldValue('provider') === providerId) setModelOptions([]);
     } finally {
       setModelsLoading(false);
     }
-  }, []);
+  }, [form]);
 
   /**
    * 选定提供商：左栏下拉与右栏列表共用同一条路径。
