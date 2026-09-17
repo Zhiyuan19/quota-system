@@ -29,11 +29,26 @@
 
 ### Task 1: 验证 AutoComplete 与 `get_by_label("模型")` 的兼容性
 
-**为什么先做这个：** e2e 用 `page.get_by_label("模型", exact=True)` 做 `.fill()` / `.input_value()`（`quota/e2e/test_settings_page.py:88,140`）。antd 的 `Form.Item` 把 `id` 注入**直接子元素**，而 `AutoComplete` 内部还要再包一层 `rc-select` 才能到真正的 `input` —— 若 id 没透传下去，`get_by_label` 会命中 0 个节点，**10 条既有 e2e 会大面积变红**。先用最小改动把它测出来。
+**为什么先做这个：** 「模型」换控件会牵动既有 e2e 的定位方式。**已实测（2026-09-17，本 Task 的首轮执行）**：
+
+1. ✅ `page.get_by_label("模型", exact=True)` **仍然可用** —— `AutoComplete` 把 `id` 透传到了内部 `input`。原先担心的"命中 0 个节点 ⇒ 超时"没有发生。
+2. ❌ 但出现了**另一个真实回归**：`AutoComplete` 带值时**也会**渲染 `.ant-select-content`，而既有 e2e 有两处用**全局** `page.locator(".ant-select-content")`（`test_settings_page.py:84,298`）⇒ 页面上出现两个同类元素、报 strict mode violation。实测 `2 failed, 6 passed`。
+
+已排除的替代方案（都实测过，别再走）：
+
+| 方案 | 结果 |
+|---|---|
+| `AutoComplete options={[]} id="model"` | 无效（`1 failed, 1 passed`，与不带 id 相同） |
+| 改用 `Select showSearch` | **更差**（`2 failed`）：`fill()` 不触发 `onValuesChange`，`test_failed_test_result_cleared_by_edit` 的"失败 chip 应被清除"也红了 |
+
+⇒ 唯一可行解是**把这两处 locator 的作用域收窄到「提供商」表单项**（Step 3）。这**不是**弱化断言 —— 仍然要求触发器只显示名称。
+
+⚠️ 本文件实际只有 **8 条**用例（不是 10 条），以 `pytest --collect-only` 为准。
 
 **Files:**
 - Modify: `frontend/src/pages/SettingsPage.jsx:236-244`
-- Test: `quota/e2e/test_settings_page.py::test_clicking_side_provider_syncs_form`（既有用例，不改）
+- Modify: `quota/e2e/test_settings_page.py`（新增 `provider_trigger` helper + 两处调用收窄作用域）
+- Test: `quota/e2e/test_settings_page.py::test_clicking_side_provider_syncs_form`（既有用例）
 
 - [ ] **Step 1: 把「模型」的 `Input` 换成 `AutoComplete`（暂不带候选）**
 
@@ -94,48 +109,77 @@ curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5173/
 cd /home/clawhelper/telechat-latest/quota/e2e && python3 -m pytest test_settings_page.py::test_clicking_side_provider_syncs_form test_settings_page.py::test_failed_test_result_cleared_by_edit -q
 ```
 
-Expected: **2 passed**
+Expected: **`1 failed, 1 passed`**
 
-- [ ] **Step 3: 若 FAILED，按下面顺序修（不要跳步）**
+- `test_failed_test_result_cleared_by_edit` **通过** ⇒ 它恰好证明了 `get_by_label("模型", exact=True)` 仍可用（第 140 行的 `.fill()` 在 strict 模式下必须恰好命中 1 个 input 才会成功）
+- `test_clicking_side_provider_syncs_form` **失败**，报 `strict mode violation: locator(".ant-select-content") resolved to 2 elements` ⇒ 正是 Step 3 要修的回归
 
-**3a.** 若报错是 `locator.fill: Error: strict mode violation` 或 `Timeout ... waiting for get_by_label("模型")`，说明 `id` 没透传到内部 `input`。显式指定 id 再试：
+- [ ] **Step 3: 把两处 `.ant-select-content` 的作用域收窄到「提供商」表单项**
 
-```jsx
-                    <AutoComplete options={[]} id="model">
-                      <Input placeholder="gpt-4o-mini" />
-                    </AutoComplete>
+**3.1 先加 helper** —— 在 `quota/e2e/test_settings_page.py` 的 `open_settings` 函数之后插入：
+
+```python
+def provider_trigger(page):
+    """「提供商」下拉触发器里的内容元素。
+
+    ⚠️ 为什么不能直接用全局 `page.locator(".ant-select-content")`：
+    antd 6 的 `Select`（提供商）与 `AutoComplete`（模型）**都会**渲染这个类名 ⇒
+    全局 locator 命中 2 个节点、报 strict mode violation（实测：「模型」字段一旦从
+    Input 换成 AutoComplete，test_clicking_side_provider_syncs_form 与
+    test_select_dropdown_rich_render 立刻变红）。
+    用 `:has(#provider)` 收窄到 provider 那个 Select —— 断言强度不变。
+    """
+    return page.locator(".ant-select:has(#provider) .ant-select-content")
 ```
 
-重跑 Step 2。
+**3.2 改第一处调用** —— `test_clicking_side_provider_syncs_form` 内，紧跟在 `.settings-page__provider-item` 计数断言之后的这一行：
 
-**3b.** 若仍失败，改成 `Select` 的**可搜索 + 自由输入**模式（antd 6 下用 `mode="tags"` 会渲染可删除标签、语义不符，故改用 `showSearch` + `AutoComplete` 的替代写法）：
-
-```jsx
-                    <Select
-                      showSearch
-                      options={[]}
-                      placeholder="gpt-4o-mini"
-                      filterOption={(input, option) =>
-                        String(option?.value || '').toLowerCase().includes(input.toLowerCase())
-                      }
-                    />
+```python
+    assert page.locator(".ant-select-content").inner_text().strip() == target["name"]
 ```
 
-重跑 Step 2。**注意：** 若走到 3b，则 Task 5 的「自由输入」需改为「从候选里选或输入后回车确认」，并在 Task 7 的 T-M3 里同步调整断言。**走到这一步必须在执行记录里写明实际用了哪个方案。**
+改为：
 
-- [ ] **Step 4: 跑完整 settings e2e，确认没有别的用例被带红**
+```python
+    assert provider_trigger(page).inner_text().strip() == target["name"]
+```
+
+（该行上方原有的 antd 类名注释保留不动。）
+
+**3.3 改第二处调用** —— `test_select_dropdown_rich_render` 末尾、`page.keyboard.press("Escape")` 之后：
+
+```python
+    assert page.locator(".ant-select-content").inner_text().strip() == expected_name, (
+        "下拉选中态必须只显示名称（label 传纯文本），否则会把整行富内容回显到触发器里"
+    )
+```
+
+改为：
+
+```python
+    assert provider_trigger(page).inner_text().strip() == expected_name, (
+        "下拉选中态必须只显示名称（label 传纯文本），否则会把整行富内容回显到触发器里"
+    )
+```
+
+**3.4 重跑 Step 2 的两条**，Expected: **2 passed**
+
+> ⚠️ 若 `:has(#provider)` 没命中（`#provider` 不存在），退路是改用表单项作用域：
+> `page.locator(".ant-form-item").filter(has=page.get_by_label("提供商", exact=True)).locator(".ant-select-content")`
+
+- [ ] **Step 4: 跑完整 settings e2e，确认 8 条全绿**
 
 ```bash
 cd /home/clawhelper/telechat-latest/quota/e2e && python3 -m pytest test_settings_page.py -q
 ```
 
-Expected: **10 passed**（约 3 分钟）
+Expected: **8 passed**（约 13 秒）
 
-- [ ] **Step 5: 提交**
+- [ ] **Step 5: 提交（两个文件）**
 
 ```bash
-cd /home/clawhelper/telechat-latest && git add quota/frontend/src/pages/SettingsPage.jsx
-git commit -m "refactor(settings): 「模型」字段换为 AutoComplete（验证 get_by_label 仍可用）"
+cd /home/clawhelper/telechat-latest && git add quota/frontend/src/pages/SettingsPage.jsx quota/e2e/test_settings_page.py
+git commit -m "refactor(settings): 「模型」字段换为 AutoComplete；e2e 的 .ant-select-content 收窄到提供商作用域"
 ```
 
 ---
@@ -1037,7 +1081,7 @@ Expected: 全过，0 failed
 cd /home/clawhelper/telechat-latest/quota/e2e && python3 -m pytest test_settings_page.py -q
 ```
 
-Expected: **10 passed**（T4/T6/T7 的期望值都从 API 现取，改数据本身不会让它们变红；若有红，说明踩到了 Step 2 的约束）
+Expected: **8 passed**（T4/T6/T7 的期望值都从 API 现取，改数据本身不会让它们变红；若有红，说明踩到了 Step 2 的约束）
 
 - [ ] **Step 5: 提交**
 
@@ -1154,7 +1198,7 @@ Expected: **4 passed**
 > 1. 先确认后端新端点已生效（Task 8 Step 1 的重启）—— 未重启的后端会返回 404，候选为空
 > 2. 再用 `page.locator('[role="option"]')` 替代类名定位（antd 版本间类名会变，`role` 更稳）
 >
-> ⚠️ **本用例依赖 models.dev 可达**（`deepseek` 的候选来自网络）。这是本页面 e2e 首次引入外部网络依赖：断网环境它必然失败，且**失败原因不是回归**。诊断时先 `curl http://127.0.0.1:8000/api/settings/llm/providers/deepseek/models` 看 `source` 是否为 `models_dev`。其余 3 条新增用例与 10 条既有用例都不依赖网络。
+> ⚠️ **本用例依赖 models.dev 可达**（`deepseek` 的候选来自网络）。这是本页面 e2e 首次引入外部网络依赖：断网环境它必然失败，且**失败原因不是回归**。诊断时先 `curl http://127.0.0.1:8000/api/settings/llm/providers/deepseek/models` 看 `source` 是否为 `models_dev`。其余 3 条新增用例与 8 条既有用例都不依赖网络。
 
 - [ ] **Step 3: 跑完整 settings e2e**
 
@@ -1162,7 +1206,7 @@ Expected: **4 passed**
 cd /home/clawhelper/telechat-latest/quota/e2e && python3 -m pytest test_settings_page.py -q
 ```
 
-Expected: **14 passed**（既有 10 + 新增 4）
+Expected: **12 passed**（既有 8 + 新增 4）
 
 - [ ] **Step 4: 反证**
 
@@ -1172,7 +1216,7 @@ Expected: **14 passed**（既有 10 + 新增 4）
 cd /home/clawhelper/telechat-latest/quota/e2e && python3 -m pytest test_settings_page.py -q -k "model_dropdown"
 ```
 
-Expected: **1 failed**（`wait_for_selector` 超时）。改回后重跑确认 14 passed。
+Expected: **1 failed**（`wait_for_selector` 超时）。改回后重跑确认 12 passed。
 
 - [ ] **Step 5: 提交**
 
@@ -1224,7 +1268,7 @@ cd /home/clawhelper/telechat-latest/quota/e2e && python3 -m pytest test_settings
 cd /home/clawhelper/telechat-latest/quota/frontend && npx eslint src/pages/SettingsPage.jsx
 ```
 
-Expected: 后端全过 / e2e 14 passed / eslint 无输出
+Expected: 后端全过 / e2e 12 passed / eslint 无输出
 
 - [ ] **Step 4: 回填 spec 的 §10 执行记录**
 
@@ -1251,7 +1295,7 @@ git commit -m "docs(spec): 模型清单动态化执行记录（测试计数 / �
 
 - [ ] `backend/tests/test_provider_models.py` 20 条全过
 - [ ] 后端全量 pytest 0 failed
-- [ ] `quota/e2e/test_settings_page.py` 14 passed
+- [ ] `quota/e2e/test_settings_page.py` 12 passed
 - [ ] `npx eslint src/pages/SettingsPage.jsx` 无输出
 - [ ] §6.3 的 5 条反证**都亲眼看到 FAILED**（Task 1 的 2 条由既有 e2e 覆盖）
 - [ ] 后端已重启，`/providers/deepseek/models` 真实返回 `deepseek-flash`

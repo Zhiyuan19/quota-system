@@ -263,12 +263,12 @@ class ProviderModelsOut(BaseModel):
 
 | 用例 | 断言 | 目的 |
 |---|---|---|
-| **T-M1** 控件兼容性（**最先做**） | `get_by_label("模型")` 仍能 `.fill()` / `.input_value()` | 守住 F7，这是本次最大回归面 |
+| **T-M1** 控件兼容性 | `get_by_label("模型")` 仍能 `.fill()` / `.input_value()` | 守住 F7。**2026-09-17 已实测可用**（见 §7 R1） |
 | **T-M2** 下拉可搜索并选中 | 点开「模型」→ 出现候选 → 输入子串过滤 → 选中后 input 值 == 该项 | 守住 G1 正面能力 |
 | **T-M3** 自由输入不被破坏 | 手输一个不在候选里的模型名 ⇒ 保存后 `/active` 里就是该值 | 守住"仍可自由输入" |
 | **T-M4** 候选拉取失败不阻塞 | `page.route` 把 `/models` 打成 500 ⇒ 仍能手输 + 保存成功 | 守住 G4 |
 
-**回归**：既有 10 条 settings e2e 必须全绿（F8：期望值由 API 驱动，改 `default_model` 本身不会让它们变红；真正的风险只在 T-M1）。
+**回归**：既有 **8 条** settings e2e 必须全绿（F8：期望值由 API 驱动，改 `default_model` 本身不会让它们变红）。⚠️ 换控件**已经**打红过其中的 2 条，但原因不是 R1，而是 `.ant-select-content` 作用域冲突 —— 见 §7 R4。
 
 ### 6.3 反证（项目约定：每 Task 收尾必做）
 
@@ -278,7 +278,7 @@ class ProviderModelsOut(BaseModel):
 | 去掉 `asyncio.to_thread` 之外的三家前缀过滤 | T4 |
 | 把 `list_provider_models` 的 `except` 改成 `raise` | T5 / T13 |
 | Ollama URL 推导改成 base_url 直接拼 `/api/tags` | T9 |
-| 前端 `AutoComplete` 去掉 `id` 透传 | T-M1 |
+| 把 e2e 的 `provider_trigger` 换回全局 `page.locator(".ant-select-content")` | 既有 T2（`test_clicking_side_provider_syncs_form`）与 T7（`test_select_dropdown_rich_render`）—— strict violation |
 
 ---
 
@@ -297,7 +297,10 @@ class ProviderModelsOut(BaseModel):
 
 ### 风险
 
-- **R1（最高）**：antd `AutoComplete` 是否把 `id` 正确落到内部 `input`，使 `get_by_label("模型", exact=True)` 仍可用（F7）。若不兼容，10 条既有 e2e 会大面积变红。**列为实现的第一个任务：先用最小改动实测，再继续。**
+- **R1 —— 已实测排除（2026-09-17）**：antd `AutoComplete` **确实**把 `id` 透传到了内部 `input`，`get_by_label("模型", exact=True)` **仍可用**。证据：`test_failed_test_result_cleared_by_edit` 换控件后**通过** —— 它第 140 行的 `.fill()` 在 strict 模式下必须恰好命中 1 个 input 才会成功。原先担心的"命中 0 个节点 ⇒ 超时"没有发生。
+- **R4 —— 换控件引入的新回归面（实测发现，非预期）**：antd 6 的 `Select` 与 `AutoComplete` **都会**渲染 `.ant-select-content`。既有 e2e 有两处用**全局** `page.locator(".ant-select-content")`（`test_settings_page.py:84`、`:298`）⇒ 「模型」一旦从 `Input` 换成 `AutoComplete`，页面上就有 2 个同类元素 ⇒ strict mode violation。实测 `2 failed, 6 passed`。
+  - 已实测排除的替代方案：`AutoComplete options={[]} id="model"`（无改善）、改 `Select showSearch`（**更差**：`fill()` 不触发 `onValuesChange`，额外打红 `test_failed_test_result_cleared_by_edit`）
+  - 解法：把这两处 locator 收窄到「提供商」表单项作用域（`.ant-select:has(#provider)`）。**断言强度不变** —— 仍然要求触发器只显示名称
 - **R2**：models.dev 是社区维护库，国内站的模型可能滞后或缺漏（D5 已按站点取数缓解，但不能消除）。降级路径保证"最坏情况退回手输"。
 - **R3**：模型 ID 大小写敏感（如 `MiniMax-M3`）。清单原样透传，不做大小写变换。
 
@@ -307,7 +310,7 @@ class ProviderModelsOut(BaseModel):
 
 1. 后端新增用例：`cd backend && ./.venv/bin/python -m pytest tests/test_provider_models.py -q` 全过
 2. 后端全量不回归：`./.venv/bin/python -m pytest tests/ -q`
-3. e2e：`cd quota/e2e && python3 -m pytest test_settings_page.py -q` 既有 10 条 + 新增 4 条全过
+3. e2e：`cd quota/e2e && python3 -m pytest test_settings_page.py -q` 既有 8 条 + 新增 4 条全过
 4. 每条反证（§6.3）都亲眼看到对应用例 **FAILED**，还原后 `git diff` 干净
 5. 真机验证：设置页点开「模型」，能看到当前主力清单并可选中；把 `/models` 打成 500 后仍能手输保存
 6. **重启 8000 的常驻 uvicorn**（它不带 `--reload`，不重启则新端点 404 —— 本项目已踩过）
