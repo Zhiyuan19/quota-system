@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import httpx
 import logging
 import re
 from dataclasses import dataclass, field
@@ -164,6 +165,35 @@ def list_provider_models(
         return ProviderModels([], "none")
 
 
+def _ollama_tags_url(base_url: str) -> str:
+    """把 OpenAI 兼容 base_url 推导成 Ollama 原生端点。
+
+    'http://localhost:11434/v1' → 'http://localhost:11434/api/tags'
+    """
+    base = (base_url or OLLAMA_DEFAULT_BASE_URL).rstrip("/")
+    if base.endswith("/v1"):
+        base = base[: -len("/v1")]
+    return base + "/api/tags"
+
+
 def _list_ollama_local_models(base_url: str = "") -> ProviderModels:
-    """Task 3 实现。"""
+    """列**用户本机已装**的模型。
+
+    models.dev 只有 `ollama-cloud`（云端），与本地库不是一回事（spec D6），
+    所以本地这条路必须直接问 Ollama 自己。
+    """
+    url = _ollama_tags_url(base_url)
+    try:
+        resp = httpx.get(url, timeout=3.0)
+        resp.raise_for_status()
+        raw = (resp.json() or {}).get("models") or []
+        names = [
+            str(item.get("name"))
+            for item in raw
+            if isinstance(item, dict) and item.get("name")
+        ]
+        if names:
+            return ProviderModels(names[:MAX_MODELS], "ollama_local")
+    except Exception as e:      # noqa: BLE001 — 本机没装/没跑 Ollama 是常态
+        logger.info("ollama local tags unavailable (%s): %s", url, e)
     return ProviderModels(list(OLLAMA_FALLBACK_MODELS), "ollama_fallback")

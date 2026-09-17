@@ -201,3 +201,66 @@ def test_malformed_entry_does_not_nuke_the_whole_list(monkeypatch):
         "glm-bad-modalities": _entry(modalities="text"),
     })
     assert got == ["glm-ok"], "单条脏数据把整份清单打没了"
+
+
+def test_ollama_url_derivation(monkeypatch):
+    """base_url 的 /v1 后缀必须被去掉，否则请求会打到 /v1/api/tags（404）。"""
+    seen = {}
+
+    class FakeResp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"models": [{"name": "qwen3.5:latest"}]}
+
+    def fake_get(url, **kwargs):
+        seen["url"] = url
+        return FakeResp()
+
+    monkeypatch.setattr(pm.httpx, "get", fake_get)
+    result = pm.list_provider_models("ollama")
+
+    assert seen["url"] == "http://localhost:11434/api/tags", seen
+    assert result.models == ["qwen3.5:latest"]
+    assert result.source == "ollama_local"
+
+
+def test_ollama_explicit_base_url_is_respected(monkeypatch):
+    seen = {}
+
+    class FakeResp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"models": [{"name": "a"}]}
+
+    monkeypatch.setattr(pm.httpx, "get",
+                        lambda url, **kw: (seen.update(url=url), FakeResp())[1])
+    pm.list_provider_models("ollama", base_url="http://192.168.1.9:11434/v1")
+
+    assert seen["url"] == "http://192.168.1.9:11434/api/tags", seen
+
+
+def test_ollama_failure_falls_back_to_static_list(monkeypatch):
+    def boom(url, **kwargs):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(pm.httpx, "get", boom)
+    result = pm.list_provider_models("ollama")
+
+    assert result.models == pm.OLLAMA_FALLBACK_MODELS
+    assert result.source == "ollama_fallback"
+
+
+def test_ollama_empty_tags_falls_back(monkeypatch):
+    class FakeResp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"models": []}
+
+    monkeypatch.setattr(pm.httpx, "get", lambda url, **kw: FakeResp())
+    assert pm.list_provider_models("ollama").source == "ollama_fallback"
