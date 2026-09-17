@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AutoComplete, Button, Col, Form, Input, Row, Select, Skeleton, Tooltip, message,
+  AutoComplete, Button, Col, Form, Input, Row, Select, Skeleton, Spin, Tooltip, message,
 } from 'antd';
 import {
   ApiOutlined, CheckCircleOutlined, CloseCircleOutlined,
@@ -24,6 +24,10 @@ const SettingsPage = () => {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
   const [form] = Form.useForm();
+  const [modelOptions, setModelOptions] = useState([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  // 已拉取过的 provider（成功才保留，失败要允许重试）
+  const fetchedProvidersRef = useRef(new Set());
 
   // 表单里正在编辑的 provider —— 驱动右栏高亮
   const selectedProviderId = Form.useWatch('provider', form);
@@ -64,6 +68,28 @@ const SettingsPage = () => {
   }, [form]);
 
   /**
+   * 懒加载某 provider 的候选模型。同一 provider 只拉一次（失败可重试）。
+   *
+   * 拉不到就退化成空候选 —— 用户仍可手输模型名（设计 D8/G4）。
+   */
+  const loadModelOptions = useCallback(async (providerId) => {
+    if (!providerId || fetchedProvidersRef.current.has(providerId)) return;
+    fetchedProvidersRef.current.add(providerId);
+    setModelsLoading(true);
+    try {
+      const res = await api.get(`/settings/llm/providers/${providerId}/models`);
+      const list = Array.isArray(res.data?.models) ? res.data.models : [];
+      setModelOptions(list.map((m) => ({ value: m, label: m })));
+    } catch {
+      // 失败：清空候选并允许重试，绝不弹错（G4）
+      fetchedProvidersRef.current.delete(providerId);
+      setModelOptions([]);
+    } finally {
+      setModelsLoading(false);
+    }
+  }, []);
+
+  /**
    * 选定提供商：左栏下拉与右栏列表共用同一条路径。
    *
    * 必须显式清 testResult：`form.setFieldsValue`（source: 'external'）**不会**触发
@@ -74,12 +100,14 @@ const SettingsPage = () => {
     const prov = providers.find((p) => p.id === providerId);
     if (!prov) return;
     setTestResult(null);
+    setModelOptions([]);
+    loadModelOptions(providerId);
     form.setFieldsValue({
       provider: providerId,
       base_url: prov.default_base_url || '',
       model: prov.default_model || '',
     });
-  }, [providers, form]);
+  }, [providers, form, loadModelOptions]);
 
   /**
    * key 未改动：字段值就是后端回给我们的掩码，且确实存过 key。
@@ -239,7 +267,18 @@ const SettingsPage = () => {
                     label="模型"
                     rules={[{ required: true, message: '请填写模型名称' }]}
                   >
-                    <AutoComplete options={[]}>
+                    <AutoComplete
+                      options={modelOptions}
+                      onFocus={() => loadModelOptions(form.getFieldValue('provider'))}
+                      filterOption={(input, option) => (
+                        String(option?.value || '')
+                          .toLowerCase()
+                          .includes(String(input).toLowerCase())
+                      )}
+                      notFoundContent={
+                        modelsLoading ? <Spin size="small" /> : '未获取到候选，可直接输入模型名'
+                      }
+                    >
                       <Input placeholder="gpt-4o-mini" />
                     </AutoComplete>
                   </Form.Item>
