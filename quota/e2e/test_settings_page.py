@@ -4,6 +4,7 @@
   - 隔离后端跑在**副本库**上，所以「保存配置」只写副本，真实库零写入。
   - 登录态由 token fixture 直接签 JWT（username=GPDI），不需要密码。
 """
+import json
 import re
 
 import pytest
@@ -299,17 +300,14 @@ def test_select_dropdown_rich_render(page, frontend_url, providers, active_confi
     )
 
 
-def test_masked_key_is_sent_as_empty(page, frontend_url, api, providers):
-    """T8：key 未改动时前端必须传**空串**（守护 §1.3「不改 masked key 传输语义」+ B6/D10）。
+def test_key_unchanged_sends_empty_string(page, frontend_url, api, providers):
+    """T8：key 未改动时，前端提交的请求体里 `api_key` 必须是**空串**。
 
-    为什么必须有这条：掩码对自己是**幂等**的（后端 `_mask_key` 对掩码再算一次结果相同），
-    所以"保存后掩码没变"这类朴素断言，在"把掩码当明文提交"的回归下**照样通过**。
-    唯一确定的证据是后端的空 key 分支：`/test` 收到空 key 就直接返回「缺少 API Key」。
-
-    ⚠️ 本用例同时把设计 §10.3 的已知缺陷固化了（未改 Key 时点「测试连接」必然 ok:false）。
-    那个缺陷被修好时，本用例必须同步改写。
+    为什么断言请求体而不是界面结果：后端已支持"空 key ⇒ 回退取已存 key"
+    （`backend/app/api/settings.py` 的 `test_config`）⇒ "前端传空串"与"前端把掩码
+    当明文传"在**连接层面完全不可区分**（同 base_url、同网络结果），靠界面文案断言
+    不出这个契约。后端侧的回退逻辑由 `backend/tests/test_settings_llm_test.py` 守护。
     """
-    # 给一个**非 ollama** 的 provider 装上 key：ollama 不需要 key，测不到空 key 分支
     target = next(p for p in providers if p["id"] == "openai")
     resp = api.put(
         "/api/settings/llm/active",
@@ -323,16 +321,27 @@ def test_masked_key_is_sent_as_empty(page, frontend_url, api, providers):
     assert resp.ok, resp.text
 
     open_settings(page, frontend_url)
-
-    # 页面加载后 Key 字段是**掩码**；不做任何修改直接点「测试连接」
     key_value = page.locator("#api_key").input_value()
     assert "***" in key_value, f"Key 字段应显示掩码，实际 {key_value!r}"
 
-    page.get_by_role("button", name=TEST_BUTTON).click()
-    page.wait_for_selector(".settings-page__chip--fail", timeout=30000)
+    captured = {}
 
-    detail = page.locator(".settings-page__chip--fail").inner_text()
-    assert "缺少 API Key" in detail, (
-        f"前端应传空串（后端据此返回「缺少 API Key」），实际失败原因 {detail!r}"
-        " —— 若变成鉴权/连接错误，说明掩码被当成明文提交了"
+    def capture(route):
+        captured["body"] = route.request.post_data
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"ok": True, "message": "stub"}),
+        )
+
+    page.route("**/api/settings/llm/test", capture)
+    page.get_by_role("button", name=TEST_BUTTON).click()
+    page.wait_for_selector(".settings-page__chip--ok", timeout=10000)
+
+    assert "body" in captured, "没有拦截到 /test 请求"
+    payload = json.loads(captured["body"])
+    assert payload["api_key"] == "", (
+        f'未改动 Key 时应传空串（后端据此回退取已存 key），实际 {payload["api_key"]!r}'
+        " —— 若非空，说明掩码被当成了明文提交"
     )
+    assert payload["provider"] == "openai"
