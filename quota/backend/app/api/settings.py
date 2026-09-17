@@ -221,7 +221,7 @@ async def set_active_config(
         except IntegrityError:
             # 并发：另一个请求刚插入了同 (user_id, provider)，唯一约束拒绝了本条。
             # 回滚后改走"更新已存在那条"。
-            # ⚠️ 上面那次 commit 也回滚了"把其它 active 置 false"，这里必须重做。
+            # ⚠️ 上面那次 commit 把"把其它 active 置 false"也一起回滚了，这里要重做。
             await db.rollback()
             row = (await db.execute(
                 select(UserLLMConfig).where(
@@ -230,7 +230,8 @@ async def set_active_config(
                 )
             )).scalar_one_or_none()
             if row is None:
-                raise            # 不是"同 provider 并发"造成的，原样抛出
+                # 不是"同 provider 并发"造成的（例如撞的是 active 部分唯一索引），原样抛出
+                raise
             for other in (await db.execute(
                 select(UserLLMConfig).where(
                     UserLLMConfig.user_id == _uid,
@@ -239,6 +240,11 @@ async def set_active_config(
                 )
             )).scalars().all():
                 other.is_active = False
+            # ⚠️ 必须在这里 flush，不能省、也不能挪到"激活 row"之后：
+            # SQLAlchemy 的 flush 把持久对象按**主键升序**发送，所以上面的"置 0"与下面的
+            # "激活 row"若落在同一次 flush，谁先落库由 id 决定（不是这里的赋值顺序）
+            # —— 可能先激活、后置非 active，直接撞 uq_user_llm_configs_active。
+            await db.flush()
             if req.api_key:
                 row.api_key_encrypted = encrypt_api_key(req.api_key)
             row.base_url = req.base_url or _PROVIDERS_BY_ID[req.provider]["default_base_url"]

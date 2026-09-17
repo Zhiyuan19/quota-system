@@ -142,7 +142,7 @@ async def test_unique_constraint_on_active(isolated_db):
 
 
 async def test_model_declares_identical_unique_indexes_as_migration(isolated_db, tmp_path):
-    """T4：模型 `__table_args__` 的声明 == 迁移建的索引，逐字相同。
+    """T5：模型 `__table_args__` 的声明 == 迁移建的索引，逐字相同。
 
     为什么必须单独有这条：T1/T2/T3 都在 `init_db()`（= create_all + _migrate）之后断言，
     而 `_migrate` 对**新鲜库**也会补建同名唯一索引 ⇒ 把模型里的 `Index(...)` 全删掉，
@@ -198,7 +198,6 @@ async def test_put_active_survives_concurrent_insert(isolated_db, monkeypatch):
     第二个请求多半走 existing_same 正常分支、根本触发不到重试，用例会假绿。
     """
     import httpx
-    from sqlalchemy.exc import IntegrityError
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from app.agent.models import UserLLMConfig
@@ -257,3 +256,92 @@ async def test_put_active_survives_concurrent_insert(isolated_db, monkeypatch):
     assert is_active == 1
     assert base_url == "https://mine.example/v1", "重试分支应把已存在那条改成本次提交的值"
     assert model == "my-model"
+
+
+async def test_put_active_retry_deactivates_other_active(isolated_db, monkeypatch):
+    """T6：重试分支必须把"该用户另一条 active"置非 active，**且要在激活之前落库**。
+
+    构造比 T4 更深的交错（≥3 个写者，真实可达但罕见）：
+      - commit 钩子第一次被调用时注入一条**同 provider**（openai）的行 ⇒ 本 session 撞
+        `uq_user_llm_configs_user_provider`、进入重试分支；
+      - rollback 钩子（在真实 rollback **之后**）再注入一条**另一 provider**（deepseek）
+        且 `is_active=True` 的行 ⇒ 此刻该用户已有一条 active。
+
+    重试分支若(1)不把那条 deepseek 置非 active，或(2)置了却没在"激活 row"之前落库
+    （SQLAlchemy 的 flush 按**主键升序**发送持久对象，两件事落在同一次 flush 时谁先
+    落库由 id 决定），最后的 commit 都会撞部分唯一索引 `uq_user_llm_configs_active` ⇒ 500。
+    所以这条用例同时守护"那段 loop 确实必要"与"必须 flush"。
+    """
+    import httpx
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.agent.models import UserLLMConfig
+    from app.database import async_session, engine, init_db
+    from app.main import app
+    from app.models import User
+    from app.services.auth import create_access_token
+
+    await init_db()
+
+    async with async_session() as db:
+        user = User(username="settings-unique-t6", hashed_password="", display_name="t6")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+        uid = user.id
+        token = create_access_token({"sub": str(uid)})
+
+    real_commit = AsyncSession.commit
+    real_rollback = AsyncSession.rollback
+    state = {"raced": False, "rolled": False}
+
+    async def commit_with_race(self):
+        if not state["raced"]:
+            state["raced"] = True
+            async with async_session() as other:      # 另一个请求先插入了同 provider 的行
+                other.add(UserLLMConfig(
+                    user_id=uid, provider="openai", api_key_encrypted="",
+                    base_url="https://raced.example/v1", model="raced-model",
+                    is_active=False,
+                ))
+                await real_commit(other)
+        return await real_commit(self)
+
+    async def rollback_then_race(self):
+        await real_rollback(self)
+        if not state["rolled"]:
+            state["rolled"] = True
+            async with async_session() as third:      # 第三个写者：另一 provider 且 active
+                third.add(UserLLMConfig(
+                    user_id=uid, provider="deepseek", api_key_encrypted="",
+                    base_url="https://third.example/v1", model="third-model",
+                    is_active=True,
+                ))
+                await real_commit(third)
+
+    monkeypatch.setattr(AsyncSession, "commit", commit_with_race)
+    monkeypatch.setattr(AsyncSession, "rollback", rollback_then_race)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.put(
+            "/api/settings/llm/active",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"provider": "openai", "api_key": "sk-t6-plain-key",
+                  "base_url": "https://mine.example/v1", "model": "my-model"},
+        )
+
+    assert resp.status_code == 200, resp.text
+
+    from sqlalchemy import text
+    async with engine.begin() as conn:
+        rows = (await conn.execute(text(
+            "SELECT provider, is_active, base_url FROM user_llm_configs "
+            "WHERE user_id = :u ORDER BY provider"
+        ), {"u": uid})).fetchall()
+
+    by_provider = {r[0]: (r[1], r[2]) for r in rows}
+    assert set(by_provider) == {"openai", "deepseek"}, f"两个 provider 都该在，实际 {by_provider}"
+    actives = [p for p, (a, _) in by_provider.items() if a == 1]
+    assert actives == ["openai"], f"active 应恰为本次提交的 openai，实际 {actives}"
+    assert by_provider["openai"][1] == "https://mine.example/v1"
