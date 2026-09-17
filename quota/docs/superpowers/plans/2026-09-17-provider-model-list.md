@@ -691,7 +691,11 @@ def test_ollama_empty_tags_falls_back(monkeypatch):
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_provider_models.py -q -k ollama
 ```
 
-Expected: **2 failed**（`test_ollama_url_derivation` / `test_ollama_explicit_base_url_is_respected` 断言 URL 不符）；`test_ollama_failure_falls_back_to_static_list` 会**通过**（占位实现就返回兜底），`test_ollama_empty_tags_falls_back` 通过。这是预期的——前两条才是本 Task 的驱动力。
+Expected: **`4 failed`**
+
+⚠️ 计划作者最初预测 `2 failed, 2 passed`（以为两条兜底用例会走占位实现直接通过）—— **实测不准**：4 条用例开头都引用了 `pm.httpx`，而替换实现之前模块里根本没有 `httpx` 这个名字 ⇒ 4 条**全部**在 `monkeypatch.setattr` 那一行以 `AttributeError` 失败，根本走不到断言。
+
+这不影响 TDD 有效性（实现前必红、实现后全绿），但它说明一条硬约束：**兜底用例也依赖 `pm.httpx` 存在** ⇒ 实现必须用**模块级** `import httpx`，**不能**惰性 import，否则这 4 条连打桩都做不了。
 
 - [ ] **Step 3: 替换占位实现**
 
@@ -899,7 +903,7 @@ Expected: **24 passed**（Task 3 结束时的 21 条 + 本 Task 新增的 3 条�
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q
 ```
 
-Expected: **全过，0 failed**（Task 3 结束时的全量基线是 **274 passed**，本 Task 新增 3 条 ⇒ **277**）
+Expected: **全过，0 failed**（Task 3 结束时的全量基线是 **278 passed**，本 Task 新增 3 条 ⇒ **281**）
 
 - [ ] **Step 7: 反证**
 
