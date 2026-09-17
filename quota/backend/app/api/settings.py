@@ -38,36 +38,43 @@ router = APIRouter(prefix="/llm", tags=["Settings · LLM 配置"])
 
 # ─────────────────────────────────────────────
 # 内置 provider 列表（与 hermes 通用 OpenAI-兼容协议）
+#
+# ⚠️ default_model / description 是**静态**的，最后核实日期 2026-09-17。
+# 候选清单（供前端「模型」下拉）走动态的 GET /providers/{id}/models，
+# 不在这个列表里维护 —— 这里只放"摘要 + 一个短标签"。
+# ⚠️ description 的括号内容会被前端 providerMeta 渲染成**单个 chip**，而 chip 是
+# nowrap 且无省略号 ⇒ 只能放短名单（≤32 字符），放长清单会撑破右栏并触发横向滚动
+# （e2e 的 test_cards_opaque_no_glass_no_h_scroll_and_stacks 会因此变红）。
 # ─────────────────────────────────────────────
 LLM_PROVIDERS = [
     {"id": "openai", "name": "OpenAI",
      "default_base_url": "https://api.openai.com/v1",
-     "default_model": "gpt-4o-mini",
-     "description": "OpenAI 官方 (GPT-4o / 4o-mini / o1)"},
+     "default_model": "gpt-6-astra",
+     "description": "OpenAI 官方（GPT-6 Astra / 5.6 系列 / 5.5）"},
     {"id": "deepseek", "name": "DeepSeek",
      "default_base_url": "https://api.deepseek.com/v1",
-     "default_model": "deepseek-chat",
-     "description": "深度求索 DeepSeek (支持 reasoning_content)"},
+     "default_model": "deepseek-flash",
+     "description": "深度求索 DeepSeek V4（Flash / V4 Pro）"},
     {"id": "minimax", "name": "MiniMax",
      "default_base_url": "https://api.minimaxi.com/v1",
      "default_model": "MiniMax-M3",
-     "description": "MiniMax M3 (支持 reasoning_content + 流式)"},
+     "description": "MiniMax M3（1M 上下文 / M2.7 可选）"},
     {"id": "zhipu", "name": "智谱 BigModel",
      "default_base_url": "https://open.bigmodel.cn/api/paas/v4",
-     "default_model": "glm-4-plus",
-     "description": "智谱 GLM-4 系列"},
+     "default_model": "glm-5.3",
+     "description": "智谱 GLM-5.3（1M 上下文 / Flash 版可选）"},
     {"id": "moonshot", "name": "月之暗面 Kimi",
      "default_base_url": "https://api.moonshot.cn/v1",
-     "default_model": "moonshot-v1-8k",
-     "description": "Moonshot Kimi"},
+     "default_model": "kimi-k3",
+     "description": "月之暗面 Kimi K3（1M 上下文 / K2.7 Code 可选）"},
     {"id": "dashscope", "name": "阿里云 DashScope (Qwen)",
      "default_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-     "default_model": "qwen-plus",
-     "description": "阿里通义千问（OpenAI 兼容模式）"},
+     "default_model": "qwen3.8-flash",
+     "description": "阿里云百炼 通义千问（Qwen3.8 Max·Flash）"},
     {"id": "ollama", "name": "Ollama (本地)",
      "default_base_url": "http://localhost:11434/v1",
-     "default_model": "llama3.1",
-     "description": "本地 Ollama，无需 API key"},
+     "default_model": "qwen3.5",
+     "description": "本地 Ollama（Qwen3.5 / Gemma 4）"},
     {"id": "custom", "name": "自定义 (OpenAI 兼容)",
      "default_base_url": "",
      "default_model": "",
