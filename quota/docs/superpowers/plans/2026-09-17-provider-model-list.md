@@ -23,7 +23,17 @@
 | `frontend/src/pages/SettingsPage.jsx` | 修改 | 「模型」Input → AutoComplete；候选懒加载 + 缓存 + 失败退化 |
 | `quota/e2e/test_settings_page.py` | 修改 | 追加 3 条用例（下拉可用 / 自由输入不被破坏 / 候选拉取失败不阻塞） |
 
-**执行顺序说明：** Task 1 是**风险前置验证**（spec §7 R1）——「模型」换控件后 `get_by_label` 是否仍可用，是本次最大的回归面。若 Task 1 失败，Task 5 的方案要改，因此必须先做。
+**执行顺序说明：** Task 1 是**风险前置验证**（spec §7 R1）——「模型」换控件后 `get_by_label` 是否仍可用。若 Task 1 失败，Task 5 的方案要改，因此必须先做。
+
+**执行注意（2026-09-17 实测补充，后来的执行者请先读这一段）：**
+
+1. **跑反证时务必加 `PYTHONDONTWRITEBYTECODE=1`**。CPython 的 `.pyc` 用「源文件 mtime（秒级）+ size」判新鲜度，**同尺寸改动 + 同一秒内写回**会被判定为"缓存仍有效"⇒ pytest 加载旧字节码，现象看起来像"用例恒真"或"用例变红"，实为缓存假象。已被咬过一次：把 `MAX_MODELS = 8` 改成 `3`（尺寸不变），restore 后仍报 `assert 3 == 8`。
+2. **本计划对 Task 1 / Task 2 有两处预测不准，执行时以实测为准**：
+   - Task 1 最初假设「`get_by_label("模型")` 可能失效」—— **实测可用**；真正的回归面是页面上出现**两个** `.ant-select-content`（详见 Task 1 正文）
+   - Task 2 的 C7 用例最初是**恒真**的（跨年取值时长度差异根本不参与比较）—— 已修正为 cutoff 落在月初的边界值
+3. **已完成进度**（供后续 Task 参考，不要重复做）：
+   - Task 1 = `0ad7cfa` + `eb5f03a`
+   - Task 2 = `9f3c815` + `ea516de` + `7a71c24`（含代码审查发现的「单条脏 entry 连坐整份清单」修复；测试从 13 条增至 17 条）
 
 ---
 
@@ -535,7 +545,7 @@ def _list_ollama_local_models(base_url: str = "") -> ProviderModels:
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_provider_models.py -q
 ```
 
-Expected: **13 passed**
+Expected: **17 passed**
 
 - [ ] **Step 5: 三条反证（每条都必须亲眼看到 FAILED 才算做完）**
 
@@ -573,7 +583,7 @@ cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytes
 git -C /home/clawhelper/telechat-latest status --porcelain -- quota/backend/app/services/provider_models.py quota/backend/tests/test_provider_models.py
 ```
 
-Expected: **13 passed**，且 `status --porcelain` 对这两个文件**无输出**（无残留改动）
+Expected: **17 passed**，且 `status --porcelain` 对这两个文件**无输出**（无残留改动）
 
 > ⚠️ **不要**用 `git diff --stat` 做这个检查：这两个文件在 Step 6 提交**之前**仍是未跟踪状态，而 `git diff` 对未跟踪文件天然什么都不显示 —— 那样的"无输出"是**假的干净**。
 
@@ -585,6 +595,19 @@ Expected: **13 passed**，且 `status --porcelain` 对这两个文件**无输出
 cd /home/clawhelper/telechat-latest && git add quota/backend/app/services/provider_models.py quota/backend/tests/test_provider_models.py
 git commit -m "feat(services): provider 模型清单纯函数层（models.dev 映射 + C1-C8 筛选 + 降级）"
 ```
+
+> **审查后补强（`ea516de` + `7a71c24`，已并入 Task 2）**：代码审查用 **29 种变异推演**找出两处缺口，补齐后本文件为 **17 条**（不是上面代码块里的 13 条）。
+>
+> | 补的用例 | 守什么 | 反证结果 |
+> |---|---|---|
+> | `test_c4_vl_family_is_excluded` | C4 的 `-vl` 分支 —— **dashscope 唯一会踩的坑**（`qwen*-vl-*` 视觉族）。原先无样本，删掉该分支全套仍绿 | ✅ 删 `-vl` ⇒ FAILED |
+> | `test_c4_image_and_rerank_are_excluded` | C4 的 `image` / `rerank` 分支（同样"有 alternates、无样本"） | ✅ |
+> | `test_malformed_entry_does_not_nuke_the_whole_list` | **单条脏 entry 不得连坐整份清单** | ✅ 去掉循环内兜底 ⇒ FAILED |
+> | `test_c7_month_granularity_before_cutoff_is_dropped` | 钉住「补齐成**当月 01 日**」这个目标值，而非仅"补齐存在" | ✅ 改成 `-31` ⇒ FAILED |
+>
+> **同时修了实现**：`_pick_models` 的循环体加 `try/except`，让单条脏数据只掉自己。原本的缺口是真实的 —— `"modalities": "text"`（存在但非 dict）会让 `"text".get(...)` 抛 `AttributeError`，被最外层兜底吞掉 ⇒ **整份候选清单变成空**（审查者实测复现）。
+>
+> 另有 5 处「子行为无护栏」（C3/C5 的 `.lower()`、C7 空 `release_date` 的隐含行为等）经评估后**未补**，记录在审查报告里。
 
 ---
 
@@ -715,7 +738,11 @@ def _list_ollama_local_models(base_url: str = "") -> ProviderModels:
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_provider_models.py -q
 ```
 
-Expected: **17 passed**
+Expected: **21 passed**（Task 2 结束时的 17 条 + 本 Task 新增的 4 条）
+
+> ⚠️ 本 Task 的实现在 `list_provider_models` 的**最外层 try 之外**被调用
+> （`if provider_id == "ollama"` 在 `try` 之前），所以 `_list_ollama_local_models`
+> **必须自带异常处理** —— 上面的实现里已有 `try/except`，**不要删**，否则 D8「绝不 500」被击穿。
 
 - [ ] **Step 5: 反证**
 
@@ -727,7 +754,7 @@ cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytes
 
 Expected: **1 failed**（实际 URL 为 `http://localhost:11434/v1/api/tags`）
 
-改回后重跑全文件，确认 17 passed。
+改回后重跑全文件，确认 21 passed。
 
 - [ ] **Step 6: 提交**
 
@@ -864,7 +891,7 @@ async def get_provider_models(provider_id: str) -> ProviderModelsOut:
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_provider_models.py -q
 ```
 
-Expected: **20 passed**
+Expected: **24 passed**（Task 3 结束时的 21 条 + 本 Task 新增的 3 条）
 
 - [ ] **Step 6: 后端全量不回归**
 
@@ -872,7 +899,7 @@ Expected: **20 passed**
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/ -q
 ```
 
-Expected: **全过，0 failed**（基线 257 passed，本文件 +20）
+Expected: **全过，0 failed**（Task 3 结束时的全量基线是 **274 passed**，本 Task 新增 3 条 ⇒ **277**）
 
 - [ ] **Step 7: 反证**
 
@@ -884,7 +911,7 @@ Expected: **全过，0 failed**（基线 257 passed，本文件 +20）
 cd /home/clawhelper/telechat-latest/quota/backend && ./.venv/bin/python -m pytest tests/test_provider_models.py -q -k unknown
 ```
 
-Expected: **1 failed**。改回后重跑全文件 20 passed。
+Expected: **1 failed**。改回后重跑全文件 24 passed。
 
 - [ ] **Step 8: 提交**
 
