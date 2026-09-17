@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Button, Col, Form, Input, Row, Select, Skeleton, Tooltip, message,
+  AutoComplete, Button, Col, Form, Input, Row, Select, Skeleton, Tooltip, message,
 } from 'antd';
 import {
   ApiOutlined, CheckCircleOutlined, CloseCircleOutlined,
@@ -239,7 +239,9 @@ const SettingsPage = () => {
                     label="模型"
                     rules={[{ required: true, message: '请填写模型名称' }]}
                   >
-                    <Input placeholder="gpt-4o-mini" />
+                    <AutoComplete options={[]}>
+                      <Input placeholder="gpt-4o-mini" />
+                    </AutoComplete>
                   </Form.Item>
                 </Col>
               </Row>

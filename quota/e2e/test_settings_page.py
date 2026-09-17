@@ -21,6 +21,19 @@ def open_settings(page, frontend_url):
     page.wait_for_selector('[data-testid="provider-list"]')
 
 
+def provider_trigger(page):
+    """「提供商」下拉触发器里的内容元素。
+
+    ⚠️ 为什么不能直接用全局 `page.locator(".ant-select-content")`：
+    antd 6 的 `Select`（提供商）与 `AutoComplete`（模型）**都会**渲染这个类名 ⇒
+    全局 locator 命中 2 个节点、报 strict mode violation（实测：「模型」字段一旦从
+    Input 换成 AutoComplete，test_clicking_side_provider_syncs_form 与
+    test_select_dropdown_rich_render 立刻变红）。
+    用 `:has(#provider)` 收窄到 provider 那个 Select —— 断言强度不变。
+    """
+    return page.locator(".ant-select:has(#provider) .ant-select-content")
+
+
 @pytest.fixture(autouse=True)
 def assert_no_js_errors(page):
     """本目录的既有约定：跑完断言前端没有未捕获异常（conftest 已在收集 `page.page_errors`）。"""
@@ -81,7 +94,7 @@ def test_clicking_side_provider_syncs_form(page, frontend_url, providers, active
     # ⚠️ antd 6 单选态的 DOM 类名是 `.ant-select-content`；旧版的 `.ant-select-selection-item`
     # 在 antd 6 只由**多选**生成（`@rc-component/select/.../MultipleContent.js`），
     # 用它做 locator 会命中 0 个节点 ⇒ 超时失败而非断言失败。
-    assert page.locator(".ant-select-content").inner_text().strip() == target["name"]
+    assert provider_trigger(page).inner_text().strip() == target["name"]
 
     # Base URL / 模型被填成该 provider 的默认值
     assert page.get_by_label("Base URL", exact=True).input_value() == target["default_base_url"]
@@ -295,7 +308,7 @@ def test_select_dropdown_rich_render(page, frontend_url, providers, active_confi
         (p["name"] for p in providers if p["id"] == active_config.get("provider")),
         providers[0]["name"],
     )
-    assert page.locator(".ant-select-content").inner_text().strip() == expected_name, (
+    assert provider_trigger(page).inner_text().strip() == expected_name, (
         "下拉选中态必须只显示名称（label 传纯文本），否则会把整行富内容回显到触发器里"
     )
 
