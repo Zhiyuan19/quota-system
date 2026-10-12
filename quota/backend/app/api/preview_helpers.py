@@ -198,6 +198,9 @@ def new_row_instance(session_id: int, sheet: str, fields: dict, *,
                      category: str = ""):
     """按 sheet 构造一个**未保存**的 ORM 实例，供 ``bulk_replace_sheet`` 读取属性。
 
+    字段来源优先级：``resolved``（服务端自动带出）< ``cells``（用户填写）—— 调用方
+    ``build_sheet_rows`` 已按此合并进 ``fields``；本函数只负责"填默认值 + 构造实例"。
+
     只填"自动带出 / 继承"的字段；其余走模型默认值（数量为 0，用户随后在格子里填）。
 
     为什么必须是 ORM 实例而不是 SimpleNamespace：``bulk_replace_sheet`` 之前会调
@@ -314,11 +317,20 @@ def _rejected_entry(exc: HTTPException, sheet: str, row_index: int) -> dict:
 
     ``code`` → ``reason``（与 ``plan_commit`` 的错误体同键），并补上 ``sheet`` /
     ``row_index``；其余字段（``quota_no`` / ``work_item`` / ``detail``）原样带上。
+
+    只转换 400：这俩生产者的契约就是 400，其它状态码（如 500 内部错误）**原样重抛** ——
+    免得把服务端崩溃伪装成"载荷被拒"。detail 形状**不受信任**（可能非 dict / 空 /
+    元素不是 dict）：畸形时退化为兜底 ``reason``，绝不因 ``dict(...)`` / 下标而抛 ValueError。
     """
+    if exc.status_code != 400:
+        raise exc
     rejected = None
     if isinstance(exc.detail, dict):
         rejected = exc.detail.get("rejected")
-    base = dict(rejected[0]) if isinstance(rejected, list) and rejected else {}
+    if isinstance(rejected, list) and rejected and isinstance(rejected[0], dict):
+        base = dict(rejected[0])
+    else:
+        base = {}
     reason = base.pop("code", None) or "invalid_change"
     entry = {"sheet": sheet, "row_index": row_index, "reason": reason}
     entry.update(base)

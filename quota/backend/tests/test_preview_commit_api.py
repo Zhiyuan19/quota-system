@@ -51,8 +51,6 @@ ENTRY_COLS = ("id", "budget_type", "quota_no", "quota_name", "unit", "quantity",
 EQ_COLS = ("id", "equipment_name", "equipment_spec", "unit", "quantity", "unit_price",
            "material_code", "needs_installation", "category_group", "equipment_category",
            "remark", "sort_order")
-MAT_COLS = ("id", "material_name", "material_spec", "unit", "quantity", "unit_price",
-            "supply_type", "material_category", "remark", "sort_order")
 WL_COLS = ("id", "device_name", "work_item", "attr", "unit", "quantity", "unit_days",
            "total_days", "sort_order")
 
@@ -665,13 +663,16 @@ def test_404_cases(built):
     assert b["other_owner_ok"] == 200
 
 
-# ── ⑪ resolved 按对象身份建映射（重排不会让解析结果错配到别的行）────────────
+# ── ⑪ resolved 按对象身份建映射（潜伏性守卫，非当前必要性的证明）──────────────
 def test_build_sheet_rows_resolves_by_row_identity_not_position():
-    """``build_sheet_rows`` 必须按 row_plan **对象身份**取解析结果。
+    """``build_sheet_rows`` 按 row_plan **对象身份**取解析结果 —— 这是**潜伏性守卫**。
 
-    ``plan_commit`` 返回的计划已按段/块**重排**，行在列表里的位置不再是提交序位置；
-    若按位置作键，重排后新行就会拿到（或不拿到）别的行的解析结果。这里刻意把新行放在
-    列表**第 0 位**、解析结果以对象身份为键，断言新行仍拿到它的字段。
+    诚实说明（审查结论）：在**当前契约**下，``id(row_plan)`` 与"按下标"在端到端**不可
+    区分** —— 会被重排的只有表四主材/设备（``order_plans``），而这两张表的新行 ``resolve``
+    恒为 ``{}``、``resolve_new_row`` 对它们恒返回 ``None``，故 ``resolved`` 里**永远不会有**
+    这两张表的条目，"重排 + 有解析结果"在当前契约下**不可能同时发生**。所以本用例锁的是
+    **API 契约**（身份为键），不是"当前某条真实路径的必要性"；将来若给主材/设备配上解析
+    键，它就是唯一防线（它成立的真实前提见 test_preview_commit 里的身份不变量用例）。
     """
     from app.api.preview_helpers import build_sheet_rows
     from app.models import BudgetEntry
@@ -715,3 +716,44 @@ def test_multi_sheet_rejection_commits_zero(built):
     assert b["commit_calls"] == 0, "被拒的批次绝不能 commit"
     assert b["inst_unchanged"], "同批合法的表三丙必须零变化"
     assert b["eq_unchanged"], "被拒的表四设备必须零变化"
+
+
+# ── ⑭ _rejected_entry：畸形 detail 不再 500 ─────────────────────────────────
+def test_rejected_entry_tolerates_malformed_detail():
+    """``_rejected_entry`` 只认 ``{"rejected": [dict]}``；畸形 detail 优雅降级，不抛 ValueError。
+
+    审查实测：``HTTPException(400, detail={"rejected": ["boom"]})`` 曾让
+    ``dict(rejected[0])`` 抛 ``ValueError: dictionary update sequence element #0 has length
+    1; 2 is required`` → 端点变 500，还把原始信息吞了。这里 detail 形状**不受信任**。
+    """
+    from fastapi import HTTPException
+
+    from app.api.preview_helpers import _rejected_entry
+
+    # 元素不是 dict（str）→ 兜底 reason，不抛
+    e = _rejected_entry(HTTPException(400, detail={"rejected": ["boom"]}), "表三甲", 1)
+    assert e == {"sheet": "表三甲", "row_index": 1, "reason": "invalid_change"}, e
+    # detail 本身是 str
+    e = _rejected_entry(HTTPException(400, detail="boom"), "表三甲", 2)
+    assert e["reason"] == "invalid_change", e
+    # rejected 为空 list
+    e = _rejected_entry(HTTPException(400, detail={"rejected": []}), "表三甲", 3)
+    assert e["reason"] == "invalid_change", e
+    # 正常形状（两个生产者的实际 detail）仍原样带出 code → reason 与其余字段
+    e = _rejected_entry(HTTPException(400, detail={"rejected": [
+        {"code": "quota_not_found", "quota_no": "X"}]}), "表三甲", 4)
+    assert e == {"sheet": "表三甲", "row_index": 4, "reason": "quota_not_found",
+                 "quota_no": "X"}, e
+
+
+def test_rejected_entry_reraises_non_400():
+    """非 400 的 HTTPException（如 500 内部错误）必须原样重抛，不伪装成 400 ``rejected``。"""
+    from fastapi import HTTPException
+
+    from app.api.preview_helpers import _rejected_entry
+
+    exc = HTTPException(500, detail={"rejected": [{"code": "boom"}]})
+    with pytest.raises(HTTPException) as got:
+        _rejected_entry(exc, "表三甲", 0)
+    assert got.value is exc, "必须原样重抛同一个异常对象"
+    assert got.value.status_code == 500

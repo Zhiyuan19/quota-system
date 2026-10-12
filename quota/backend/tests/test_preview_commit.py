@@ -370,3 +370,38 @@ def test_other_sheets_keep_submission_order():
                                                       {"record_id": 1, "cells": {}}]}}
     plans = plan_commit({"sheets": sheets}, db_rows_by_sheet={"表三甲": {1: Row(id=1), 2: Row(id=2)}})
     assert [r["record_id"] for r in plans["表三甲"]] == [2, 1]
+
+
+def test_order_plans_reorders_lists_but_keeps_the_same_row_plan_objects():
+    """``order_plans`` 只重排 list，**不重建 / 不拷贝** row_plan —— 重排后对象身份不变。
+
+    这是端点在重排后仍按 ``id(row_plan)`` 建"解析结果映射"的**前提**：``plan_commit`` 会
+    把行清单按段/块重排，映射之所以没失效，全靠「重排共享同一批 row_plan 对象」。若哪天把
+    ``order_plans`` 改成重建 row_plan（或深拷贝），本用例 FAILED。
+    """
+    from app.services.preview_commit import order_plans
+
+    # 表四主材：乙供段排在甲供之后 ⇒ 必然重排
+    m_yi = {"record_id": 1, "cells": {"supply_type": "乙供材料"}, "resolve": None,
+            "segment": None, "category": None}
+    m_a = {"record_id": 2, "cells": {}, "resolve": None, "segment": None, "category": None}
+    m_b = {"record_id": 3, "cells": {}, "resolve": None, "segment": None, "category": None}
+    # 表四设备：大类 一 → 三 ⇒ 必然重排
+    e_yi = {"record_id": 4, "cells": {}, "resolve": None, "segment": None, "category": None}
+    e_san = {"record_id": 5, "cells": {}, "resolve": None, "segment": None, "category": None}
+    plans = {"表四主材": [m_yi, m_a, m_b], "表四设备": [e_san, e_yi]}
+    db = {"表四主材": {1: Row(id=1, supply_type="甲供材料"),
+                       2: Row(id=2, supply_type="甲供材料"),
+                       3: Row(id=3, supply_type="甲供材料")},
+          "表四设备": {4: Row(id=4, equipment_category="一"),
+                       5: Row(id=5, equipment_category="三")}}
+
+    out = order_plans(plans, db)
+    # 重排生效（顺序变了）……
+    assert [id(r) for r in out["表四主材"]] == [id(m_a), id(m_b), id(m_yi)]
+    assert [id(r) for r in out["表四设备"]] == [id(e_yi), id(e_san)]
+    # ……但返回的仍是**同一批对象**（`is` 相等，而非同值新 dict）
+    assert out["表四主材"][0] is m_a and out["表四主材"][2] is m_yi
+    assert out["表四设备"][0] is e_yi
+    assert {id(r) for r in out["表四主材"]} == {id(m_yi), id(m_a), id(m_b)}
+    assert {id(r) for r in out["表四设备"]} == {id(e_yi), id(e_san)}
