@@ -83,8 +83,11 @@ async def save_preview_budget(session_id: int, req: PreviewSaveRequest,
 
     # ④ 解析新行。``resolved`` 以 row_plan **对象身份**为键：``plans`` 已按段/块重排，
     # 行在列表里的位置不再是提交序位置，用下标作键会与解析结果错配（见 build_sheet_rows）。
-    # ``idx`` 只用于把错误定位回提交序下标 —— 会重排的两张表（主材/设备）新行不需解析，
-    # 故它们的 resolve 恒为 None，不会走到需要 idx 的分支；其余三张表 plan 顺序==提交序。
+    # ``idx`` 只用于把错误定位回提交序下标 —— 会重排的只有表四主材/设备（``order_plans``
+    # 只对它俩排序），而 ``resolve_new_row`` 对这两张表恒不报错（``preview_helpers`` 对它俩
+    # 直接 ``return None``；注意它们**新行**的 resolve 是 ``{}`` 不是 ``None``，只有既有行
+    # 才是 ``None``），故"重排后下标 ≠ 提交序下标"永远不会体现在 ``row_index`` 上；
+    # 其余三张表 plan 顺序 == 提交序。
     errors: list[dict] = []
     resolved: dict[int, dict] = {}
     for sheet, sheet_rows in plans.items():

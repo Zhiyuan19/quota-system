@@ -8,10 +8,13 @@ asyncio.run 里跑完（多次 asyncio.run 会换事件循环却复用同一个 
 `integration_work_quota` 尤其）。故本文件往这两张表种子数据时一律用全局唯一前缀 "Q4API"。
 """
 import asyncio
+import contextlib
+from unittest import mock
 
 import httpx
 import pytest
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.models import AgentSession
 from app.database import async_session, init_db
@@ -75,6 +78,26 @@ def _fp(rows, cols):
 
 async def _fp_of(model, session_id, cols, **filters):
     return _fp(await _rows(model, session_id, **filters), cols)
+
+
+@contextlib.contextmanager
+def _count_commits(counter: list):
+    """包住 ``AsyncSession.commit``：每次提交往 ``counter`` 追加一次，退出即还原。
+
+    用途：``plan D4`` 要求"一次保存 = 一次 commit"。判别"逐表 commit"无法从返回码/DB
+    终态看出（拒绝都发生在写库之前），只能数 commit 次数。
+
+    必须用 ``with`` 收口：conftest 只在**进程**级隔离 DATA_DIR ⇒ 本文件与其余测试文件
+    共享同一套表与 ``async_sessionmaker``；patch 若不还原会污染同进程其它用例的 session。
+    """
+    real = AsyncSession.commit
+
+    async def _counting(session):
+        counter.append(session)
+        return await real(session)
+
+    with mock.patch.object(AsyncSession, "commit", _counting):
+        yield counter
 
 
 async def _run_all():
@@ -160,10 +183,13 @@ async def _run_all():
         s8, r8 = await mk("主材重排", construction=1, materials=("甲供材料", "乙供材料"))
         s9, r9 = await mk("cells 覆盖解析", construction=1)
         s10, _ = await mk("他人会话", construction=1, owner=other)
+        s11, r11 = await mk("提交计数-同批成功", construction=1, instrument=1)
+        s12, r12 = await mk("提交计数-同批被拒", construction=1, instrument=1, equipment=("二",))
 
         out["ids"] = {
             "s1": s1, "s2": s2, "s3a": s3a, "s3b": s3b, "s4": s4, "s5a": s5a,
             "s5b": s5b, "s5c": s5c, "s6": s6, "s7": s7, "s8": s8, "s9": s9, "s10": s10,
+            "s11": s11, "s12": s12,
             "c1": r1["c"][0].id, "c1b": r1["c"][1].id,
             "c2": r2["c"][0].id, "c2b": r2["c"][1].id,
             "c3a": r3a["c"][0].id, "i3a": r3a["i"][0].id, "e3a": r3a["e"][0].id,
@@ -174,6 +200,8 @@ async def _run_all():
             "c7": r7["c"][0].id, "e7_0": r7["e"][0].id, "e7_1": r7["e"][1].id,
             "c8": r8["c"][0].id, "m8_0": r8["m"][0].id, "m8_1": r8["m"][1].id,
             "c9": r9["c"][0].id,
+            "c11": r11["c"][0].id, "i11": r11["i"][0].id,
+            "i12": r12["i"][0].id, "e12": r12["e"][0].id,
         }
         out["token"] = create_access_token({"sub": str(user.id)})
         out["other_token"] = create_access_token({"sub": str(other.id)})
@@ -411,6 +439,42 @@ async def _run_all():
         out["s10"] = {"missing": r_missing.status_code, "other": r_other.status_code,
                       "other_owner_ok": r_other_ok.status_code}
 
+        # ── ⑫ 判别力：多表同批成功 ⇒ commit 恰好 1 次（"逐表 commit" 必被本用例抓住）──
+        commits: list = []
+        with _count_commits(commits):
+            r = await save(ids["s11"], {
+                "表三甲": {"baseline": [ids["c11"]],
+                           "rows": [{"record_id": ids["c11"], "cells": {}},
+                                    {"record_id": None, "quota_no": Q_OK, "cells": {}}]},
+                "表三丙": {"baseline": [ids["i11"]],
+                           "rows": [{"record_id": ids["i11"], "cells": {}},
+                                    {"record_id": None, "quota_no": Q_OK, "cells": {}}]},
+            })
+        body = r.json()
+        out["s11"] = {"status": r.status_code, "applied": body.get("applied"),
+                      "rejected": body.get("rejected"), "commit_calls": len(commits)}
+
+        # ── ⑬ 判别力：多表同批被拒 ⇒ commit 0 次，且两张表逐行零变化 ────────────
+        before_i = await _fp_of(BudgetEntry, ids["s12"], ENTRY_COLS, budget_type="instrument")
+        before_eq = await _fp_of(BudgetEquipmentEntry, ids["s12"], EQ_COLS)
+        commits = []
+        with _count_commits(commits):
+            r = await save(ids["s12"], {
+                "表三丙": {"baseline": [ids["i12"]],
+                           "rows": [{"record_id": ids["i12"], "cells": {"E": 5}}]},
+                "表四设备": {"baseline": [ids["e12"]],
+                              "rows": [{"record_id": None, "cells": {"B": "漂在前的设备"}},
+                                       {"record_id": ids["e12"], "cells": {}}]},
+            })
+        out["s12"] = {
+            "status": r.status_code, "rejected": r.json().get("rejected"),
+            "commit_calls": len(commits),
+            "inst_unchanged": (await _fp_of(BudgetEntry, ids["s12"], ENTRY_COLS,
+                                            budget_type="instrument")) == before_i,
+            "eq_unchanged": (await _fp_of(BudgetEquipmentEntry, ids["s12"],
+                                          EQ_COLS)) == before_eq,
+        }
+
     return out
 
 
@@ -627,3 +691,27 @@ def test_build_sheet_rows_resolves_by_row_identity_not_position():
     assert out[0].quota_name == "解析名", "新行必须拿到自己那条解析结果（按对象身份）"
     assert out[0].unit == Q_UNIT
     assert out[0].quantity == 5, "cells 覆盖解析结果（所见即所存）"
+
+
+# ── ⑫⑬ 原子性判别力：commit 次数 ───────────────────────────────────────────
+def test_multi_sheet_success_commits_exactly_once(built):
+    """多表同批成功必须**恰好一次** ``commit``。
+
+    返回码与 DB 终态都看不出"逐表 commit"（拒绝都发生在写库之前），只有 commit 次数能
+    判别：把实现改成"每张表 bulk_replace 后各 commit 一次"，本批两张表就会 commit 多于
+    一次 ⇒ FAILED（实测：注入"逐表 commit"后本用例 `assert 3 == 1` 失败）。
+    """
+    b = built["s11"]
+    assert b["status"] == 200, b
+    assert b["applied"] == 4, "表三甲 2 行 + 表三丙 2 行"
+    assert b["commit_calls"] == 1, "两张表必须收进同一事务，只 commit 一次"
+
+
+def test_multi_sheet_rejection_commits_zero(built):
+    """多表同批被拒必须**零次** ``commit``，且同批两张表逐行零变化。"""
+    b = built["s12"]
+    assert b["status"] == 400, b
+    assert [e["reason"] for e in b["rejected"]] == ["unknown_category"], b
+    assert b["commit_calls"] == 0, "被拒的批次绝不能 commit"
+    assert b["inst_unchanged"], "同批合法的表三丙必须零变化"
+    assert b["eq_unchanged"], "被拒的表四设备必须零变化"
