@@ -192,8 +192,9 @@ async def delete_equipment(
     return {"ok": True}
 
 
-async def replace_equipment(db: AsyncSession, session_id: int, entries: list) -> int:
-    """整表覆盖设备（删光重插），**不提交**。理由见 budget_materials.replace_materials。"""
+async def replace_equipment(db: AsyncSession, session_id: int, entries: list[BudgetEquipmentBulkItem]) -> int:
+    """整表覆盖设备（删光重插），**不提交** —— 多表一次保存需单事务，
+    理由见 budget_materials.replace_materials。"""
     await db.execute(
         delete(BudgetEquipmentEntry).where(
             BudgetEquipmentEntry.agent_session_id == session_id,

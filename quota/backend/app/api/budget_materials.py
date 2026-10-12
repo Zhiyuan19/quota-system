@@ -213,7 +213,7 @@ async def delete_material(
 # ──────────────────────
 # 全量覆盖
 # ──────────────────────
-async def replace_materials(db: AsyncSession, session_id: int, entries: list) -> int:
+async def replace_materials(db: AsyncSession, session_id: int, entries: list[BudgetMaterialBulkItem]) -> int:
     """整表覆盖主材（删光重插），**不提交** —— 事务边界由调用方掌握。
 
     为什么把 commit 交给调用方：预览保存一次可能同时改多张表（spec 2026-10-12 §5.5），

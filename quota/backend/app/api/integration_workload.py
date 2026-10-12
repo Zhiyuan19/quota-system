@@ -245,8 +245,9 @@ async def list_workload(
 # ──────────────────────
 # 全量覆盖
 # ──────────────────────
-async def replace_workload(db: AsyncSession, session_id: int, entries: list) -> int:
-    """整表覆盖集成工作量细表（删光重插），**不提交**。理由见 budget_materials.replace_materials。"""
+async def replace_workload(db: AsyncSession, session_id: int, entries: list[IntegrationWorkloadBulkItem]) -> int:
+    """整表覆盖集成工作量细表（删光重插），**不提交** —— 多表一次保存需单事务，
+    理由见 budget_materials.replace_materials。"""
     await db.execute(
         delete(IntegrationWorkloadEntry).where(
             IntegrationWorkloadEntry.agent_session_id == session_id,

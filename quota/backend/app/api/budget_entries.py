@@ -394,9 +394,12 @@ async def delete_entry(
 # ──────────────────────
 # 全量覆盖（Univer 编辑器保存用）
 # ──────────────────────
-async def replace_entries(db: AsyncSession, session_id: int, entries: list,
+async def replace_entries(db: AsyncSession, session_id: int, entries: list[BudgetEntryBulkItem],
                           budget_type: str | None = None) -> int:
     """整表覆盖某个 budget_type 段的预算条目（删光重插），**不提交**。
+
+    事务边界由调用方掌握（理由见 ``budget_materials.replace_materials``）：预览保存一次
+    可能同时改多张表，逐表 commit 会在中途失败时留下半成品。
 
     分段：非空载荷沿用"取 entries[0]"的既有契约；空载荷必须显式指定 budget_type ——
     表三甲（construction）与表三丙（instrument）**共用** budget_entries，只按 session
