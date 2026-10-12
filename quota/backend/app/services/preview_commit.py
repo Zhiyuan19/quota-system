@@ -1,0 +1,169 @@
+"""新保存契约（按行提交）的纯逻辑层 —— 与 preview_edit.py 对称。
+
+契约与理由见 specs/2026-10-12-preview-local-first-editing-design.md §5：
+行清单 = 该表的**最终行序**（顺序即位置），每行只带**改动过的列**；
+删除的表达是"该行不出现在清单里"；每张表带 baseline（进页面时看到的既有 record_id
+集合）用于挡住陈旧快照 —— 否则客户端缺的那些行会被当成"用户删掉的"而静默删除。
+
+本模块**不碰 DB、不碰 HTTP**：db_rows_by_sheet 由调用方给出（只读它的属性），
+新行的解析（定额 / 集成项）由调用方在拿到 plan 之后做。
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from app.services.preview_edit import (
+    EDITABLE_COLS,
+    FORMULA_COLS,
+    _InvalidValue,
+    _convert_value,
+)
+
+#: 五张表的权威清单 —— 与 preview_edit.EDITABLE_COLS 同源（不另起一份）。
+SHEETS: tuple[str, ...] = tuple(EDITABLE_COLS)
+
+#: 新行必须携带的解析键（值为空元组表示该表的新行不需要解析）
+RESOLVE_KEYS: dict[str, tuple[str, ...]] = {
+    "表三甲": ("quota_no",),
+    "表三丙": ("quota_no",),
+    "集成工作量细表": ("work_item",),
+    "表四主材": (),
+    "表四设备": (),
+}
+
+#: 表四主材的合法供货类型（与前端 SUPPLY_TYPES / writer 的 SEG_* 一致）
+SUPPLY_TYPES: tuple[str, ...] = ("甲供材料", "乙供材料", "自购")
+
+
+class CommitRejected(Exception):
+    """载荷被拒绝。``errors`` 与端点返回的 ``rejected`` 同形。"""
+
+    def __init__(self, errors: list[dict]) -> None:
+        super().__init__(f"{len(errors)} 处被拒绝")
+        self.errors = errors
+
+
+def _err(reason: str, *, sheet=None, record_id=None, row_index=None, col=None, **extra):
+    out = {"sheet": sheet, "reason": reason}
+    if record_id is not None:
+        out["record_id"] = record_id
+    if row_index is not None:
+        out["row_index"] = row_index
+    if col is not None:
+        out["col"] = col
+    out.update(extra)
+    return out
+
+
+def _cells_to_fields(sheet: str, cells, errors: list[dict], *, record_id=None, row_index=None):
+    """列字母 → 字段名 + 值域转换（沿用 preview_edit 的同一套转换表）。"""
+    out: dict[str, Any] = {}
+    if cells is None:
+        return out
+    if not isinstance(cells, dict):
+        errors.append(_err("malformed_change", sheet=sheet, record_id=record_id,
+                           row_index=row_index))
+        return out
+    for col, value in cells.items():
+        col_key = col.strip().upper() if isinstance(col, str) else None
+        cols = EDITABLE_COLS[sheet]
+        if col_key is None or col_key not in cols:
+            reason = ("formula_column" if col_key is not None
+                      and col_key in FORMULA_COLS.get(sheet, ()) else "not_editable")
+            errors.append(_err(reason, sheet=sheet, record_id=record_id,
+                               row_index=row_index, col=col))
+            continue
+        field = cols[col_key]
+        try:
+            out[field] = _convert_value(field, value)
+        except _InvalidValue as exc:
+            errors.append(_err(exc.reason, sheet=sheet, record_id=record_id,
+                               row_index=row_index, col=col))
+    return out
+
+
+def plan_commit(payload: Any, *, db_rows_by_sheet: dict) -> dict[str, list[dict]]:
+    """校验整份载荷并产出「每张表的最终行清单」。
+
+    Returns:
+        ``{sheet: [row_plan, ...]}``；``row_plan = {"record_id",
+        "cells"(字段名→值), "resolve"(新行的解析键或 None), "segment", "category"}``。
+        行序尚未按段/块重排（Task 3 负责）。
+
+    Raises:
+        CommitRejected: 任一条不合规。``errors`` 里逐条给出原因，**不做部分成功**。
+    """
+    errors: list[dict] = []
+    if not isinstance(payload, dict) or not isinstance(payload.get("sheets"), dict) \
+            or not payload["sheets"]:
+        raise CommitRejected([_err("malformed_payload")])
+
+    plans: dict[str, list[dict]] = {}
+
+    for sheet, spec in payload["sheets"].items():
+        if sheet not in SHEETS:
+            errors.append(_err("unknown_sheet", sheet=sheet))
+            continue
+        if not isinstance(spec, dict) or not isinstance(spec.get("rows"), list):
+            errors.append(_err("malformed_payload", sheet=sheet))
+            continue
+
+        db_rows: dict = db_rows_by_sheet.get(sheet) or {}
+        baseline = spec.get("baseline")
+        if not isinstance(baseline, list) or sorted(baseline) != sorted(db_rows):
+            errors.append(_err("stale_snapshot", sheet=sheet,
+                               detail=f"看到的行与库里的不一致"
+                                      f"（{len(baseline) if isinstance(baseline, list) else '?'}"
+                                      f" vs {len(db_rows)}）"))
+            continue
+
+        seen: set[int] = set()
+        rows_out: list[dict] = []
+        for idx, raw in enumerate(spec["rows"]):
+            if not isinstance(raw, dict):
+                errors.append(_err("malformed_change", sheet=sheet, row_index=idx))
+                continue
+            record_id = raw.get("record_id")
+            if record_id is not None and not isinstance(record_id, int):
+                errors.append(_err("malformed_change", sheet=sheet, row_index=idx))
+                continue
+
+            if record_id is not None:
+                if record_id not in db_rows:
+                    errors.append(_err("unknown_record", sheet=sheet, record_id=record_id))
+                    continue
+                if record_id in seen:
+                    errors.append(_err("duplicate_record", sheet=sheet, record_id=record_id))
+                    continue
+                seen.add(record_id)
+                cells = _cells_to_fields(sheet, raw.get("cells"), errors,
+                                         record_id=record_id)
+                rows_out.append({"record_id": record_id, "cells": cells, "resolve": None,
+                                 "segment": None, "category": None})
+                continue
+
+            # ── 新行 ──
+            resolve = {}
+            for key in RESOLVE_KEYS[sheet]:
+                value = raw.get(key)
+                if not isinstance(value, str) or not value.strip():
+                    errors.append(_err(f"missing_{key}", sheet=sheet, row_index=idx))
+                    break
+                resolve[key] = value.strip()
+            else:
+                if "attr" in raw:
+                    resolve["attr"] = raw.get("attr") or ""
+                cells = _cells_to_fields(sheet, raw.get("cells"), errors, row_index=idx)
+                if sheet == "表四主材":
+                    seg = cells.get("supply_type")
+                    if seg not in SUPPLY_TYPES:
+                        errors.append(_err("missing_supply_type", sheet=sheet, row_index=idx))
+                        continue
+                rows_out.append({"record_id": None, "cells": cells, "resolve": resolve,
+                                 "segment": None, "category": None})
+
+        plans[sheet] = rows_out
+
+    if errors:
+        raise CommitRejected(errors)
+    return plans
