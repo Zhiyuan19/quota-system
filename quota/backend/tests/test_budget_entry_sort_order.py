@@ -204,7 +204,7 @@ async def _read_order_follows_sort_order(monkeypatch):
 
 
 def test_preview_rows_by_sheet_follows_sort_order():
-    """_preview_rows_by_sheet 的插入顺序＝查询顺序，必须与 build_budget_workbook 同序。
+    """`rows_by_sheet` 的插入顺序＝查询顺序，必须与 build_budget_workbook 同序。
 
     该函数是 /preview/save 的读路径：它返回的 dict 顺序决定 bulk-upsert 的载荷顺序，
     而载荷顺序决定重插后的落行 —— 与工作簿读序不一致就会坐标漂移。
@@ -214,7 +214,7 @@ def test_preview_rows_by_sheet_follows_sort_order():
 
 async def _preview_rows_order():
     from app.agent.models import AgentSession
-    from app.api.agent import _preview_rows_by_sheet
+    from app.api.preview_helpers import rows_by_sheet
     from app.database import async_session, init_db
     from app.models import BudgetEntry
 
@@ -236,10 +236,10 @@ async def _preview_rows_order():
         ])
         await db.commit()
 
-        grouped = await _preview_rows_by_sheet(db, sess.id)
+        grouped = await rows_by_sheet(db, sess.id)
         order = [r.quota_name for r in grouped["表三甲"].values()]
         assert order == ["第二条", "第一条"], \
-            "_preview_rows_by_sheet 的顺序必须跟 sort_order 走"
+            "rows_by_sheet 的顺序必须跟 sort_order 走"
 
 
 def test_d2_falsy_sort_order_removed_everywhere():

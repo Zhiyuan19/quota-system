@@ -1,8 +1,7 @@
 """预览保存（按行提交）的 DB 侧助手 —— 从 ``app/api/agent.py`` **搬迁并改名**。
 
-为什么单独成模块：新保存端点（``app/api/preview.py``）与旧 ``/preview/rows`` 端点共享
-"读五张表 / 整表重写 / 解析新行"这几段逻辑。搬迁而非复制：写入路径只应有一处
-（spec §12 D5）。
+为什么单独成模块：供新保存端点（``app/api/preview.py``）复用"读五张表 / 整表重写 /
+解析新行"这几段逻辑。搬迁而非复制：写入路径只应有一处（spec §12 D5）。
 
 事务边界：``bulk_replace_sheet`` **不提交**（它调用的四个 ``replace_*`` 也都不提交），
 由调用方在一次事务里对多张表依次调用、最后统一 ``commit``（spec §5.5 原子性）。
@@ -209,9 +208,8 @@ def new_row_instance(session_id: int, sheet: str, fields: dict, *,
     InvalidRequestError（SQLAlchemy 2.0 的 expunge 对"不在本 session 的实例"即报此错，
     并非 no-op），是 ``detach_rows`` 里的 `if r in db` 守卫把它挡掉（见其 docstring）。
 
-    ``category``：表四设备的**推断大类**。新保存路径由 ``plan_commit`` 给出（表四设备
-    没有大类列，见 spec §5.2）；旧 ``/preview/rows`` 路径把大类直接塞进了 ``fields``，
-    故那里不传（默认空串）。
+    ``category``：表四设备的**推断大类**，由 ``plan_commit`` 给出（表四设备没有大类列，
+    见 spec §5.2）。
     """
     from app.services.preview_edit import BUDGET_TYPE_BY_SHEET
 
@@ -272,21 +270,60 @@ def new_row_instance(session_id: int, sheet: str, fields: dict, *,
         {"code": "insert_not_supported_yet", "sheet": sheet}]})
 
 
+async def _quota_fields_or_400(db: AsyncSession, quota_no: str) -> dict:
+    """按定额编号取"自动带出"的字段；找不到 → 400 quota_not_found。"""
+    from app.models import QuotaEntry
+
+    row = (await db.execute(
+        select(QuotaEntry).where(QuotaEntry.quota_no == quota_no).limit(1)
+    )).scalars().first()
+    if row is None:
+        raise HTTPException(400, detail={"rejected": [
+            {"code": "quota_not_found", "quota_no": quota_no}]})
+    return {
+        "quota_no": row.quota_no,
+        "quota_name": row.name,
+        "unit": row.unit or "",
+        "skilled_days": row.skilled_labor_days or 0,
+        "unskilled_days": row.unskilled_labor_days or 0,
+    }
+
+
+async def _resolve_workload_or_400(db: AsyncSession, work_item: str,
+                                   attr: str) -> tuple[str, float]:
+    """按 work_item + attr 解析出（单位, 单位定额值）。解析不出 → 400 `workload_unresolved`。
+
+    **复用集成细表自己的解析实现**（`integration_workload.resolve_workload_entry`）——
+    该表的"属性系数"（新增/利旧搬迁/扩容/现网调测）语义只应有**一处**定义，另写一套必然漂移。
+    该实现**不猜**：命中多行且无法消歧时同样视为解析失败（宁可 400 也不静默取第一行）。
+    """
+    from app.api.integration_workload import resolve_workload_entry
+
+    hit = await resolve_workload_entry(db, work_item, attr)
+    if not hit.ok:
+        # **透传解析层的 message**：它区分了"无匹配"与"**多命中需消歧**"两种成因。
+        # 后者时用固定文案（"解析不出单位工日"）会把用户引向错误方向 —— 看起来像参照库缺数据，
+        # 实际是"同名 work_item 跨多个 item_name"。而 `PreviewRowRequest` 没有 `item_name`
+        # 可消歧，所以这条 message 是用户唯一能拿到的成因线索。
+        raise HTTPException(400, detail={"rejected": [
+            {"code": "workload_unresolved", "work_item": work_item,
+             "detail": hit.message or f"{work_item}/{attr} 解析不出单位工日"}]})
+    return hit.unit or "", hit.unit_days or 0
+
+
 async def resolve_new_row(db: AsyncSession, sheet: str, resolve: dict,
                           errors: list[dict], row_index: int) -> dict | None:
     """解析新行的"自动带出 / 继承"字段；失败**不抛**，追加进 ``errors`` 并返回 ``None``。
 
-    与旧 ``agent._resolve_new_fields`` 的分工差：那个服务于单表 ``/preview/rows``，
+    与已退场的 ``agent._resolve_new_fields`` 的分工差：那个服务于单表 ``/preview/rows``，
     失败即 400；本函数服务于**多表单事务**保存 —— 一张表解析失败不能立刻中止，否则
     同批其它表的错误报不全（与 ``plan_commit`` 的"整批拒绝"一致）。底层解析复用同一
-    实现（``agent._quota_fields_or_400`` / ``agent._resolve_workload_or_400``），
+    实现（本模块的 ``_quota_fields_or_400`` / ``_resolve_workload_or_400``），
     不另写一套"属性系数"或"定额带出"的定义。
 
     ⚠️ 细表的 ``resolve`` 里 ``attr`` 键**可能缺席**（``plan_commit`` 只在载荷带了
     ``attr`` 时写入）—— 必须 ``resolve.get("attr", "")``，不能 ``resolve["attr"]``。
     """
-    from app.api.agent import _quota_fields_or_400, _resolve_workload_or_400
-
     if sheet in ("表三甲", "表三丙"):
         try:
             return await _quota_fields_or_400(db, resolve.get("quota_no") or "")

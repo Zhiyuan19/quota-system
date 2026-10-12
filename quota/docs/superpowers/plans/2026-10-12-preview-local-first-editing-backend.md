@@ -568,6 +568,8 @@ def test_malformed_payload_is_rejected():
         assert exc.value.errors[0]["reason"] == "malformed_payload"
 ```
 
+> ⚠️ 实施时修正：测试导入须写 `from tests.commit_helpers import Row`（`tests/` 是包，同 `xlsx_diff.py`）；`stale_snapshot` 的 `detail` 实际措辞为「提交里多出 [..] / 库里多出 [..]」，非「（2 vs 1）」。见提交 8d8bd76 / 12904df。
+
 - [ ] **Step 2: 跑测试，确认失败**
 
 Run: `./.venv/bin/python -m pytest tests/test_preview_commit.py -q`
@@ -862,6 +864,8 @@ def test_other_sheets_keep_submission_order():
     plans = plan_commit(sheets, db_rows_by_sheet={"表三甲": {1: Row(id=1), 2: Row(id=2)}})
     assert [r["record_id"] for r in plans["表三甲"]] == [2, 1]
 ```
+
+> ⚠️ 实施时修正：这些排序用例的 `plan_commit` 调用须传 `{"sheets": sheets}` 包装层（示例里直接传 `sheets` 会 `malformed_payload`）；实现另补 `order_plans`「就地写 row_plan」契约说明。见提交 82f9a3e / 72ee700。
 
 - [ ] **Step 2: 跑测试，确认失败**
 
