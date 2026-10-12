@@ -26,13 +26,65 @@ def test_patch_only_touches_submitted_columns():
 
 
 def test_baseline_mismatch_is_rejected():
+    # baseline=[96,97] 而库里只有 96 → 提交里多出 97（客户端手里的行库里已没了）。
     with pytest.raises(CommitRejected) as exc:
         plan_commit(
             _payload("表三甲", [{"record_id": 96, "cells": {}}], [96, 97]),
             db_rows_by_sheet={"表三甲": {96: Row(id=96)}},
         )
     assert exc.value.errors == [{"sheet": "表三甲", "reason": "stale_snapshot",
-                                 "detail": "看到的行与库里的不一致（2 vs 1）"}]
+                                 "detail": "看到的行与库里的不一致（提交里多出 [97]）"}]
+
+
+def test_baseline_db_extra_row_reports_library_side_detail():
+    # 反向：baseline=[96] 而库里有 96/97 → 库里多出 97（那是别人新加的行，这次保存会删掉它）。
+    with pytest.raises(CommitRejected) as exc:
+        plan_commit(
+            _payload("表三甲", [{"record_id": 96, "cells": {}}], [96]),
+            db_rows_by_sheet={"表三甲": {96: Row(id=96), 97: Row(id=97)}},
+        )
+    assert exc.value.errors == [{"sheet": "表三甲", "reason": "stale_snapshot",
+                                 "detail": "看到的行与库里的不一致（库里多出 [97]）"}]
+
+
+def test_baseline_with_non_int_element_is_malformed_not_500():
+    # 混合类型 baseline（JSON 里可出现的 [96, "x"]）必须先被判非法，而不是在 sorted 比较里抛
+    # TypeError 冒成 500。校验层不许崩。
+    with pytest.raises(CommitRejected) as exc:
+        plan_commit(
+            _payload("表三甲", [{"record_id": 96, "cells": {}}], [96, "x"]),
+            db_rows_by_sheet={"表三甲": {96: Row(id=96)}},
+        )
+    assert exc.value.errors == [{"sheet": "表三甲", "reason": "malformed_payload"}]
+
+
+def test_baseline_with_bool_element_is_malformed():
+    # bool 是 int 子类，必须显式拒绝（True 会等于 1）。
+    with pytest.raises(CommitRejected) as exc:
+        plan_commit(
+            _payload("表三甲", [{"record_id": 96, "cells": {}}], [True]),
+            db_rows_by_sheet={"表三甲": {96: Row(id=96)}},
+        )
+    assert exc.value.errors == [{"sheet": "表三甲", "reason": "malformed_payload"}]
+
+
+def test_baseline_duplicates_are_tolerated():
+    # spec §5 用**集合**语义：baseline 含重复元素（[96,96]）不该误报 stale_snapshot。
+    plans = plan_commit(
+        _payload("表三甲", [{"record_id": 96, "cells": {}}], [96, 96]),
+        db_rows_by_sheet={"表三甲": {96: Row(id=96)}},
+    )
+    assert [r["record_id"] for r in plans["表三甲"]] == [96]
+
+
+def test_bool_record_id_is_rejected():
+    # 既有约定（preview_edit._normalize_row）显式拒绝 bool；record_id=True 不是合法的行主键。
+    with pytest.raises(CommitRejected) as exc:
+        plan_commit(
+            _payload("表三甲", [{"record_id": True, "cells": {}}], [96]),
+            db_rows_by_sheet={"表三甲": {96: Row(id=96)}},
+        )
+    assert exc.value.errors == [{"sheet": "表三甲", "reason": "malformed_change", "row_index": 0}]
 
 
 def test_unknown_record_is_rejected():
@@ -109,10 +161,62 @@ def test_new_row_carries_resolve_key():
     assert plans["表三甲"][0]["cells"] == {"quantity": 3}
 
 
+def test_resolve_value_is_stripped():
+    # 带首尾空白的解析键必须裁剪：定额号是细表参照库的消歧键，"  TXL7-029  " 与
+    # "TXL7-029" 会查不到。去掉实现里的 .strip() 这条会 FAILED（审查指出的核心缺口）。
+    plans = plan_commit(
+        _payload("表三甲", [{"record_id": None, "quota_no": "  TXL7-029  ", "cells": {"E": 3}}], []),
+        db_rows_by_sheet={"表三甲": {}},
+    )
+    assert plans["表三甲"][0]["resolve"] == {"quota_no": "TXL7-029"}
+
+
+def test_workload_new_row_needs_work_item():
+    # 集成工作量细表的新行解析键是 work_item（RESOLVE_KEYS）；缺了要报 missing_work_item。
+    with pytest.raises(CommitRejected) as exc:
+        plan_commit(
+            _payload("集成工作量细表", [{"record_id": None, "cells": {"G": 1}}], []),
+            db_rows_by_sheet={"集成工作量细表": {}},
+        )
+    assert exc.value.errors[0]["reason"] == "missing_work_item"
+
+
+def test_workload_new_row_carries_stripped_attr():
+    # attr 是细表参照库的消歧键，透传时必须 strip（"  新增  " 与 "新增" 会查不到）。
+    plans = plan_commit(
+        _payload("集成工作量细表",
+                 [{"record_id": None, "work_item": "安装", "attr": "  新增  ",
+                   "cells": {"G": 2}}], []),
+        db_rows_by_sheet={"集成工作量细表": {}},
+    )
+    assert plans["集成工作量细表"][0]["resolve"] == {"work_item": "安装", "attr": "新增"}
+
+
+def test_workload_new_row_rejects_non_str_attr():
+    # attr 非字符串（含 bool）一律 malformed_change，不能悄悄写进解析键。
+    with pytest.raises(CommitRejected) as exc:
+        plan_commit(
+            _payload("集成工作量细表",
+                     [{"record_id": None, "work_item": "安装", "attr": 5, "cells": {}}], []),
+            db_rows_by_sheet={"集成工作量细表": {}},
+        )
+    assert exc.value.errors[0]["reason"] == "malformed_change"
+
+
 def test_material_new_row_requires_legal_supply_type():
     with pytest.raises(CommitRejected) as exc:
         plan_commit(
             _payload("表四主材", [{"record_id": None, "cells": {"B": "主材"}}], []),
+            db_rows_by_sheet={"表四主材": {}},
+        )
+    assert exc.value.errors[0]["reason"] == "missing_supply_type"
+
+
+def test_material_new_row_rejects_illegal_supply_type_value():
+    # J 列有值但不是合法供货类型（"乱写"）→ 同样 missing_supply_type（非法值分支）。
+    with pytest.raises(CommitRejected) as exc:
+        plan_commit(
+            _payload("表四主材", [{"record_id": None, "cells": {"J": "乱写"}}], []),
             db_rows_by_sheet={"表四主材": {}},
         )
     assert exc.value.errors[0]["reason"] == "missing_supply_type"

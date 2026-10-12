@@ -64,9 +64,9 @@ def _cells_to_fields(sheet: str, cells, errors: list[dict], *, record_id=None, r
         errors.append(_err("malformed_change", sheet=sheet, record_id=record_id,
                            row_index=row_index))
         return out
+    cols = EDITABLE_COLS[sheet]
     for col, value in cells.items():
         col_key = col.strip().upper() if isinstance(col, str) else None
-        cols = EDITABLE_COLS[sheet]
         if col_key is None or col_key not in cols:
             reason = ("formula_column" if col_key is not None
                       and col_key in FORMULA_COLS.get(sheet, ()) else "not_editable")
@@ -92,6 +92,9 @@ def plan_commit(payload: Any, *, db_rows_by_sheet: dict) -> dict[str, list[dict]
 
     Raises:
         CommitRejected: 任一条不合规。``errors`` 里逐条给出原因，**不做部分成功**。
+
+    不变量：**任何不合规都会抛 ``CommitRejected``，返回值永远不含半成品 plan**
+    （不要改成 ``return plans, errors``，否则调用方会拿到缺行的计划而静默丢数据）。
     """
     errors: list[dict] = []
     if not isinstance(payload, dict) or not isinstance(payload.get("sheets"), dict) \
@@ -110,11 +113,21 @@ def plan_commit(payload: Any, *, db_rows_by_sheet: dict) -> dict[str, list[dict]
 
         db_rows: dict = db_rows_by_sheet.get(sheet) or {}
         baseline = spec.get("baseline")
-        if not isinstance(baseline, list) or sorted(baseline) != sorted(db_rows):
+        if not isinstance(baseline, list) or not all(
+                isinstance(x, int) and not isinstance(x, bool) for x in baseline):
+            errors.append(_err("malformed_payload", sheet=sheet))
+            continue
+        db_ids = set(db_rows)
+        if set(baseline) != db_ids:
+            # 两个方向都要报出来：`库里多出` = 别人新加的行（这次保存会把它删掉，是数据丢失风险）；
+            # `提交里多出` = 客户端手里的行库里已经没了。
+            parts = []
+            if db_ids - set(baseline):
+                parts.append(f"库里多出 {sorted(db_ids - set(baseline))}")
+            if set(baseline) - db_ids:
+                parts.append(f"提交里多出 {sorted(set(baseline) - db_ids)}")
             errors.append(_err("stale_snapshot", sheet=sheet,
-                               detail=f"看到的行与库里的不一致"
-                                      f"（{len(baseline) if isinstance(baseline, list) else '?'}"
-                                      f" vs {len(db_rows)}）"))
+                               detail="看到的行与库里的不一致（" + "；".join(parts) + "）"))
             continue
 
         seen: set[int] = set()
@@ -124,7 +137,8 @@ def plan_commit(payload: Any, *, db_rows_by_sheet: dict) -> dict[str, list[dict]
                 errors.append(_err("malformed_change", sheet=sheet, row_index=idx))
                 continue
             record_id = raw.get("record_id")
-            if record_id is not None and not isinstance(record_id, int):
+            if record_id is not None and (isinstance(record_id, bool)
+                                          or not isinstance(record_id, int)):
                 errors.append(_err("malformed_change", sheet=sheet, row_index=idx))
                 continue
 
@@ -144,6 +158,7 @@ def plan_commit(payload: Any, *, db_rows_by_sheet: dict) -> dict[str, list[dict]
 
             # ── 新行 ──
             resolve = {}
+            # for/else：RESOLVE_KEYS 里的解析键**全部**通过才进 else（缺任何一个 key 就 break）
             for key in RESOLVE_KEYS[sheet]:
                 value = raw.get(key)
                 if not isinstance(value, str) or not value.strip():
@@ -152,7 +167,14 @@ def plan_commit(payload: Any, *, db_rows_by_sheet: dict) -> dict[str, list[dict]
                 resolve[key] = value.strip()
             else:
                 if "attr" in raw:
-                    resolve["attr"] = raw.get("attr") or ""
+                    attr = raw.get("attr")
+                    if attr is None:
+                        resolve["attr"] = ""
+                    elif not isinstance(attr, str):
+                        errors.append(_err("malformed_change", sheet=sheet, row_index=idx))
+                        continue
+                    else:
+                        resolve["attr"] = attr.strip()
                 cells = _cells_to_fields(sheet, raw.get("cells"), errors, row_index=idx)
                 if sheet == "表四主材":
                     seg = cells.get("supply_type")
