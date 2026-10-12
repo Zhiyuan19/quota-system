@@ -257,6 +257,9 @@ def order_plans(plans: dict[str, list[dict]], db_rows_by_sheet: dict | None = No
     - 表四主材：甲供段 → 乙供段（生成器就是这么落行的）
     - 表四设备：大类 一→二→三→四→五
     - 其余三张表：原样（提交顺序就是最终顺序）
+
+    ⚠️ 就地写 row_plan 的 segment/category；返回新 list/dict，但里面的 row_plan 对象
+    与入参共享（不要把它当纯函数复用，否则会连带改到调用方手里的 plan）。
     """
     out: dict[str, list[dict]] = {}
     for sheet, rows in plans.items():
@@ -270,9 +273,12 @@ def order_plans(plans: dict[str, list[dict]], db_rows_by_sheet: dict | None = No
                                if r["segment"] in MATERIAL_SEGMENT_ORDER else 0),
             )
         elif sheet == "表四设备":
+            # 口径差（不在此收口）：空/未知大类在这里排**末位**；而生成器把空大类并入"二"块
+            # （generate_budget.py:2453 `(e.get("equipment_category") or "二") == cat`），
+            # 且 DB 的 equipment_category 默认值就是 ""（app/models/__init__.py:342）。
+            # 影响仅限 DB sort_order 与渲染顺序不一致，无数据丢失（用户可见顺序由生成器重建）。
             for r in rows:
-                r["category"] = _category_of(r, db_rows) if r["record_id"] is not None \
-                    else r["category"]
+                r["category"] = _category_of(r, db_rows)
             out[sheet] = sorted(
                 rows,
                 key=lambda r: (EQUIPMENT_CATEGORY_ORDER.index(r["category"])

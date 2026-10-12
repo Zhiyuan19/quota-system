@@ -261,7 +261,25 @@ def test_material_segment_follows_the_edited_supply_type():
     assert [r["record_id"] for r in plans["表四主材"]] == [2, 1]
 
 
+def test_material_self_purchase_falls_into_first_segment():
+    """'自购' 在 SUPPLY_TYPES 里，但段序表 MATERIAL_SEGMENT_ORDER 只有甲/乙供 ⇒ 走 else
+    归段首（甲供段），排在乙供之前 —— 与生成器 generate_budget.py:1481-1491「非乙供一律并
+    入甲供段」一致。提交序 [乙供, 自购] → 最终序 [自购, 乙供]，两条 segment 各为
+    '自购' / '乙供材料'。"""
+    sheets = {"表四主材": {"baseline": [1, 2],
+                           "rows": [{"record_id": 1, "cells": {"J": "乙供材料"}},
+                                    {"record_id": 2, "cells": {"J": "自购"}}]}}
+    plans = plan_commit({"sheets": sheets}, db_rows_by_sheet={"表四主材": {
+        1: Row(id=1, supply_type="甲供材料"),
+        2: Row(id=2, supply_type="甲供材料"),
+    }})
+    assert [r["record_id"] for r in plans["表四主材"]] == [2, 1]
+    assert {r["record_id"]: r["segment"] for r in plans["表四主材"]} == {
+        2: "自购", 1: "乙供材料"}
+
+
 def test_equipment_rows_are_grouped_by_category():
+    """表四设备既有行按大类 一→二→三→四→五 分块重排（守大类排序这条主行为）。"""
     sheets = {"表四设备": {"baseline": [1, 2],
                            "rows": [{"record_id": 1, "cells": {}},   # 三
                                     {"record_id": 2, "cells": {}}]}}  # 一
@@ -270,6 +288,21 @@ def test_equipment_rows_are_grouped_by_category():
         2: Row(id=2, equipment_category="一"),
     }})
     assert [r["record_id"] for r in plans["表四设备"]] == [2, 1]
+
+
+def test_equipment_unknown_categories_sort_last_keeping_submission_order():
+    """不在 一..五 的未知大类排到已知大类之后，且未知之间**保持提交序**。
+    提交序 [七, 一, 八] → 最终序 [一, 七, 八]。"""
+    sheets = {"表四设备": {"baseline": [1, 2, 3],
+                           "rows": [{"record_id": 1, "cells": {}},   # 七（未知）
+                                    {"record_id": 2, "cells": {}},   # 一
+                                    {"record_id": 3, "cells": {}}]}} # 八（未知）
+    plans = plan_commit({"sheets": sheets}, db_rows_by_sheet={"表四设备": {
+        1: Row(id=1, equipment_category="七"),
+        2: Row(id=2, equipment_category="一"),
+        3: Row(id=3, equipment_category="八"),
+    }})
+    assert [r["record_id"] for r in plans["表四设备"]] == [2, 1, 3]
 
 
 def test_equipment_new_row_inherits_category_from_row_above():
@@ -282,7 +315,22 @@ def test_equipment_new_row_inherits_category_from_row_above():
     assert plans["表四设备"][1]["category"] == "二"
 
 
+def test_equipment_consecutive_new_rows_inherit_same_anchor_category():
+    """连续两条新行都继承同一锚点（上方最近的**既有**行）的大类：推断必须跳过中间的新行
+    继续上溯到既有行。提交序 [既有(二), 新, 新] → 两条新行 category 都是 '二'。"""
+    sheets = {"表四设备": {"baseline": [2],
+                           "rows": [{"record_id": 2, "cells": {}},
+                                    {"record_id": None, "cells": {}},
+                                    {"record_id": None, "cells": {}}]}}
+    plans = plan_commit({"sheets": sheets}, db_rows_by_sheet={"表四设备": {
+        2: Row(id=2, equipment_category="二"),
+    }})
+    assert plans["表四设备"][1]["category"] == "二"
+    assert plans["表四设备"][2]["category"] == "二"
+
+
 def test_equipment_new_row_without_any_row_above_is_rejected():
+    """新行上方没有既有行 ⇒ 锚点缺失，报 unknown_category 而**不猜**大类。"""
     sheets = {"表四设备": {"baseline": [],
                            "rows": [{"record_id": None, "cells": {}}]}}
     with pytest.raises(CommitRejected) as exc:
@@ -291,6 +339,7 @@ def test_equipment_new_row_without_any_row_above_is_rejected():
 
 
 def test_equipment_new_row_above_has_no_category_is_rejected():
+    """锚点既有行自身大类为空 ⇒ 同样报 unknown_category 而**不猜**（空大类不当默认值）。"""
     sheets = {"表四设备": {"baseline": [2],
                            "rows": [{"record_id": 2, "cells": {}},
                                     {"record_id": None, "cells": {}}]}}
@@ -301,7 +350,22 @@ def test_equipment_new_row_above_has_no_category_is_rejected():
     assert exc.value.errors[0]["reason"] == "unknown_category"
 
 
+def test_equipment_unknown_category_reports_submission_index():
+    """unknown_category 的 row_index 是**提交序下标**（不是重排后的位置）——新行在中间时
+    也要报它原来在 rows 里的下标。提交序 [既有(0), 新(1)]，锚点无大类 ⇒ row_index == 1。"""
+    sheets = {"表四设备": {"baseline": [1],
+                           "rows": [{"record_id": 1, "cells": {}},     # 提交序 0
+                                    {"record_id": None, "cells": {}}]}}  # 提交序 1（新行）
+    with pytest.raises(CommitRejected) as exc:
+        plan_commit({"sheets": sheets}, db_rows_by_sheet={"表四设备": {
+            1: Row(id=1, equipment_category=""),
+        }})
+    assert exc.value.errors[0]["reason"] == "unknown_category"
+    assert exc.value.errors[0]["row_index"] == 1
+
+
 def test_other_sheets_keep_submission_order():
+    """非表四的表原样保留提交顺序 —— 防止把段/块排序误加到其它表上。"""
     sheets = {"表三甲": {"baseline": [1, 2], "rows": [{"record_id": 2, "cells": {}},
                                                       {"record_id": 1, "cells": {}}]}}
     plans = plan_commit({"sheets": sheets}, db_rows_by_sheet={"表三甲": {1: Row(id=1), 2: Row(id=2)}})
