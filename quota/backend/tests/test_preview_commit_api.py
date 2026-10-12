@@ -856,8 +856,13 @@ def test_instrument_new_row_fills_from_quota(built):
     且表三甲段逐字段未被这次保存写坏。
 
     接替被删的 `test_insert_instrument_row_fills_from_quota` —— 该用例当初正是为"表三丙分支
-    从未被执行"而写。判别力：把 `preview_helpers.new_row_instance` 里表三丙新行的
-    ``budget_type`` 写错（如硬编码 ``"construction"``）后本用例 FAILED。
+    从未被执行"而写。判别力：改 `preview_edit.BUDGET_TYPE_BY_SHEET["表三丙"]`（实测：改成
+    ``"construction"`` → 本用例 FAILED）。
+
+    顺带记一条坑：`preview_helpers.new_row_instance` 里表三丙新行写进 ORM 的 ``budget_type``
+    对**持久化是死值** —— ``bulk_replace_sheet`` 从 ``BUDGET_TYPE_BY_SHEET[sheet]`` 重新推导
+    该字段，从不读 ``r.budget_type``，故把那里硬编码成 ``"construction"`` 本用例仍绿
+    （实测：改它本文件 25 条全绿）。
     """
     b = built["s13"]
     assert b["status"] == 200, b

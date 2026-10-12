@@ -331,7 +331,7 @@ async def resolve_workload_entry(
     **同一 work_item 命中多行且未传 item_name 时也返回 {ok: false}**（不猜，附 message）。
 
     ⚠️ **唯一实现处**（Task 10 从 `/resolve` 端点内联逻辑提取）：`/resolve` 端点与
-    `agent.py::_resolve_workload_or_400`（细表 insert 带出单位工日）共用它 ——
+    `preview_helpers._resolve_workload_or_400`（细表 insert 带出单位工日）共用它 ——
     该表的"属性系数"语义只应有这一处定义，另写一套必然漂移。
     """
     col = ATTR_COLUMN_MAP.get(attr)

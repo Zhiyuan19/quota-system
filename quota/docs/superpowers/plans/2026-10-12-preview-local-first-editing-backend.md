@@ -1600,9 +1600,11 @@ git commit -m "docs(plan): 计划 1 落地记录 + 前置 spec 标注被取代�
 `rejected[]` 的形状 | 既有行按 `record_id` 报；新行按 `row_index`（提交的 `rows` 下标，0 基）报 |
 已删除的接口 | `POST /preview/rows`（旧的行操作即时写库）与它的一切错误码（`missing_record_id` / `bad_direction` / `bad_op` / `missing_segment` / `unknown_record` 的旧含义） |
 
-### 残留引用清单（删端点后仍指向旧契约的位置 —— 属**计划 2**范围）
+### 残留引用清单（删端点后仍指向旧契约的位置）
 
-`POST …/preview/rows` 已删，但仓库里还有以下引用（行号以落地时仓库状态为准，已 grep 核实）。**全部属于计划 2（前端 + E2E 重写）的范围**，本计划不修，仅登记：
+`POST …/preview/rows` 已删，但仓库里还有以下引用（行号以落地时仓库状态为准，已 grep 核实）。**并非全部属于计划 2**：前端/E2E 那几条属**计划 2（前端 + E2E 重写）**的范围，本计划不修，仅登记；**后端注释**两处不属计划 2，已随本次文档订正一并改掉（见下方第二张表）。
+
+前端 / E2E（属计划 2 范围）：
 
 | 文件:行 | 残留引用 |
 |---|---|
@@ -1610,6 +1612,15 @@ git commit -m "docs(plan): 计划 1 落地记录 + 前置 spec 标注被取代�
 | `frontend/src/components/BudgetWorkbook.jsx:686` | `handleRowOp`（`:675`）里 `await rowOp(sessionId, body)` 调用点（`:36` 亦 import 了 `rowOp`，`:41` import 了 `rowOps`） |
 | `frontend/src/lib/preview/rowOps.js:45-52` | `ERR_TEXT` 仍按**旧错误码词汇表**登记：`missing_record_id`(:47) / `missing_segment`(:49) / `bad_direction`(:50) / `bad_op`(:51) |
 | `frontend/src/components/PreviewRowToolbar.jsx:91,99,107` | 仍按旧契约产出 `{op:'delete'\|'move', record_id, direction}` 载荷 |
+| `frontend/src/lib/preview/rowOps.js:16` | `ROW_OP_SHEETS` 注释称"必须与后端 `_preview_rows_by_sheet` 的键逐字一致（agent.py:731-737）" —— 该函数与 `agent.py` 那段均已删 |
+| `frontend/src/components/BudgetWorkbook.jsx:666` | `handleRowOp` docstring 称 `PreviewRowRequest.sheet` 必填 —— 该类已删 |
 | `e2e/helpers.py:129,137` | `insert_row_via_api` 仍 `POST …/preview/rows`（**删端点后会 404**） |
 | `e2e/helpers.py:143-144` | `delete_row_via_api` 同上 |
 | `e2e/test_row_ops.py:15,96,121` | 导入并调用 `insert_row_via_api` |
+
+后端注释（**不属计划 2**，本次文档订正已改）：
+
+| 文件:行 | 残留引用 | 处置 |
+|---|---|---|
+| `backend/app/api/integration_workload.py:334` | `resolve_workload_entry` docstring 称与 `agent.py::_resolve_workload_or_400` 共用它 —— 该函数已搬进 `preview_helpers.py` | 改为指向 `preview_helpers._resolve_workload_or_400` |
+| `backend/app/api/preview_helpers.py:306` | `_resolve_workload_or_400` 注释称 `PreviewRowRequest` 没有 `item_name` 可消歧 —— 该类已删 | 改为"新的 `resolve` 载荷没有 `item_name` 可消歧" |
