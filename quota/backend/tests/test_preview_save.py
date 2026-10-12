@@ -1,15 +1,25 @@
-"""POST /preview/save 端到端（T2-2）：白名单回写 DB + /preview 回带 editable/coord_map。
+"""POST /preview/save（**按行提交**的新载荷）端到端：写库 → 重建快照/台账。
 
 覆盖三条架构底线：
 - 改完后「重新 GET /preview 看得到新值」（预览是 DB 的函数，不是另一份状态）
 - 改完后「下载的 xlsx 同一格也是新值」（预览所见 == 下载所得）
-- 越权坐标整批拒绝且 **DB 一字未动**（逐字段指纹比对，不只看返回码）
+- 越权整批拒绝且 **DB 一字未动**（逐字段指纹比对，不只看返回码）
 
-以及 plan 的两条硬约束：
-- D1-b：只改用户改动过的字段。表四主材 L 列（DB ``电路`` 渲染成 ``电缆``、DB ``""``
-  渲染成 ``其他``）与表四设备 L 列（DB ``bool`` 渲染成 ``是/否``）都是**有损**往返，
-  回写后 DB 必须**原值不变**。
+以及新契约下仍在守的两条硬约束：
+- D1-b：只写用户改动过的字段。表四主材 L 列（DB ``电路`` 渲染成 ``电缆``、DB ``""``
+  渲染成 ``其他``）与表四设备 L 列（DB ``bool`` 渲染成 ``是/否``）都是**有损**往返；
+  未改这两列时回写后 DB 必须**原值不变**。
 - D1：多格同改（其中一格是路由字段 ``supply_type``）不产生坐标漂移、不丢行。
+
+载荷形态（spec §5.1）：
+``{"sheets": {表名: {"baseline": [既有 record_id…],
+"rows": [{"record_id": rid, "cells": {列字母: 值}} | {"record_id": None, 解析键, "cells"}]}}}``
+—— **顺序即位置**；**删除 = 该行不出现在 rows 里**；``rows: []`` = 清空该表；每表必须带
+``baseline``（进页面时看到的既有 record_id 集合，与库里不一致 → 400 ``stale_snapshot``）。
+所以与旧载荷（``{changes: [{sheet,row,col,value}]}``）最大的差异是：**每个用例都必须把
+该表的全部既有行一起提交**（未改动的行写 ``"cells": {}``），否则那些行会被当成"用户删掉的"。
+这一条由 ``_sheet_payload`` 统一构造，并用"改动指向的 record_id 必须在该表台账里"的断言
+兜住（漏了就会静默不测）。
 
 全部走真实 HTTP（httpx ASGITransport + 真 JWT）；所有场景在**一次** ``asyncio.run``
 里跑完 —— 与 tests/test_coord_map.py 同样的理由：多次 asyncio.run 会换事件循环却复用
@@ -32,12 +42,19 @@ from app.models import (
     BudgetEquipmentEntry,
     BudgetMaterialEntry,
     IntegrationWorkloadEntry,
+    IntegrationWorkQuota,
     User,
 )
 from app.services.auth import create_access_token
 from app.services.preview_edit import TEXT_MAX_LEN
 
 API = "/api/agent"
+
+#: 细表**新行**的解析键（集成定额库）。集成定额表与其余测试文件共享（conftest 只在进程级
+#: 隔离 DATA_DIR）⇒ work_item 必须全局唯一，且 (item_name, grade) 必须能被预填匹配到
+#: （见 integration_workload.prefill_workload_entries：switch_card → item_name 网络交换机 /
+#: grade 高端 / attr 扩容）。
+WL_ITEM = "T22预填扩容项"
 
 # 逐字段指纹用的列清单（"DB 未变"必须整行比对，不能只看返回码）
 ENTRY_COLS = ("id", "project_id", "agent_session_id", "quota_no", "quota_name", "unit",
@@ -96,6 +113,34 @@ def _row_of(coord_map, sheet, record_id):
     return hit[0]
 
 
+def _rec_at(coord_map, sheet, row):
+    """coord_map 里某行登记的那条 DB 记录 id（用于按 record_id 组新载荷）。"""
+    entry = coord_map[sheet][str(row)]
+    record_id = entry["record_id"]
+    assert record_id is not None, (sheet, row, entry)
+    return record_id
+
+
+def _sheet_payload(cm_sheet, changes):
+    """把一张表的 coord_map 变成"全部行都在、只有 changes 指定的行带改动"的载荷。
+
+    changes: {record_id: {"E": 9}}；不在 changes 里的行原样提交（cells 为空）。
+    预填显示行（record_id 为 None）不进 baseline、也不提交 —— 没碰就不落库（spec §5.4）。
+    """
+    rows, baseline = [], []
+    for entry in cm_sheet.values():
+        rid = entry.get("record_id")
+        if rid is None:
+            continue
+        baseline.append(rid)
+        rows.append({"record_id": rid, "cells": dict(changes.get(rid, {}))})
+    # 判别力保险：改动若指向一条不在该表台账里的 record_id，上面那个 dict.get 会把它
+    # 静默丢掉（用例照样 200，什么都没测到）。这里直接断言，杜绝"零判别力"的绿。
+    missing = set(changes) - set(baseline)
+    assert not missing, f"改动指向的 record_id 不在该表台账里：{sorted(missing)}"
+    return {"baseline": sorted(baseline), "rows": rows}
+
+
 def _snap_cell(snapshot, sheet_name, row, col_letter):
     """Univer 快照里的单元格值（cellData 是 行→列 两级对象，JSON 后键全是字符串）。"""
     sheet = next(s for s in snapshot["sheets"].values() if s["name"] == sheet_name)
@@ -117,11 +162,20 @@ async def _run_all():
         await db.refresh(user)
         await db.refresh(other)
 
+        # ── 集成定额种子：细表**新行**的解析键（spec §5.4：预填行在新契约里就是普通新行，
+        #    必须带 work_item + attr 才解析得出单位/单位工日）。item_name/grade 与
+        #    switch_card 的预填匹配键对齐，好让"预填看到的行"与"提交的新行"同值。
+        db.add(IntegrationWorkQuota(
+            stage="实施", category="硬件设备类", item_name="网络交换机", grade="高端",
+            unit="台", work_item=WL_ITEM, base_days=1.0, attr_expand=1.0,
+            rule_notes="", source_doc=""))
+        await db.commit()
+
         # ── 会话 A：五张表都有数据；集成工作量细表**无 DB 记录** → 走预填（D3 场景）──
         sess = AgentSession(
             user_id=user.id, project_name="T2-2 端到端", file_path="",
             equipment_confirmed=[{"name": "预填设备", "include_in_budget": True,
-                                  "equipment_type": "switch_card"}],
+                                  "equipment_type": "switch_card", "unit": "台"}],
         )
         # ── 会话 B：细表**已有** DB 记录（非预填路径）──
         sess_b = AgentSession(user_id=user.id, project_name="T2-2 细表已落库", file_path="",
@@ -207,9 +261,9 @@ async def _run_all():
         async def preview(session_id=sid, hdrs=headers):
             return await client.get(f"{API}/sessions/{session_id}/preview", headers=hdrs)
 
-        async def save(changes, session_id=sid, hdrs=headers):
+        async def save(sheets, session_id=sid, hdrs=headers):
             return await client.post(f"{API}/sessions/{session_id}/preview/save",
-                                     json={"changes": changes}, headers=hdrs)
+                                     json={"sheets": sheets}, headers=hdrs)
 
         # ── ① GET /preview 回带真实 editable / coord_map ──
         r = await preview()
@@ -221,14 +275,22 @@ async def _run_all():
         out["q_row"] = q_row
         out["rows_before"] = {s: sorted(int(x) for x in rows) for s, rows in cm0.items()}
         out["wl_prefill_row"] = _row_of(cm0, "集成工作量细表", None)
+        out["wl_prefill_record_id"] = cm0["集成工作量细表"][str(out["wl_prefill_row"])]["record_id"]
 
         # ── ② 合法改动：表三甲 E 列数量 +1 → 200 → 预览/下载都看得到 ──
-        r = await save([{"sheet": "表三甲", "row": q_row, "col": "E",
-                         "value": out["q0"] + 1}])
+        r = await save({"表三甲": _sheet_payload(
+            cm0["表三甲"], {out["ids"]["c0"]: {"E": out["q0"] + 1}})})
         saved = r.json()
-        out["save_q"] = {"status": r.status_code, "applied": saved.get("applied"),
-                         "prefill_materialized": saved.get("prefill_materialized"),
-                         "coord_map": saved.get("coord_map")}
+        out["save_q"] = {
+            "status": r.status_code,
+            "applied": saved.get("applied"),
+            "coord_map": saved.get("coord_map"),
+            # 未提交的表（细表）不得被这次保存落库 —— 旧载荷 prefill_materialized==0 的等价观测
+            "workload_rows": len(await _rows(db, IntegrationWorkloadEntry, sid)),
+        }
+        # 保存＝整表删光重插 ⇒ 该表既有行的 record_id 全变了；后续用例一律用**新**台账定位
+        cm_q = saved["coord_map"]
+        q_rec = _rec_at(cm_q, "表三甲", q_row)
 
         r = await preview()
         body = r.json()
@@ -249,18 +311,25 @@ async def _run_all():
             "h_formula": wb_dl["表三甲"].cell(row=q_row, column=8).value,
         }
 
-        # ── ③ 越权坐标：400 + rejected，且 DB 逐字段未变 ──
+        # ── ③ 越权：400 + rejected，且 DB 逐字段未变 ──
+        # 旧契约按 {row, col} 定位，故有"行号越权（unknown_row）"这一说；新契约按
+        # record_id 定位，行号越权不存在 → 改守"列越权（公式列 / 矩阵外列）"与
+        # "record_id 不属于该表（unknown_record）"。
         bad_cases = {
-            "formula_column": {"sheet": "表三甲", "row": q_row, "col": "H", "value": 1},
-            "matrix_col_a": {"sheet": "表三甲", "row": q_row, "col": "A", "value": 9},
-            "matrix_col_k": {"sheet": "表三甲", "row": q_row, "col": "K", "value": "x"},
-            "unknown_row": {"sheet": "表三甲", "row": 999, "col": "E", "value": 1},
-            "unknown_sheet": {"sheet": "表一", "row": 3, "col": "B", "value": 1},
+            "formula_column": ("表三甲", _sheet_payload(cm_q["表三甲"], {q_rec: {"H": 1}})),
+            "matrix_col_a": ("表三甲", _sheet_payload(cm_q["表三甲"], {q_rec: {"A": 9}})),
+            "matrix_col_z": ("表三甲", _sheet_payload(cm_q["表三甲"], {q_rec: {"Z": 1}})),
+            "unknown_sheet": ("表一", {"baseline": [],
+                                       "rows": [{"record_id": 1, "cells": {"B": 1}}]}),
         }
+        # record_id 不属于该表：baseline 照实提交（否则先撞 stale_snapshot），rows 里多一条野 id
+        bogus = _sheet_payload(cm_q["表三甲"], {})
+        bogus["rows"] = bogus["rows"] + [{"record_id": 999999, "cells": {}}]
+        bad_cases["unknown_record"] = ("表三甲", bogus)
         out["bad"] = {}
-        for name, change in bad_cases.items():
+        for name, (sheet, payload) in bad_cases.items():
             before = await _fingerprint(db, sid)
-            r = await save([change])
+            r = await save({sheet: payload})
             out["bad"][name] = {
                 "status": r.status_code,
                 "rejected": r.json().get("rejected"),
@@ -268,22 +337,21 @@ async def _run_all():
                 "db_unchanged": (await _fingerprint(db, sid)) == before,
             }
 
-        # ── ④ 空 changes → 400 ──
+        # ── ④ 空载荷（sheets 为空）→ 400 ──
         before = await _fingerprint(db, sid)
-        r = await save([])
-        out["empty"] = {"status": r.status_code,
+        r = await save({})
+        out["empty"] = {"status": r.status_code, "rejected": r.json().get("rejected"),
                         "db_unchanged": (await _fingerprint(db, sid)) == before}
 
         # ── ⑤ 非法值：负数数量 / 超长文本 / 数字写进文本列 → 400 且 DB 未变 ──
         out["invalid"] = {}
-        for name, change in {
-            "negative_quantity": {"sheet": "表三甲", "row": q_row, "col": "E", "value": -1},
-            "too_long_text": {"sheet": "表三甲", "row": q_row, "col": "C",
-                              "value": "长" * (TEXT_MAX_LEN + 1)},
-            "number_into_text": {"sheet": "表三甲", "row": q_row, "col": "C", "value": 123},
+        for name, cells in {
+            "negative_quantity": {"E": -1},
+            "too_long_text": {"C": "长" * (TEXT_MAX_LEN + 1)},
+            "number_into_text": {"C": 123},
         }.items():
             before = await _fingerprint(db, sid)
-            r = await save([change])
+            r = await save({"表三甲": _sheet_payload(cm_q["表三甲"], {q_rec: cells})})
             out["invalid"][name] = {
                 "status": r.status_code,
                 "rejected": r.json().get("rejected"),
@@ -291,17 +359,17 @@ async def _run_all():
             }
 
         # ── ⑥ 多格同改（含改路由字段 supply_type）：全部生效且不丢行/不漂移 ──
-        m1_row = _row_of(cm0, "表四主材", out["ids"]["m1"])
-        m0_row = _row_of(cm0, "表四主材", out["ids"]["m0"])
-        r = await save([
-            {"sheet": "表四主材", "row": m1_row, "col": "J", "value": "乙供材料"},
-            {"sheet": "表四主材", "row": m1_row, "col": "E", "value": 3.5},
-            {"sheet": "表四主材", "row": m0_row, "col": "K", "value": "改过的备注"},
-        ])
+        mats_before = await _rows(db, BudgetMaterialEntry, sid)
+        m0_id = _by(mats_before, "material_name", "甲供主材0").id
+        m1_id = _by(mats_before, "material_name", "甲供主材1").id
+        r = await save({"表四主材": _sheet_payload(
+            cm0["表四主材"], {m1_id: {"J": "乙供材料", "E": 3.5},
+                              m0_id: {"K": "改过的备注"}})})
         saved = r.json()
         mats = await _rows(db, BudgetMaterialEntry, sid)
         out["multi"] = {
             "status": r.status_code,
+            # applied = 本次提交的**整表行数**（5），不是改动格数（3）——新契约口径
             "applied": saved.get("applied"),
             "m1_supply_type": _by(mats, "material_name", "甲供主材1").supply_type,
             "m1_quantity": _by(mats, "material_name", "甲供主材1").quantity,
@@ -321,13 +389,12 @@ async def _run_all():
         cm = saved["coord_map"]
         eq_rows = await _rows(db, BudgetEquipmentEntry, sid)
         eq0 = _by(eq_rows, "equipment_name", "设备0")     # 原值 False
-        eq1 = _by(eq_rows, "equipment_name", "设备1")     # 原值 True
-        r = await save([{"sheet": "表四设备", "row": _row_of(cm, "表四设备", eq0.id),
-                         "col": "L", "value": "是"}])
+        r = await save({"表四设备": _sheet_payload(cm["表四设备"], {eq0.id: {"L": "是"}})})
         out["bool_yes"] = {"status": r.status_code, "applied": r.json().get("applied")}
+        # 该表被整表重写 ⇒ record_id 全变，重新读库取"设备1"的新 id
         cm = r.json()["coord_map"]
-        r = await save([{"sheet": "表四设备", "row": _row_of(cm, "表四设备", eq1.id),
-                         "col": "L", "value": "否"}])
+        eq1 = _by(await _rows(db, BudgetEquipmentEntry, sid), "equipment_name", "设备1")
+        r = await save({"表四设备": _sheet_payload(cm["表四设备"], {eq1.id: {"L": "否"}})})
         out["bool_no"] = {"status": r.status_code, "applied": r.json().get("applied")}
         eq_rows = await _rows(db, BudgetEquipmentEntry, sid)
         out["bool_db"] = {
@@ -336,20 +403,18 @@ async def _run_all():
         }
         # 非法布尔值 → 400
         before = await _fingerprint(db, sid)
-        r = await save([{"sheet": "表四设备",
-                         "row": _row_of(r.json()["coord_map"], "表四设备",
-                                        _by(eq_rows, "equipment_name", "设备2").id),
-                         "col": "L", "value": "maybe"}])
+        cm = r.json()["coord_map"]
+        eq2 = _by(await _rows(db, BudgetEquipmentEntry, sid), "equipment_name", "设备2")
+        r = await save({"表四设备": _sheet_payload(cm["表四设备"], {eq2.id: {"L": "maybe"}})})
         out["bool_bad"] = {"status": r.status_code, "rejected": r.json().get("rejected"),
                            "db_unchanged": (await _fingerprint(db, sid)) == before}
 
         # ── ⑧ D1-b 保险（端到端）：只改数量 → 有损往返的字段必须原值不变 ──
         cm_d1b = (await preview()).json()["coord_map"]
-        m0_row = _row_of(cm_d1b, "表四主材",
-                         _by(await _rows(db, BudgetMaterialEntry, sid),
-                             "material_name", "甲供主材0").id)
+        m0_id = _by(await _rows(db, BudgetMaterialEntry, sid),
+                    "material_name", "甲供主材0").id
         before = await _fingerprint(db, sid)
-        r = await save([{"sheet": "表四主材", "row": m0_row, "col": "E", "value": 12}])
+        r = await save({"表四主材": _sheet_payload(cm_d1b["表四主材"], {m0_id: {"E": 12}})})
         out["d1b_status"] = r.status_code
         mats = await _rows(db, BudgetMaterialEntry, sid)
         eq_rows = await _rows(db, BudgetEquipmentEntry, sid)
@@ -367,30 +432,39 @@ async def _run_all():
             "eq_remarks": {r_.equipment_name: r_.remark for r_ in eq_rows},
             "eq_names_before": [t[2] for t in before["equipment"]],
         }
-        # 表四设备在本次保存里根本没被碰（plan 里没有它）→ 指纹必须逐字段一致
+        # 表四设备在本次保存里根本没被碰（payload 里没有它）→ 指纹必须逐字段一致
         out["d1b_equipment_fingerprint_same"] = (
             (await _fingerprint(db, sid))["equipment"] == before["equipment"]
         )
 
-        # ── ⑨ D3：细表预填行改成 200 + prefill_materialized，且落库可查 ──
+        # ── ⑨ D3：细表预填行在本契约里就是一条**新行**（spec §5.4：没碰就不落库，
+        #    碰了才随本次保存落库；预填行没有 record_id，只能当新行提交 + 带解析键）──
         wl_before = await _rows(db, IntegrationWorkloadEntry, sid)
-        cm = r.json()["coord_map"]
-        wl_row = _row_of(cm, "集成工作量细表", None)     # record_id 为 None ＝ 预填行
-        assert wl_row == out["wl_prefill_row"]
-        r = await save([{"sheet": "集成工作量细表", "row": wl_row, "col": "G", "value": 9}])
+        r = await save({"集成工作量细表": {
+            "baseline": sorted(r_.id for r_ in wl_before),
+            "rows": [{"record_id": None, "work_item": WL_ITEM, "attr": "扩容",
+                      "cells": {"C": "预填设备", "G": 9}}],
+        }})
         saved = r.json()
         wl_after = await _rows(db, IntegrationWorkloadEntry, sid)
         by_session = await client.get(
             f"{API}/integration-workload/by-session/{sid}", headers=headers)
+        cur_wl = {int(k): e for k, e in saved.get("coord_map", {})
+                  .get("集成工作量细表", {}).items()}
         out["prefill"] = {
             "db_rows_before": len(wl_before),
             "status": r.status_code,
             "applied": saved.get("applied"),
-            "prefill_materialized": saved.get("prefill_materialized"),
+            "rejected": saved.get("rejected"),
             "db_rows_after": len(wl_after),
             "device_name": wl_after[0].device_name if wl_after else None,
             "quantity": wl_after[0].quantity if wl_after else None,
-            "coord_record_id": saved["coord_map"]["集成工作量细表"][str(wl_row)]["record_id"],
+            "unit": wl_after[0].unit if wl_after else None,
+            "unit_days": wl_after[0].unit_days if wl_after else None,
+            "coord_rows": sorted(cur_wl),
+            "prefill_row": out["wl_prefill_row"],
+            "coord_record_id": (cur_wl[out["wl_prefill_row"]]["record_id"]
+                                if out["wl_prefill_row"] in cur_wl else None),
             "db_id": wl_after[0].id if wl_after else None,
             "by_session_status": by_session.status_code,
             "by_session": by_session.json() if by_session.status_code == 200 else None,
@@ -399,30 +473,28 @@ async def _run_all():
         # ── ⑩ 细表已有 DB 记录（非预填）路径：改 H 列单位定额 ──
         r0 = await preview(session_id=sid_b)
         cm_b = r0.json()["coord_map"]
-        b_wl_row = _row_of(cm_b, "集成工作量细表", out["ids"]["b_wl0"])
-        r = await save([{"sheet": "集成工作量细表", "row": b_wl_row, "col": "H", "value": 2.5}],
-                       session_id=sid_b)
+        r = await save({"集成工作量细表": _sheet_payload(
+            cm_b["集成工作量细表"], {out["ids"]["b_wl0"]: {"H": 2.5}})}, session_id=sid_b)
         saved = r.json()
         rows_b = await _rows(db, IntegrationWorkloadEntry, sid_b)
         out["wl_db_path"] = {
             "status": r.status_code,
             "applied": saved.get("applied"),
-            "prefill_materialized": saved.get("prefill_materialized"),
             "unit_days": _by(rows_b, "device_name", "落库设备A").unit_days,
             "rows": len(rows_b),
+            "device_names": [r_.device_name for r_ in rows_b],
         }
 
         # ── ⑪ 404：会话不存在 / 他人会话 ──
         r = await preview(session_id=999999)
         out["404_missing_get"] = r.status_code
-        r = await save([{"sheet": "表三甲", "row": q_row, "col": "E", "value": 1}],
-                       session_id=999999)
+        r = await save({"表三甲": {"baseline": [], "rows": []}}, session_id=999999)
         out["404_missing_post"] = r.status_code
         r = await preview(session_id=out["ids"]["sess_c"], hdrs=other_headers)
         out["preview_other_user_ok"] = r.status_code
         r = await preview(session_id=out["ids"]["sess_c"])
         out["404_other_user_get"] = r.status_code
-        r = await save([{"sheet": "表三甲", "row": q_row, "col": "E", "value": 1}],
+        r = await save({"表三甲": {"baseline": [], "rows": []}},
                        session_id=out["ids"]["sess_c"])
         out["404_other_user_post"] = r.status_code
 
@@ -447,6 +519,8 @@ def test_preview_returns_real_editable_and_coord_map(built):
     assert len(p["coord_map"]["表四主材"]) == 5
     assert len(p["coord_map"]["表四设备"]) == 4
     assert len(p["coord_map"]["集成工作量细表"]) == 1
+    # 台账里的预填显示行没有 record_id（spec §5.4：它就是"新行"）
+    assert built["wl_prefill_record_id"] is None
     # editable 与 coord_map 同源：行号一致、列字母集合一致
     for sheet, rows in p["coord_map"].items():
         assert set(p["editable"][sheet]) == {str(r) for r in rows}
@@ -460,9 +534,11 @@ def test_preview_returns_real_editable_and_coord_map(built):
 def test_legal_save_returns_200_and_new_snapshot(built):
     s = built["save_q"]
     assert s["status"] == 200, s
-    assert s["applied"] == 1
-    assert s["prefill_materialized"] == 0
+    # applied = 本次提交的整表行数（表三甲 2 行），不是改动格数
+    assert s["applied"] == 2, s
     assert built["db_q"] == built["q0"] + 1, "DB 里该记录的数量必须真的变了"
+    assert s["workload_rows"] == 0, \
+        "没提交的表不得被这次保存落库（旧载荷 prefill_materialized==0 的等价观测）"
 
 
 def test_repreview_shows_new_value(built):
@@ -484,12 +560,12 @@ def test_coords_do_not_drift_after_save(built):
     assert built["preview_q"]["coord_row_ids"] == built["rows_before"]["表三甲"]
 
 
-# ── ③ 越权坐标 ──────────────────────────────────────────────────────────
+# ── ③ 越权（列越权 / 野 record_id / 未知表）──────────────────────────────
 @pytest.mark.parametrize("case,reason", [
-    ("formula_column", "formula_column"),
-    ("matrix_col_a", "not_editable"),
-    ("matrix_col_k", "not_editable"),
-    ("unknown_row", "unknown_row"),
+    ("formula_column", "formula_column"),   # H 列公式
+    ("matrix_col_a", "not_editable"),       # A 序号列：矩阵外且非公式
+    ("matrix_col_z", "not_editable"),       # 矩阵外
+    ("unknown_record", "unknown_record"),   # record_id 不属于该表（旧"行号越权"的接替）
     ("unknown_sheet", "unknown_sheet"),
 ])
 def test_rejected_coords_400_and_db_untouched(built, case, reason):
@@ -500,10 +576,12 @@ def test_rejected_coords_400_and_db_untouched(built, case, reason):
     assert got["db_unchanged"], f"{case}: DB 被改了（逐字段指纹不一致）"
 
 
-# ── ④ 空 changes ────────────────────────────────────────────────────────
-def test_empty_changes_400_and_db_untouched(built):
-    assert built["empty"]["status"] == 400
-    assert built["empty"]["db_unchanged"]
+# ── ④ 空载荷（sheets 为空）──────────────────────────────────────────────
+def test_empty_sheets_400_and_db_untouched(built):
+    got = built["empty"]
+    assert got["status"] == 400
+    assert [e["reason"] for e in got["rejected"]] == ["malformed_payload"]
+    assert got["db_unchanged"]
 
 
 # ── ⑤ 非法值 ────────────────────────────────────────────────────────────
@@ -523,7 +601,7 @@ def test_invalid_values_400_and_db_untouched(built, case, reason):
 def test_multi_change_with_routing_field(built):
     m = built["multi"]
     assert m["status"] == 200, m
-    assert m["applied"] == 3
+    assert m["applied"] == 5, "applied 是新契约口径：本次提交的整表行数（5 行）"
     assert m["m1_supply_type"] == "乙供材料"     # 路由字段真的改了
     assert m["m1_quantity"] == 3.5
     assert m["m0_remark"] == "改过的备注"        # 同一批里的另一格也生效
@@ -536,7 +614,7 @@ def test_multi_change_with_routing_field(built):
 
 # ── ⑦ needs_installation ↔ bool ─────────────────────────────────────────
 def test_needs_installation_text_to_bool(built):
-    assert built["bool_yes"]["status"] == 200 and built["bool_yes"]["applied"] == 1
+    assert built["bool_yes"]["status"] == 200 and built["bool_yes"]["applied"] == 4
     assert built["bool_no"]["status"] == 200
     assert built["bool_db"]["设备0"] is True, "L='是' → DB True（bool，不是字符串）"
     assert built["bool_db"]["设备1"] is False, "L='否' → DB False"
@@ -573,16 +651,18 @@ def test_d1b_only_changed_field_is_written(built):
     assert built["d1b_equipment_fingerprint_same"], "未受改动的表被动了"
 
 
-# ── ⑨ D3 预填行 ─────────────────────────────────────────────────────────
+# ── ⑨ D3 预填行（新契约里就是一条新行）──────────────────────────────────
 def test_prefill_row_save_materializes_prefill(built):
     p = built["prefill"]
     assert p["db_rows_before"] == 0, "前置条件：细表当时确实是预填（DB 无记录）"
     assert p["status"] == 200, p
     assert p["applied"] == 1
-    assert p["prefill_materialized"] == 1, "预填的 1 行必须随本次保存一并落库"
-    assert p["db_rows_after"] == 1
+    assert p["db_rows_after"] == 1, "碰了的预填行必须随本次保存落库"
     assert p["device_name"] == "预填设备"
     assert p["quantity"] == 9, "用户改的那一格必须落在落库后的记录上"
+    assert p["unit"] == "台" and p["unit_days"] == 1.0, \
+        "单位/单位工日必须由服务端按 work_item+attr 解析带出"
+    assert p["coord_rows"] == [p["prefill_row"]], "落库后仍应占它原来那一个数据行"
     assert p["coord_record_id"] == p["db_id"], "重算后的台账必须指向落库记录"
     assert p["by_session_status"] == 200
     assert [e["quantity"] for e in p["by_session"]] == [9], "GET /by-session 能查到新值"
@@ -592,10 +672,10 @@ def test_prefill_row_save_materializes_prefill(built):
 def test_workload_save_without_prefill(built):
     w = built["wl_db_path"]
     assert w["status"] == 200, w
-    assert w["applied"] == 1
-    assert w["prefill_materialized"] == 0, "已有 DB 记录时不得重复落库"
+    assert w["applied"] == 2, "applied = 本次提交的整表行数（细表 2 行）"
     assert w["unit_days"] == 2.5
-    assert w["rows"] == 2, "整表重写不得丢行"
+    assert w["rows"] == 2, "整表重写不得丢行（也不得重复落库）"
+    assert w["device_names"] == ["落库设备A", "落库设备B"]
 
 
 # ── ⑪ 404 ───────────────────────────────────────────────────────────────
