@@ -394,46 +394,28 @@ async def delete_entry(
 # ──────────────────────
 # 全量覆盖（Univer 编辑器保存用）
 # ──────────────────────
-@router.post("/by-session/{session_id}/bulk-upsert", response_model=dict)
-async def bulk_upsert(
-    session_id: int,
-    req: BulkUpsertRequest,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """整张表覆盖：删除该 session 下指定 budget_type 的所有条目，重写为 req.entries
+async def replace_entries(db: AsyncSession, session_id: int, entries: list,
+                          budget_type: str | None = None) -> int:
+    """整表覆盖某个 budget_type 段的预算条目（删光重插），**不提交**。
 
-    注意：Univer 整表保存时不区分 add/edit/delete，所以这里用"按 budget_type 全量替换"
+    分段：非空载荷沿用"取 entries[0]"的既有契约；空载荷必须显式指定 budget_type ——
+    表三甲（construction）与表三丙（instrument）**共用** budget_entries，只按 session
+    删会把另一段一起删光（用户删掉某段最后一行时，那段载荷就是空的）。
     """
-    await _verify_session(session_id, user.id, db)
+    bt = entries[0].budget_type if entries else budget_type
+    if bt is None:
+        raise HTTPException(400, detail={"rejected": [{"code": "missing_budget_type"}]})
 
-    # 分段：非空载荷沿用"取 entries[0]"的既有契约；空载荷必须显式指定。
-    # 表三甲（construction）与表三丙（instrument）**共用** budget_entries，只按 session
-    # 删会把另一段一起删光（用户删掉某段最后一行时，那段载荷就是空的）。
-    budget_type = req.entries[0].budget_type if req.entries else req.budget_type
-    if budget_type is None:
-        raise HTTPException(400, detail={"rejected": [
-            {"code": "missing_budget_type"}]})
-
-    # 删除该 session + budget_type 的全部
     await db.execute(
         delete(BudgetEntry).where(
             BudgetEntry.agent_session_id == session_id,
-            BudgetEntry.budget_type == budget_type,
+            BudgetEntry.budget_type == bt,
         )
     )
-
-    if not req.entries:
-        await db.commit()
-        return {"ok": True, "count": 0}
-
-    # 批量插入新条目
-    for i, ent in enumerate(req.entries):
+    for i, ent in enumerate(entries):
         # skilled_days / unskilled_days 已是"单位工日定额"（与生成脚本回填、
-        # 单条 create_entry 的语义一致）。此前这里误把定额 ÷quantity 当作
-        # "合计→定额"换算，导致每次整表保存都会把定额再除一次数量、DB 持续
-        # 缩水（如 0.375 → 0.0341）。直接存前端传来的定额值。
-        row = BudgetEntry(
+        # 单条 create_entry 的语义一致），直接存前端传来的定额值。
+        db.add(BudgetEntry(
             agent_session_id=session_id,
             quota_no=ent.quota_no,
             quota_name=ent.quota_name,
@@ -451,8 +433,17 @@ async def bulk_upsert(
             machine_name=ent.machine_name or "",
             machine_qty_per_unit=ent.machine_qty_per_unit or 0,
             machine_unit_price=ent.machine_unit_price or 0,
-        )
-        db.add(row)
+        ))
+    await db.flush()
+    return len(entries)
 
+
+@router.post("/by-session/{session_id}/bulk-upsert", response_model=dict)
+async def bulk_upsert(session_id: int, req: BulkUpsertRequest,
+                      user: User = Depends(get_current_user),
+                      db: AsyncSession = Depends(get_db)):
+    """整张表覆盖：删除该 session 下指定 budget_type 的所有条目，重写为 req.entries"""
+    await _verify_session(session_id, user.id, db)
+    count = await replace_entries(db, session_id, req.entries, req.budget_type)
     await db.commit()
-    return {"ok": True, "count": len(req.entries)}
+    return {"ok": True, "count": count}

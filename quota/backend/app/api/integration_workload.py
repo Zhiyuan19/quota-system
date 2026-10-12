@@ -245,22 +245,14 @@ async def list_workload(
 # ──────────────────────
 # 全量覆盖
 # ──────────────────────
-@router.post("/by-session/{session_id}/bulk-upsert", response_model=dict)
-async def bulk_upsert_workload(
-    session_id: int,
-    req: BulkUpsertRequest,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """整张表覆盖：删除该 session 下所有细表行，重写为 req.entries"""
-    await _verify_session(session_id, user.id, db)
-
+async def replace_workload(db: AsyncSession, session_id: int, entries: list) -> int:
+    """整表覆盖集成工作量细表（删光重插），**不提交**。理由见 budget_materials.replace_materials。"""
     await db.execute(
         delete(IntegrationWorkloadEntry).where(
             IntegrationWorkloadEntry.agent_session_id == session_id,
         )
     )
-    for i, ent in enumerate(req.entries):
+    for i, ent in enumerate(entries):
         row = IntegrationWorkloadEntry(
             agent_session_id=session_id,
             # 用 is not None 而不是真值判断：sort_order=0 是合法值但 0 为 falsy，
@@ -275,8 +267,19 @@ async def bulk_upsert_workload(
             total_days=ent.total_days or 0,
         )
         db.add(row)
+    await db.flush()
+    return len(entries)
+
+
+@router.post("/by-session/{session_id}/bulk-upsert", response_model=dict)
+async def bulk_upsert_workload(session_id: int, req: BulkUpsertRequest,
+                               user: User = Depends(get_current_user),
+                               db: AsyncSession = Depends(get_db)):
+    """整张表覆盖：删除该 session 下所有细表行，重写为 req.entries"""
+    await _verify_session(session_id, user.id, db)
+    count = await replace_workload(db, session_id, req.entries)
     await db.commit()
-    return {"ok": True, "count": len(req.entries)}
+    return {"ok": True, "count": count}
 
 
 # ──────────────────────

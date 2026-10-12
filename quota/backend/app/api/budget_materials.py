@@ -213,22 +213,20 @@ async def delete_material(
 # ──────────────────────
 # 全量覆盖
 # ──────────────────────
-@router.post("/by-session/{session_id}/bulk-upsert", response_model=dict)
-async def bulk_upsert_materials(
-    session_id: int,
-    req: BulkUpsertRequest,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """整张表覆盖：删除该 session 下所有主材，重写为 req.entries"""
-    await _verify_session(session_id, user.id, db)
+async def replace_materials(db: AsyncSession, session_id: int, entries: list) -> int:
+    """整表覆盖主材（删光重插），**不提交** —— 事务边界由调用方掌握。
 
+    为什么把 commit 交给调用方：预览保存一次可能同时改多张表（spec 2026-10-12 §5.5），
+    逐表 commit 会在中途失败时留下"前几张表已写、后面的没写"的半成品。
+    端点 `bulk_upsert_materials` 与预览保存都调用本函数，只是 commit 时机不同 ——
+    写入载荷的构建逻辑仍然只有这一处（保住"唯一写入路径"）。
+    """
     await db.execute(
         delete(BudgetMaterialEntry).where(
             BudgetMaterialEntry.agent_session_id == session_id,
         )
     )
-    for i, ent in enumerate(req.entries):
+    for i, ent in enumerate(entries):
         row = BudgetMaterialEntry(
             agent_session_id=session_id,
             material_name=ent.material_name,
@@ -244,5 +242,19 @@ async def bulk_upsert_materials(
             sort_order=ent.sort_order if ent.sort_order is not None else i,
         )
         db.add(row)
+    await db.flush()
+    return len(entries)
+
+
+@router.post("/by-session/{session_id}/bulk-upsert", response_model=dict)
+async def bulk_upsert_materials(
+    session_id: int,
+    req: BulkUpsertRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """整张表覆盖：删除该 session 下所有主材，重写为 req.entries"""
+    await _verify_session(session_id, user.id, db)
+    count = await replace_materials(db, session_id, req.entries)
     await db.commit()
-    return {"ok": True, "count": len(req.entries)}
+    return {"ok": True, "count": count}

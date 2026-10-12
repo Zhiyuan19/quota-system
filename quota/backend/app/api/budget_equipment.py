@@ -192,20 +192,14 @@ async def delete_equipment(
     return {"ok": True}
 
 
-@router.post("/by-session/{session_id}/bulk-upsert", response_model=dict)
-async def bulk_upsert_equipment(
-    session_id: int,
-    req: BulkUpsertRequest,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    await _verify_session(session_id, user.id, db)
+async def replace_equipment(db: AsyncSession, session_id: int, entries: list) -> int:
+    """整表覆盖设备（删光重插），**不提交**。理由见 budget_materials.replace_materials。"""
     await db.execute(
         delete(BudgetEquipmentEntry).where(
             BudgetEquipmentEntry.agent_session_id == session_id,
         )
     )
-    for i, ent in enumerate(req.entries):
+    for i, ent in enumerate(entries):
         row = BudgetEquipmentEntry(
             agent_session_id=session_id,
             equipment_name=ent.equipment_name,
@@ -223,5 +217,15 @@ async def bulk_upsert_equipment(
             sort_order=ent.sort_order if ent.sort_order is not None else i,
         )
         db.add(row)
+    await db.flush()
+    return len(entries)
+
+
+@router.post("/by-session/{session_id}/bulk-upsert", response_model=dict)
+async def bulk_upsert_equipment(session_id: int, req: BulkUpsertRequest,
+                                user: User = Depends(get_current_user),
+                                db: AsyncSession = Depends(get_db)):
+    await _verify_session(session_id, user.id, db)
+    count = await replace_equipment(db, session_id, req.entries)
     await db.commit()
-    return {"ok": True, "count": len(req.entries)}
+    return {"ok": True, "count": count}
