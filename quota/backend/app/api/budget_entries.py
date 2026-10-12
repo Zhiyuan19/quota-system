@@ -414,7 +414,9 @@ async def replace_entries(db: AsyncSession, session_id: int, entries: list,
     )
     for i, ent in enumerate(entries):
         # skilled_days / unskilled_days 已是"单位工日定额"（与生成脚本回填、
-        # 单条 create_entry 的语义一致），直接存前端传来的定额值。
+        # 单条 create_entry 的语义一致）。此前这里误把定额 ÷quantity 当作
+        # "合计→定额"换算，导致每次整表保存都会把定额再除一次数量、DB 持续
+        # 缩水（如 0.375 → 0.0341）。直接存前端传来的定额值。
         db.add(BudgetEntry(
             agent_session_id=session_id,
             quota_no=ent.quota_no,
@@ -442,7 +444,10 @@ async def replace_entries(db: AsyncSession, session_id: int, entries: list,
 async def bulk_upsert(session_id: int, req: BulkUpsertRequest,
                       user: User = Depends(get_current_user),
                       db: AsyncSession = Depends(get_db)):
-    """整张表覆盖：删除该 session 下指定 budget_type 的所有条目，重写为 req.entries"""
+    """整张表覆盖：删除该 session 下指定 budget_type 的所有条目，重写为 req.entries
+
+    注意：Univer 整表保存时不区分 add/edit/delete，所以这里用"按 budget_type 全量替换"
+    """
     await _verify_session(session_id, user.id, db)
     count = await replace_entries(db, session_id, req.entries, req.budget_type)
     await db.commit()
