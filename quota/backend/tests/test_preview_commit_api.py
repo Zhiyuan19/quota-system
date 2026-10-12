@@ -37,6 +37,9 @@ Q_OK = "Q4API-031"           # 可解析：名称/单位/工日由它带出
 Q_BAD = "Q4API-NOPE"         # 库里没有 → quota_not_found
 W_OK = "调测集成项Q4API"       # 可解析：base_days 2.5 × 新增 1.0 → 单位工日 2.5
 W_BAD = "不存在集成项Q4API"    # 库里没有 → workload_unresolved
+# 同名 work_item 跨两个 item_name（多命中）→ resolve_workload_entry 不猜 ⇒ workload_unresolved，
+# message 为"多个匹配,请传item_name消歧"（见 integration_workload.py:353）。
+W_MULTI = "歧义集成项Q4API"
 Q_NAME = "安装低端局域网交换机"
 Q_UNIT = "台"
 Q_SKILLED = 1.0
@@ -119,6 +122,13 @@ async def _run_all():
             IntegrationWorkQuota(stage="实施", category="硬件设备类", item_name="核心路由器Q4API",
                                  grade="", unit=W_UNIT, work_item=W_OK, base_days=2.5,
                                  attr_new=1.0, rule_notes="", source_doc=""),
+            # 多命中种子：同一个 work_item（W_MULTI）跨两个 item_name ⇒ 解析层无法唯一确定。
+            IntegrationWorkQuota(stage="实施", category="硬件设备类", item_name="歧义AQ4API",
+                                 grade="", unit=W_UNIT, work_item=W_MULTI, base_days=1.0,
+                                 attr_new=1.0, rule_notes="", source_doc=""),
+            IntegrationWorkQuota(stage="实施", category="硬件设备类", item_name="歧义BQ4API",
+                                 grade="", unit=W_UNIT, work_item=W_MULTI, base_days=1.0,
+                                 attr_new=1.0, rule_notes="", source_doc=""),
         ])
         await db.commit()
 
@@ -183,6 +193,11 @@ async def _run_all():
         s10, _ = await mk("他人会话", construction=1, owner=other)
         s11, r11 = await mk("提交计数-同批成功", construction=1, instrument=1)
         s12, r12 = await mk("提交计数-同批被拒", construction=1, instrument=1, equipment=("二",))
+        # 初版被删用例的接替会话（见 ⑮⑯⑰）。
+        s13, r13 = await mk("表三丙新行", construction=1, instrument=1)
+        s14, _ = await mk("细表多命中", construction=1)
+        # 表三甲 0 行，但 session 有 instrument 行 ⇒ 仍过 has_budget_entries 的 404 守卫。
+        s15, _ = await mk("空表补行", construction=0, instrument=1)
 
         out["ids"] = {
             "s1": s1, "s2": s2, "s3a": s3a, "s3b": s3b, "s4": s4, "s5a": s5a,
@@ -200,6 +215,9 @@ async def _run_all():
             "c9": r9["c"][0].id,
             "c11": r11["c"][0].id, "i11": r11["i"][0].id,
             "i12": r12["i"][0].id, "e12": r12["e"][0].id,
+            "s13": s13, "i13": r13["i"][0].id,
+            "s14": s14,
+            "s15": s15,
         }
         out["token"] = create_access_token({"sub": str(user.id)})
         out["other_token"] = create_access_token({"sub": str(other.id)})
@@ -473,6 +491,56 @@ async def _run_all():
                                           EQ_COLS)) == before_eq,
         }
 
+        # ── ⑮ 细表新行多命中：透传解析层成因（"多命中需消歧"），不是固定文案 ────────
+        # 接替被删的 test_workload_unresolved_multihit_passes_cause_message；W_BAD（⑤b）
+        # 走的是"无匹配"分支（hit.message 为 None → 回落固定文案），覆盖不到这条。
+        before = await _fp_of(IntegrationWorkloadEntry, ids["s14"], WL_COLS)
+        r = await save(ids["s14"], {"集成工作量细表": {
+            "baseline": [],
+            "rows": [{"record_id": None, "work_item": W_MULTI, "attr": "新增", "cells": {}}],
+        }})
+        out["s14"] = {"status": r.status_code, "rejected": r.json().get("rejected"),
+                      "db_unchanged": (await _fp_of(IntegrationWorkloadEntry, ids["s14"],
+                                                    WL_COLS)) == before}
+
+        # ── ⑯ 表三丙新行成功：落 instrument 段 + 定额带出，且表三甲段逐字段未被动 ────
+        # 接替被删的 test_insert_instrument_row_fills_from_quota（"表三丙分支从未被执行"）。
+        before_c = await _fp_of(BudgetEntry, ids["s13"], ENTRY_COLS, budget_type="construction")
+        r = await save(ids["s13"], {"表三丙": {
+            "baseline": [ids["i13"]],
+            "rows": [{"record_id": ids["i13"], "cells": {}},
+                     {"record_id": None, "quota_no": Q_OK, "cells": {}}],
+        }})
+        body = r.json()
+        inst = await _rows(BudgetEntry, ids["s13"], budget_type="instrument")
+        out["s13"] = {
+            "status": r.status_code, "applied": body.get("applied"),
+            "rejected": body.get("rejected"),
+            "rows": [{"budget_type": x.budget_type, "quota_no": x.quota_no,
+                      "quota_name": x.quota_name, "unit": x.unit, "quantity": x.quantity,
+                      "skilled_days": x.skilled_days, "unskilled_days": x.unskilled_days,
+                      "sort_order": x.sort_order} for x in inst],
+            "cons_unchanged": (await _fp_of(BudgetEntry, ids["s13"], ENTRY_COLS,
+                                            budget_type="construction")) == before_c,
+        }
+
+        # ── ⑰ 空表补行：表三甲 0 行也能插新行，落 1 行且序号 1、字段由定额带出 ──────
+        # 接替被删的 test_insert_into_empty_sheet（"生成后补一行"的首次操作）。
+        r = await save(ids["s15"], {"表三甲": {
+            "baseline": [],
+            "rows": [{"record_id": None, "quota_no": Q_OK, "cells": {}}],
+        }})
+        body = r.json()
+        cons = await _rows(BudgetEntry, ids["s15"], budget_type="construction")
+        out["s15"] = {
+            "status": r.status_code, "applied": body.get("applied"),
+            "rejected": body.get("rejected"),
+            "rows": [{"budget_type": x.budget_type, "quota_no": x.quota_no,
+                      "quota_name": x.quota_name, "unit": x.unit, "quantity": x.quantity,
+                      "skilled_days": x.skilled_days, "unskilled_days": x.unskilled_days,
+                      "sort_order": x.sort_order} for x in cons],
+        }
+
     return out
 
 
@@ -503,6 +571,8 @@ def test_patch_insert_delete_in_one_commit(built):
     assert new["unit"] == Q_UNIT
     assert new["skilled_days"] == Q_SKILLED
     assert new["unskilled_days"] == Q_UNSKILLED
+    # 新行只带"带出值"，其余为空：载荷没传数量 ⇒ 数量必须是 0，不是某条既有行的残值。
+    assert new["quantity"] == 0, "新行必须是空的（数量等用户填）"
     # 未提交的段不受影响
     assert b["instrument_rows"] == 1
 
@@ -591,6 +661,27 @@ def test_workload_new_row_without_attr_key_is_400_not_500(built):
     b = built["s5c"]
     assert b["status"] == 400, b
     assert [e["reason"] for e in b["rejected"]] == ["workload_unresolved"], b
+    assert b["db_unchanged"]
+
+
+def test_workload_unresolved_multihit_passes_cause_message(built):
+    """细表新行的 `work_item` **多命中**（同名跨多个 `item_name`）→ 400 `workload_unresolved`，
+    且 `detail` 必须是**解析层透传的成因**，不是那句会把用户引向"参照库缺数据"的固定文案。
+
+    接替被删的 `test_workload_unresolved_multihit_passes_cause_message`。判别力：把
+    `preview_helpers._resolve_workload_or_400` 里 `hit.message or f"{work_item}/{attr} …"`
+    的 `hit.message` 去掉（改回固定文案）后本用例 FAILED（其余用例仍绿）；成因文案的唯一
+    来源是 `integration_workload.resolve_workload_entry` 的
+    ``message="多个匹配,请传item_name消歧"``（integration_workload.py:353）。
+    ⑤b 用的是"无匹配"的 `W_BAD`（`hit.message is None` → 回落固定文案），覆盖不到本分支。
+    """
+    b = built["s14"]
+    assert b["status"] == 400, b
+    assert [e["reason"] for e in b["rejected"]] == ["workload_unresolved"], b
+    detail = b["rejected"][0]["detail"]
+    # 贴着解析层的真实文案写（不是只钉"消歧"两字）。
+    assert "多个匹配" in detail and "消歧" in detail, \
+        f"必须透传解析层成因（多命中需消歧），当前 detail={detail!r}"
     assert b["db_unchanged"]
 
 
@@ -757,3 +848,52 @@ def test_rejected_entry_reraises_non_400():
         _rejected_entry(exc, "表三甲", 0)
     assert got.value is exc, "必须原样重抛同一个异常对象"
     assert got.value.status_code == 500
+
+
+# ── ⑯ 表三丙新行成功路径（接替被删的 test_insert_instrument_row_fills_from_quota）─────────
+def test_instrument_new_row_fills_from_quota(built):
+    """表三丙新行：落 `instrument` 段，`unit`/`skilled_days`/`unskilled_days` 由参照库带出，
+    且表三甲段逐字段未被这次保存写坏。
+
+    接替被删的 `test_insert_instrument_row_fills_from_quota` —— 该用例当初正是为"表三丙分支
+    从未被执行"而写。判别力：把 `preview_helpers.new_row_instance` 里表三丙新行的
+    ``budget_type`` 写错（如硬编码 ``"construction"``）后本用例 FAILED。
+    """
+    b = built["s13"]
+    assert b["status"] == 200, b
+    assert b["applied"] == 2, b
+    rows = b["rows"]
+    assert [x["sort_order"] for x in rows] == [1, 2], rows
+    new = rows[1]
+    assert new["budget_type"] == "instrument", "表三丙新行必须落在 instrument 段"
+    assert new["quota_no"] == Q_OK
+    assert new["quota_name"] == Q_NAME, "名称必须来自定额库解析"
+    assert new["unit"] == Q_UNIT
+    assert new["skilled_days"] == Q_SKILLED
+    assert new["unskilled_days"] == Q_UNSKILLED
+    assert all(x["budget_type"] == "instrument" for x in rows), rows
+    assert b["cons_unchanged"], "插表三丙污染了表三甲段"
+
+
+# ── ⑰ 空表补行（接替被删的 test_insert_into_empty_sheet）───────────────────────────────
+def test_insert_into_empty_sheet(built):
+    """某表 DB 里 0 行时也能插入新行：`baseline: []` + 一条新行 → 200，落 1 行、序号 1。
+
+    这是用户"生成后补一行"的第一次操作。注意与旧用例的差别：旧端点没有
+    ``has_budget_entries`` 守卫，故旧用例的 session 可完全无 BudgetEntry；新端点在会话
+    **完全无**预算数据时 404（见 preview.py:71），所以这里让表三甲 0 行、同时留一行表三丙
+    满足守卫 —— 被钉的不变量仍是"目标表 0 行也能插入"。
+    """
+    b = built["s15"]
+    assert b["status"] == 200, b
+    assert b["applied"] == 1, b
+    rows = b["rows"]
+    assert len(rows) == 1, "空表插入应恰好落 1 行"
+    row = rows[0]
+    assert row["sort_order"] == 1
+    assert row["budget_type"] == "construction"
+    assert row["quota_no"] == Q_OK
+    assert row["quota_name"] == Q_NAME
+    assert row["unit"] == Q_UNIT
+    assert row["skilled_days"] == Q_SKILLED
+    assert row["unskilled_days"] == Q_UNSKILLED

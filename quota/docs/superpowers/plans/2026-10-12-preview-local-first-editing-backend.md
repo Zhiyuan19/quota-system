@@ -1431,6 +1431,13 @@ git rm --cached quota/backend/tests/test_preview_rows.py 2>/dev/null || true
 git commit -m "refactor(preview): 旧行操作端点退场；存量用例按新契约处置"
 ```
 
+- [ ] **Step 7: 记录 —— `_to_iso` 为何保持两份（C10）**
+
+`preview.py::_to_iso`（`preview.py:29`，裸 `dt.isoformat()`）与 `agent.py::_to_iso`（`agent.py:40`，先兜 `None`、对 naive datetime 补 `timezone.utc`）**语义并不等价**（已核实）—— 所以这不是"重复即可去重"，合并前先要定"哪一份是权威"。二者当前在各自调用点上行为一致：预览端点只用它格式化 aware 的 `datetime.now(timezone.utc)`（`preview.py:131`），不欠 `agent` 版的 None/naive 兜底。
+"合并会让 `preview.py` 反向依赖庞大的 `agent.py`"这层理由**只部分成立**：两者是**同一层**的兄弟路由模块、无循环依赖，谈不上"反向依赖"；真实代价是 `agent.py` 会连带拉起 orchestrator / hermes_adapter / classifier 一坨重依赖（`agent.py:29-33`），为一个两行助手把整条 agent 栈拖进预览保存端点不划算。故**保持两份**；更干净的抽小工具模块留待 Task 7。
+
+> 同批 Task 7 收尾项（**勿在本任务删**）：`app/services/preview_rows.py` 与 `preview_edit.validate_and_plan` 已无生产引用，属死代码。
+
 ---
 
 ## Task 6: 迁移 `test_preview_save.py`（15 条）与 `test_preview_edit.py`（21 条）
@@ -1592,3 +1599,17 @@ git commit -m "docs(plan): 计划 1 落地记录 + 前置 spec 标注被取代�
 错误码表 | `malformed_payload` / `unknown_sheet` / `stale_snapshot` / `unknown_record` / `duplicate_record` / `formula_column` / `not_editable` / `invalid_value` / `text_too_long` / `missing_quota_no` / `quota_not_found` / `missing_work_item` / `workload_unresolved` / `missing_supply_type` / `unknown_category`（**前端要把这些翻成中文并在 `rowOps.js` 的 `ERR_TEXT` 里登记**） |
 `rejected[]` 的形状 | 既有行按 `record_id` 报；新行按 `row_index`（提交的 `rows` 下标，0 基）报 |
 已删除的接口 | `POST /preview/rows`（旧的行操作即时写库）与它的一切错误码（`missing_record_id` / `bad_direction` / `bad_op` / `missing_segment` / `unknown_record` 的旧含义） |
+
+### 残留引用清单（删端点后仍指向旧契约的位置 —— 属**计划 2**范围）
+
+`POST …/preview/rows` 已删，但仓库里还有以下引用（行号以落地时仓库状态为准，已 grep 核实）。**全部属于计划 2（前端 + E2E 重写）的范围**，本计划不修，仅登记：
+
+| 文件:行 | 残留引用 |
+|---|---|
+| `frontend/src/lib/api/preview.js:28-29` | `rowOp()` 仍 `POST /agent/sessions/${sessionId}/preview/rows` |
+| `frontend/src/components/BudgetWorkbook.jsx:686` | `handleRowOp`（`:675`）里 `await rowOp(sessionId, body)` 调用点（`:36` 亦 import 了 `rowOp`，`:41` import 了 `rowOps`） |
+| `frontend/src/lib/preview/rowOps.js:45-52` | `ERR_TEXT` 仍按**旧错误码词汇表**登记：`missing_record_id`(:47) / `missing_segment`(:49) / `bad_direction`(:50) / `bad_op`(:51) |
+| `frontend/src/components/PreviewRowToolbar.jsx:91,99,107` | 仍按旧契约产出 `{op:'delete'\|'move', record_id, direction}` 载荷 |
+| `e2e/helpers.py:129,137` | `insert_row_via_api` 仍 `POST …/preview/rows`（**删端点后会 404**） |
+| `e2e/helpers.py:143-144` | `delete_row_via_api` 同上 |
+| `e2e/test_row_ops.py:15,96,121` | 导入并调用 `insert_row_via_api` |
