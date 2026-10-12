@@ -41,7 +41,6 @@ from app.services.preview_edit import (
     EDITABLE_COLS,
     FORMULA_COLS,
     TEXT_MAX_LEN,
-    sheet_for_db_table,
 )
 
 # 表四主材样例：(DB record_id, DB 里的 material_category, supply_type)
@@ -112,17 +111,8 @@ def _payload(sheet, rows, baseline):
 
 
 # ---------------------------------------------------------------------------
-# ② sheet → DB 表
+# ② 列矩阵与 writer 同源
 # ---------------------------------------------------------------------------
-
-def test_sheet_for_db_table_known_and_unknown():
-    assert sheet_for_db_table("表三甲") == "BudgetEntry"
-    assert sheet_for_db_table("表三丙") == "BudgetEntry"
-    assert sheet_for_db_table("表四主材") == "BudgetMaterialEntry"
-    assert sheet_for_db_table("表四设备") == "BudgetEquipmentEntry"
-    assert sheet_for_db_table("集成工作量细表") == "IntegrationWorkloadEntry"
-    assert sheet_for_db_table("表一") is None      # 不可编辑的表 → 无 DB 表
-
 
 def test_editable_cols_are_the_writer_constants():
     """列矩阵必须与 writer 同源（同一份对象），不能另抄一份而慢慢漂移。

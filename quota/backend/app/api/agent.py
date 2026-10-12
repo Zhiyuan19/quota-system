@@ -30,7 +30,6 @@ from app.agent.orchestrator import (
     start_agent_session, run_agent_turn,
 )
 from app.agent.hermes_adapter import run_agent_turn as hermes_run_agent_turn
-from app.agent.classifier import initial_classify
 
 router = APIRouter(prefix="/api/agent", tags=["Agent 预算助手"])
 

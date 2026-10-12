@@ -1527,6 +1527,9 @@ git add quota/backend/tests/test_preview_save.py quota/backend/tests/test_previe
 git commit -m "test(preview): 存量保存用例迁移到按行提交的新载荷"
 ```
 
+> ⚠️ **实施订正（本段与落地不符，三处）**：① `applied` 口径 = **本次提交的行数之和**（`len(payload_rows)` 累加，非"改动格数"）；
+> ② 响应**无** `prefill_materialized` 字段；③ 保存走整表重建，该表既有行的 `record_id` **全部改变**，不保持原值。
+
 ---
 
 ## Task 7: 全量回归 + 文档收尾
@@ -1624,3 +1627,85 @@ git commit -m "docs(plan): 计划 1 落地记录 + 前置 spec 标注被取代�
 |---|---|---|
 | `backend/app/api/integration_workload.py:334` | `resolve_workload_entry` docstring 称与 `agent.py::_resolve_workload_or_400` 共用它 —— 该函数已搬进 `preview_helpers.py` | 改为指向 `preview_helpers._resolve_workload_or_400` |
 | `backend/app/api/preview_helpers.py:306` | `_resolve_workload_or_400` 注释称 `PreviewRowRequest` 没有 `item_name` 可消歧 —— 该类已删 | 改为"新的 `resolve` 载荷没有 `item_name` 可消歧" |
+
+---
+
+## 落地记录
+
+> ⚠️ 本节数字全部是**实测**（跑出来的），未验证的明确标注。**Task 1–6 的 passed/errors 由 Task 7 用临时 `git worktree` 在各自 tip commit 上重跑得到**（分支 tip 即 Task 6 tip，无法在当前工作树回到中间态）；worktree 需软链未纳入版本控制的 `app/agent/hermes` 子模块目录方可收集。
+
+### 各 Task 实测
+
+| Task | tip commit | `pytest tests/ -q` 实测 |
+|---|---|---|
+| 1（四个 `replace_*` 抽出） | `15fecf1` | **282 passed, 0 error** |
+| 2（`preview_commit` 校验层） | `12904df` | **305 passed, 0 error** |
+| 3（段/块排序 + 设备大类推断） | `72ee700` | **316 passed, 0 error** |
+| 4（新保存端点） | `1d2e175` | **318 passed, 21 error** |
+| 5（旧端点退场 + 存量用例处置） | `4e51eb2` | **269 passed, 21 error** |
+| 6（存量用例迁移到新载荷） | `5eb4c70` | **284 passed, 0 error** |
+| 7（本次收尾） | 见提交 | **283 passed, 0 error** |
+
+Task 4/5 的 21 个 error **全部落在 `tests/test_preview_save.py`**（`KeyError: 'coord_map'`）：该文件此时仍用**旧载荷** `{"changes": [...]}` 打新端点，端点按新契约判 `malformed_payload` → 响应无 `coord_map`。Task 6（`5eb4c70`）迁到 `{"sheets": ...}` 后归零 —— 即**分支在 Task 4→5 区间是红的**，与"每个 Task 全绿"的常规约定不符（如实记录，非本次回归）。
+
+### 反证测试（本项目约定：每类断言至少一次）
+
+| # | 注入 | 结果 |
+|---|---|---|
+| ① | `budget_materials.replace_materials` 的 `await db.flush()` 后加回 `await db.commit()` | `tests/test_bulk_replace_no_commit.py::test_replace_functions_do_not_commit` **FAILED**（`assert 2 == 1`，消息"replace_materials 不许自己 commit"） |
+| ② | `preview_commit.plan_commit` 的 `if set(baseline) != db_ids:` 改成 `if False and ...` | `test_preview_commit.py::test_baseline_mismatch_is_rejected` **FAILED**（`DID NOT RAISE CommitRejected`），连带 `test_baseline_db_extra_row_reports_library_side_detail` **FAILED** |
+| ③ | `order_plans` 里表四主材的 `sorted(...)` 改成 `list(rows)` | 3 条段排序用例 **FAILED**：`test_material_rows_are_grouped_by_segment_keeping_submission_order`、`test_material_segment_follows_the_edited_supply_type`、`test_material_self_purchase_falls_into_first_segment` |
+
+三处还原后 `git diff --stat` 对 `budget_materials.py` / `preview_commit.py` **均为空**（完全还原），全量回到 **283 passed, 0 error**。
+
+### 与计划的偏差（实施者修正计划之处，逐条）
+
+（含本次 Task 7 新发现；证据列为提交 SHA 或实测。）
+
+1. Task 1：计划示例**漏抄** `replace_entries` 里已有的契约与历史坑注释 → `e5f01e2` 恢复。
+2. Task 1：计划未含"四个 `replace_*` 补事务边界理由 / 元素类型"与"测试注明共享库的隔离依赖" → `15fecf1`。
+3. Task 2：计划未要求拒绝 **bool 与混合类型 baseline**、也未提**畸形 attr** → `12904df` 补上（否则在 `sorted` 比较里抛 `TypeError` 冒成 500）。
+4. Task 2/5：计划 Task 5 Step 7 称"更干净的（`_to_iso`）抽小工具模块**留待 Task 7**"—— 本次 Task 7 **未**合并（两份语义不等价；合并会把 agent 重依赖栈拖进预览端点）⇒ 仍为偏差（**未做**）。
+5. Task 3：设备大类推断的冗余三元简化、段/块排序 **4 处覆盖缺口**补齐 → `72ee700`（计划未列）。
+6. Task 4：计划未提 `_rejected_entry` 必须**容忍畸形 detail**（否则 500）→ `1d2e175`。
+7. Task 4：计划未提"原子性：逐表 commit 必须被提交计数断言抓到" → `3ca89bc`。
+8. Task 4：`row_index` 注释失实被修正（"提交序下标"） → `3ca89bc`。
+9. Task 5：计划预期 `test_preview_rows.py`（22 例）"保留/改写分段排序断言" → 实际该文件随 `plan_row_op` 退场**整体删除**（`git rm`）。
+10. Task 5：`d618069` 补回"被删用例丢失的 4 条回归保护"（计划未列）。
+11. Task 5/6：多处用例 docstring 失实被订正 → `4e51eb2`。
+12. Task 1（反证时新发现）：计划点名的用例 `test_bulk_replace_no_commit` **不存在**；实际是 `tests/test_bulk_replace_no_commit.py::test_replace_functions_do_not_commit`。
+13. Task 6：计划给的 `save(sheets, ...)` 与新增 `_sheet_payload` 助手为实施者改写/新增；旧断言按"整表行清单"语义逐条重写。
+14. Task 7（本次）：计划 Task 7 Step 4 的 `git add` 只列两个 `.md`；实际提交还含后端代码改动（见提交）。
+15. Task 7（本次）：残留清单/交接文档称前端 `preview.js` 的 `POST …/preview/rows` 在 `28-29` 行（任务简报另称"第 30 行"）—— 实测 `rowOp` 声明在 **28 行**、POST 在 **29 行**，`28-29` 本就不误 ⇒ **未改**。
+16. Task 7（本次）：死代码处置见下节（较计划"Task 7 收尾项"扩围：删 `sheet_for_db_table`/`DB_TABLE_BY_SHEET`/`_normalize_row`/`validate_and_plan`/`preview_rows.py`/未用导入）。
+
+### 死代码处置（含"不该删"的判断）
+
+| 符号 / 文件 | 处置 | grep 证据 | 理由 |
+|---|---|---|---|
+| `preview_edit.validate_and_plan` | **删** | 生产零引用，仅旧文档提及 | 已被 `preview_commit.plan_commit` 取代 |
+| `preview_edit._normalize_row` | **删** | 仅被 `validate_and_plan` 调用 | 随同一契约退场 |
+| `preview_edit.sheet_for_db_table` | **删** | 生产零引用；仅 `test_preview_edit.py` 用 | 映射的 DB 表名生产已无人用 |
+| `preview_edit.DB_TABLE_BY_SHEET` | **删** | 仅被 `sheet_for_db_table` 用 | 同上 |
+| `test_preview_edit.py::test_sheet_for_db_table_known_and_unknown` | **删** | 只测上面的死函数 | 映射本身已无消费方，无替代断言可留 |
+| `app/services/preview_rows.py` | **删（整文件）** | **零 importer、零测试** | 逻辑随旧 `/preview/rows` 端点退场 |
+| `app/api/agent.py:33` `initial_classify` 导入 | **删** | 该文件内零使用；无 `from app.api.agent import …` | 未使用导入（非本次引入） |
+| `preview_edit.EDITABLE_COLS` / `FORMULA_COLS` / `_convert_value` / `_InvalidValue` | **留** | 被 `preview_commit.py:15-20` 导入 | 活跃依赖 |
+| `preview_edit.BUDGET_TYPE_BY_SHEET` | **留** | 被 `preview_helpers.py:102,164,214,219` 用 | 活跃依赖 |
+| `preview_edit.TEXT_MAX_LEN` | **留** | 被 `_to_text` 与 `tests/test_preview_save.py:49` 用 | 活跃依赖 |
+| `preview_edit._to_bool_zh` / `_to_number` / `_to_text` / `NUMERIC_FIELDS` / `BOOL_FIELD_ZH` | **留** | 只被 `_convert_value` 用（该函数活跃） | 值域转换的实现细节，不能删 |
+
+配套：`preview_edit.py` 模块 docstring 同步改为描述"剩余内容"（原 docstring 正是描述被删的 `validate_and_plan`，留着即悬空引用）；`tests/test_preview_commit.py:81` 注释原引 `preview_edit._normalize_row`，随删除改为不点名该符号（各一行）。
+
+### 已知偏差 / 观察（owner 知情）
+
+1. **新保存路径下落库的新细表行 `total_days` 恒为 0**（数量 × 单位工日非 0）。机制：`preview_helpers.resolve_new_row` 对"集成工作量细表"只回 `{work_item, attr, unit, unit_days}`；`integration_workload.WORKLOAD_COLS`（`{C:device_name,…,H:unit_days}`）**没有合计列**，载荷传不了；`preview_helpers.py:265` 用 `total_days=fields.get("total_days", 0)` 建行 ⇒ 恒 0。渲染侧合计是**公式列**、writer 不读该字段（`budget_workbook.py:230` 把它塞进 rows dict，但 writer 只写 G/H），故**暂无用户可见后果**；**是否有下游依赖 —— 未验证**。
+2. **D1-b 的 `"" → "其他"` 归一：沿袭既有行为、非本次回归**（实测核实）。证据：`preview_helpers.py:113` 的 `material_category=r.material_category or "其他"` 与计划实施前 `agent.py:770`（`434bf21`）**逐字相同**；`tests/test_preview_save.py` 的 `assert d["m2_material_category"] == "其他"` 及其注释与 `434bf21` 版**逐字相同**（`git diff 434bf21 HEAD -- …/test_preview_save.py` 对该断言**无差异行**）。与 spec §5.2/A.3 字面"未改动的字段回写后 DB 原值不变"有出入 ⇒ **需 owner 接受或另立任务修正**。
+
+### 未验证项
+
+- Task 1–6"当时"的 passed/errors 系 Task 7 用临时 worktree **复现**，非实施者当时的原始记录（各提交 message 未记数字）。
+- 细表新行 `total_days` **是否有下游依赖** —— 未验证。
+- "每类断言至少一次"的反证**未穷尽**：只做了计划指定的 3 条及其连带用例。
+- 残留引用清单里**前端 / E2E** 那几条（属计划 2 范围）未验证、未修。
+- `_to_iso` 两份**未合并**（见偏差 #4）。

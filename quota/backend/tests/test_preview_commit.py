@@ -78,7 +78,7 @@ def test_baseline_duplicates_are_tolerated():
 
 
 def test_bool_record_id_is_rejected():
-    # 既有约定（preview_edit._normalize_row）显式拒绝 bool；record_id=True 不是合法的行主键。
+    # 既有约定：显式拒绝 bool；record_id=True 不是合法的行主键。
     with pytest.raises(CommitRejected) as exc:
         plan_commit(
             _payload("表三甲", [{"record_id": True, "cells": {}}], [96]),
