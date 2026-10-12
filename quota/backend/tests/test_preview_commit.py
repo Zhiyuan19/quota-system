@@ -233,3 +233,76 @@ def test_malformed_payload_is_rejected():
         with pytest.raises(CommitRejected) as exc:
             plan_commit(bad, db_rows_by_sheet={})
         assert exc.value.errors[0]["reason"] == "malformed_payload"
+
+
+def test_material_rows_are_grouped_by_segment_keeping_submission_order():
+    """甲供段在前、乙供段在后；段内保持提交顺序（生成器就是这么落行的）。"""
+    sheets = {"表四主材": {"baseline": [1, 2, 3],
+                           "rows": [{"record_id": 3, "cells": {}},     # 乙供
+                                    {"record_id": 1, "cells": {}},     # 甲供
+                                    {"record_id": 2, "cells": {}}]}}   # 甲供
+    plans = plan_commit({"sheets": sheets}, db_rows_by_sheet={"表四主材": {
+        1: Row(id=1, supply_type="甲供材料"),
+        2: Row(id=2, supply_type="甲供材料"),
+        3: Row(id=3, supply_type="乙供材料"),
+    }})
+    assert [r["record_id"] for r in plans["表四主材"]] == [1, 2, 3]
+
+
+def test_material_segment_follows_the_edited_supply_type():
+    """J 列改了供货类型 ⇒ 该行按新段归位（与生成器一致）。"""
+    sheets = {"表四主材": {"baseline": [1, 2],
+                           "rows": [{"record_id": 1, "cells": {"J": "乙供材料"}},
+                                    {"record_id": 2, "cells": {}}]}}
+    plans = plan_commit({"sheets": sheets}, db_rows_by_sheet={"表四主材": {
+        1: Row(id=1, supply_type="甲供材料"),
+        2: Row(id=2, supply_type="甲供材料"),
+    }})
+    assert [r["record_id"] for r in plans["表四主材"]] == [2, 1]
+
+
+def test_equipment_rows_are_grouped_by_category():
+    sheets = {"表四设备": {"baseline": [1, 2],
+                           "rows": [{"record_id": 1, "cells": {}},   # 三
+                                    {"record_id": 2, "cells": {}}]}}  # 一
+    plans = plan_commit({"sheets": sheets}, db_rows_by_sheet={"表四设备": {
+        1: Row(id=1, equipment_category="三"),
+        2: Row(id=2, equipment_category="一"),
+    }})
+    assert [r["record_id"] for r in plans["表四设备"]] == [2, 1]
+
+
+def test_equipment_new_row_inherits_category_from_row_above():
+    sheets = {"表四设备": {"baseline": [2],
+                           "rows": [{"record_id": 2, "cells": {}},
+                                    {"record_id": None, "cells": {}}]}}
+    plans = plan_commit({"sheets": sheets}, db_rows_by_sheet={"表四设备": {
+        2: Row(id=2, equipment_category="二"),
+    }})
+    assert plans["表四设备"][1]["category"] == "二"
+
+
+def test_equipment_new_row_without_any_row_above_is_rejected():
+    sheets = {"表四设备": {"baseline": [],
+                           "rows": [{"record_id": None, "cells": {}}]}}
+    with pytest.raises(CommitRejected) as exc:
+        plan_commit({"sheets": sheets}, db_rows_by_sheet={"表四设备": {}})
+    assert exc.value.errors[0]["reason"] == "unknown_category"
+
+
+def test_equipment_new_row_above_has_no_category_is_rejected():
+    sheets = {"表四设备": {"baseline": [2],
+                           "rows": [{"record_id": 2, "cells": {}},
+                                    {"record_id": None, "cells": {}}]}}
+    with pytest.raises(CommitRejected) as exc:
+        plan_commit({"sheets": sheets}, db_rows_by_sheet={"表四设备": {
+            2: Row(id=2, equipment_category=""),
+        }})
+    assert exc.value.errors[0]["reason"] == "unknown_category"
+
+
+def test_other_sheets_keep_submission_order():
+    sheets = {"表三甲": {"baseline": [1, 2], "rows": [{"record_id": 2, "cells": {}},
+                                                      {"record_id": 1, "cells": {}}]}}
+    plans = plan_commit({"sheets": sheets}, db_rows_by_sheet={"表三甲": {1: Row(id=1), 2: Row(id=2)}})
+    assert [r["record_id"] for r in plans["表三甲"]] == [2, 1]

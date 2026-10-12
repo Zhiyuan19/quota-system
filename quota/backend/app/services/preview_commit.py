@@ -88,7 +88,7 @@ def plan_commit(payload: Any, *, db_rows_by_sheet: dict) -> dict[str, list[dict]
     Returns:
         ``{sheet: [row_plan, ...]}``；``row_plan = {"record_id",
         "cells"(字段名→值), "resolve"(新行的解析键或 None), "segment", "category"}``。
-        行序尚未按段/块重排（Task 3 负责）。
+        行序已按段/块重排（表四主材按供货类型分段、表四设备按大类分块，见 ``order_plans``）。
 
     Raises:
         CommitRejected: 任一条不合规。``errors`` 里逐条给出原因，**不做部分成功**。
@@ -188,4 +188,97 @@ def plan_commit(payload: Any, *, db_rows_by_sheet: dict) -> dict[str, list[dict]
 
     if errors:
         raise CommitRejected(errors)
-    return plans
+
+    # 表四设备的新行大类在这里推断（会把 unknown_category 追加进 errors）
+    for sheet, rows in plans.items():
+        _infer_new_row_categories(sheet, rows, db_rows_by_sheet.get(sheet) or {}, errors)
+    if errors:
+        raise CommitRejected(errors)
+
+    return order_plans(plans, db_rows_by_sheet)
+
+
+#: 表四主材的段序：甲供在前、乙供在后；未知一律归甲供段（与 writer 的 warn + 归甲供一致）
+MATERIAL_SEGMENT_ORDER: tuple[str, ...] = ("甲供材料", "乙供材料")
+
+#: 表四设备的大类顺序 = 模板预留行的键序
+#: （generate_budget.TABLE4_EQUIPMENT_ROWS: "一".."五"）
+EQUIPMENT_CATEGORY_ORDER: tuple[str, ...] = ("一", "二", "三", "四", "五")
+
+
+def _segment_of(sheet: str, plan: dict, db_rows: dict) -> str | None:
+    """该行的段落归属（表四主材用）；非分段表返回 None。"""
+    if sheet != "表四主材":
+        return None
+    if plan["record_id"] is not None:
+        row = db_rows[plan["record_id"]]
+        return plan["cells"].get("supply_type") or getattr(row, "supply_type", None) \
+            or "甲供材料"
+    return plan["cells"].get("supply_type")
+
+
+def _category_of(plan: dict, db_rows: dict) -> str | None:
+    """该行的设备大类；新行取 ``plan["category"]``（由上方既有行推断而来）。"""
+    if plan["record_id"] is not None:
+        return getattr(db_rows[plan["record_id"]], "equipment_category", None) or ""
+    return plan.get("category") or ""
+
+
+def _infer_new_row_categories(sheet: str, rows: list[dict], db_rows: dict,
+                              errors: list[dict]) -> None:
+    """表四设备：新行的大类 = 它**上方最近的既有行**的大类（spec §5.2）。
+
+    为什么用"上方最近的既有行"而不是前端传：`TABLE_4_EQUIPMENT_COLS` 里**没有大类列**
+    （generate_budget.py:2415-2418），前端在网格里看不到也传不了它。而操作条只提供
+    "插到选中行之后"，所以提交序里新行上方那条既有行就是锚点。
+    推断不出来（新行在最前 / 上方既有行没有大类）→ 400 `unknown_category`，不猜。
+    """
+    if sheet != "表四设备":
+        return
+    for idx, plan in enumerate(rows):
+        if plan["record_id"] is not None:
+            continue
+        anchor_cat = ""
+        for above in reversed(rows[:idx]):
+            if above["record_id"] is not None:
+                anchor_cat = getattr(db_rows.get(above["record_id"]), "equipment_category",
+                                     "") or ""
+                break
+        if not anchor_cat:
+            errors.append(_err("unknown_category", sheet=sheet, row_index=idx,
+                               detail="上方没有带大类的既有行，无法推断设备大类"))
+            continue
+        plan["category"] = anchor_cat
+
+
+def order_plans(plans: dict[str, list[dict]], db_rows_by_sheet: dict | None = None) -> dict:
+    """按段 / 块对每张表的行清单做**稳定排序**（段内保持提交顺序）。
+
+    - 表四主材：甲供段 → 乙供段（生成器就是这么落行的）
+    - 表四设备：大类 一→二→三→四→五
+    - 其余三张表：原样（提交顺序就是最终顺序）
+    """
+    out: dict[str, list[dict]] = {}
+    for sheet, rows in plans.items():
+        db_rows = (db_rows_by_sheet or {}).get(sheet) or {}
+        if sheet == "表四主材":
+            for r in rows:
+                r["segment"] = _segment_of(sheet, r, db_rows)
+            out[sheet] = sorted(
+                rows,
+                key=lambda r: (MATERIAL_SEGMENT_ORDER.index(r["segment"])
+                               if r["segment"] in MATERIAL_SEGMENT_ORDER else 0),
+            )
+        elif sheet == "表四设备":
+            for r in rows:
+                r["category"] = _category_of(r, db_rows) if r["record_id"] is not None \
+                    else r["category"]
+            out[sheet] = sorted(
+                rows,
+                key=lambda r: (EQUIPMENT_CATEGORY_ORDER.index(r["category"])
+                               if r["category"] in EQUIPMENT_CATEGORY_ORDER
+                               else len(EQUIPMENT_CATEGORY_ORDER)),
+            )
+        else:
+            out[sheet] = list(rows)
+    return out
