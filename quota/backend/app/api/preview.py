@@ -10,10 +10,10 @@
 from __future__ import annotations
 
 import datetime
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,27 +30,43 @@ def _to_iso(dt: datetime.datetime) -> str:
     return dt.isoformat()
 
 
-class PreviewSaveRequest(BaseModel):
-    """新载荷：``{sheets: {表名: {baseline: [...], rows: [{record_id, cells, ...}]}}}``。
+async def _parsed_body(request: Request) -> Any:
+    """把请求体解析成 JSON 值（**任意**形状，含非对象）；解析失败回 ``None``。
 
-    ``cells`` 的键是**列字母**（如 ``"E"``），前端不需要知道 DB 字段名。
+    为什么请求体不交给 Pydantic 模型（spec §5.2）：畸形载荷的契约是 **400
+    `malformed_payload`**（``{"rejected": [{...}], "detail": ...}``），而模型级校验会先把
+    它们变成 422（``{"detail": [...]}``）—— 前端要按 ``rejected[].reason`` 翻中文，两套
+    错误信封会让提示失真（``{"sheets": []}`` / ``{"sheets": "abc"}`` / body 非对象 /
+    body 非法 JSON 都曾走进 422，见 tests/test_preview_commit_api.py 的畸形载荷用例）。
+    故这里**端点自己判形**，把任意形状原样交给 ``plan_commit`` 的 ``malformed_payload``
+    分支 —— 那是判形的唯一一处。
+
+    ``json.loads`` 的失败（非法 JSON / 非法编码）都是 ``ValueError`` 子类，一律回 ``None``
+    —— ``plan_commit`` 对 ``None`` 同样判 ``malformed_payload``。
     """
-    sheets: dict = {}
+    try:
+        return await request.json()
+    except ValueError:
+        return None
 
 
 @router.post("/sessions/{session_id}/preview/save")
-async def save_preview_budget(session_id: int, req: PreviewSaveRequest,
+async def save_preview_budget(session_id: int, request: Request,
                               user: User = Depends(get_current_user),
                               db: AsyncSession = Depends(get_db)):
     """保存预览页的本地改动（格编辑 + 行操作），**单事务**，返回重建后的快照。
 
-    流程：①鉴权 ②``rows_by_sheet`` ③``plan_commit``（校验+排序，含 baseline 陈旧保护）
-    ④``resolve_new_row``（定额/集成项）⑤逐表造行 + ``bulk_replace_sheet``（不提交）
-    ⑥一次 ``commit`` ⑦重建快照返回。
+    载荷：``{sheets: {表名: {baseline: [...], rows: [{record_id, cells, ...}]}}}`` ——
+    ``cells`` 的键是**列字母**（如 ``"E"``），前端不需要知道 DB 字段名。请求体**不交给
+    Pydantic 模型**判形（理由见 ``_parsed_body``）。
+
+    流程：①``_parsed_body`` ②鉴权 ③``rows_by_sheet`` ④``plan_commit``（校验+排序，
+    含 baseline 陈旧保护）⑤``resolve_new_row``（定额/集成项）⑥逐表造行 +
+    ``bulk_replace_sheet``（不提交）⑦一次 ``commit`` ⑧重建快照返回。
 
     响应：200 ``{snapshot, editable, coord_map, applied, generated_at}``
-         400 ``{rejected: [...], detail}``（**DB 未被修改**）
-         404 会话不存在 / 无权访问（他人会话）/ 该会话尚无预算数据
+        400 ``{rejected: [...], detail}``（含畸形载荷的 `malformed_payload`；**DB 未被修改**）
+        404 会话不存在 / 无权访问（他人会话）/ 该会话尚无预算数据
     """
     from app.api.preview_helpers import (
         bulk_replace_sheet,
@@ -61,6 +77,8 @@ async def save_preview_budget(session_id: int, req: PreviewSaveRequest,
     )
     from app.services.budget_workbook import build_budget_workbook, has_budget_entries
     from app.services.xlsx_to_univer import workbook_to_univer_snapshot
+
+    payload = await _parsed_body(request)
 
     session = (await db.execute(
         select(AgentSession).where(AgentSession.id == session_id,
@@ -74,7 +92,7 @@ async def save_preview_budget(session_id: int, req: PreviewSaveRequest,
     grouped = await rows_by_sheet(db, session_id)
 
     try:
-        plans = plan_commit({"sheets": req.sheets}, db_rows_by_sheet=grouped)
+        plans = plan_commit(payload, db_rows_by_sheet=grouped)
     except CommitRejected as exc:
         return JSONResponse(status_code=400, content={
             "rejected": exc.errors,

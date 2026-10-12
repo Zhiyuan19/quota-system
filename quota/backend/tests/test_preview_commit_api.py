@@ -198,6 +198,10 @@ async def _run_all():
         s14, _ = await mk("细表多命中", construction=1)
         # 表三甲 0 行，但 session 有 instrument 行 ⇒ 仍过 has_budget_entries 的 404 守卫。
         s15, _ = await mk("空表补行", construction=0, instrument=1)
+        # ⑱ 畸形载荷（非 dict 的 sheets / 非对象 body）：两段都有行 ⇒ DB 指纹能覆盖两张分段。
+        s16, _ = await mk("畸形载荷", construction=1, instrument=1)
+        # ⑲ rows:[] 清空表三甲：两段都要有行，才能断言"另一分段原样"。
+        s17, r17 = await mk("清空表三甲", construction=2, instrument=2)
 
         out["ids"] = {
             "s1": s1, "s2": s2, "s3a": s3a, "s3b": s3b, "s4": s4, "s5a": s5a,
@@ -218,6 +222,8 @@ async def _run_all():
             "s13": s13, "i13": r13["i"][0].id,
             "s14": s14,
             "s15": s15,
+            "s16": s16,
+            "s17": s17, "c17_0": r17["c"][0].id, "c17_1": r17["c"][1].id,
         }
         out["token"] = create_access_token({"sub": str(user.id)})
         out["other_token"] = create_access_token({"sub": str(other.id)})
@@ -234,6 +240,12 @@ async def _run_all():
         async def post_raw(sid, body, headers=hdrs):
             return await client.post(f"{API}/sessions/{sid}/preview/save",
                                      json=body, headers=headers)
+
+        async def post_content(sid, raw: bytes, headers=hdrs):
+            """直接投递**原始字节**（绕过 httpx 的 json 编码）—— 用于 body 非对象 / 非法 JSON。"""
+            return await client.post(f"{API}/sessions/{sid}/preview/save",
+                                     content=raw,
+                                     headers={**headers, "content-type": "application/json"})
 
         # ── ① 改格 + 插新行 + 删除（表三甲），一次提交 ──────────────────────
         r = await save(ids["s1"], {"表三甲": {
@@ -539,6 +551,44 @@ async def _run_all():
                       "quota_name": x.quota_name, "unit": x.unit, "quantity": x.quantity,
                       "skilled_days": x.skilled_days, "unskilled_days": x.unskilled_days,
                       "sort_order": x.sort_order} for x in cons],
+        }
+
+        # ── ⑱ 畸形载荷统一 400（不是 Pydantic 的 422）────────────────────────
+        # spec §5.2：非 dict 的 `sheets` / body 非对象 / body 非法 JSON 都归 malformed_payload。
+        before16 = await _fp_of(BudgetEntry, ids["s16"], ENTRY_COLS)
+        mal: dict = {}
+        for tag, resp in (
+            ("sheets_list", await save(ids["s16"], [])),         # {"sheets": []}
+            ("sheets_str", await save(ids["s16"], "abc")),        # {"sheets": "abc"}
+            ("sheets_int", await save(ids["s16"], 123)),          # {"sheets": 123}
+            ("body_list", await post_content(ids["s16"], b"[]")),     # body 顶层是数组
+            ("body_str", await post_content(ids["s16"], b'"hehe"')),  # body 顶层是字符串
+            ("body_null", await post_content(ids["s16"], b"null")),   # body 顶层是 null
+        ):
+            body = resp.json()
+            mal[tag] = {"status": resp.status_code, "rejected": body.get("rejected"),
+                        "detail": body.get("detail")}
+        r_bad = await post_content(ids["s16"], b"{not json")
+        mal["bad_json"] = {"status": r_bad.status_code,
+                           "rejected": r_bad.json().get("rejected"),
+                           "detail": r_bad.json().get("detail")}
+        out["s16"] = {"cases": mal,
+                      "db_unchanged": (await _fp_of(BudgetEntry, ids["s16"],
+                                                    ENTRY_COLS)) == before16}
+
+        # ── ⑲ rows:[] 清空该表，且不动同 session 的另一分段（表三丙）────────────
+        # 端到端连线：空载荷的清空语义此前只有纯逻辑层 / 直调 bulk_replace_sheet 的用例守着。
+        before_i17 = await _fp_of(BudgetEntry, ids["s17"], ENTRY_COLS, budget_type="instrument")
+        r = await save(ids["s17"], {"表三甲": {
+            "baseline": [ids["c17_0"], ids["c17_1"]], "rows": []}})
+        body = r.json()
+        out["s17"] = {
+            "status": r.status_code, "applied": body.get("applied"),
+            "rejected": body.get("rejected"),
+            "cons_count": len(await _rows(BudgetEntry, ids["s17"],
+                                          budget_type="construction")),
+            "inst_unchanged": (await _fp_of(BudgetEntry, ids["s17"], ENTRY_COLS,
+                                            budget_type="instrument")) == before_i17,
         }
 
     return out
@@ -886,7 +936,7 @@ def test_insert_into_empty_sheet(built):
 
     这是用户"生成后补一行"的第一次操作。注意与旧用例的差别：旧端点没有
     ``has_budget_entries`` 守卫，故旧用例的 session 可完全无 BudgetEntry；新端点在会话
-    **完全无**预算数据时 404（见 preview.py:71），所以这里让表三甲 0 行、同时留一行表三丙
+    **完全无**预算数据时 404（见 preview.py:89），所以这里让表三甲 0 行、同时留一行表三丙
     满足守卫 —— 被钉的不变量仍是"目标表 0 行也能插入"。
     """
     b = built["s15"]
@@ -902,3 +952,40 @@ def test_insert_into_empty_sheet(built):
     assert row["unit"] == Q_UNIT
     assert row["skilled_days"] == Q_SKILLED
     assert row["unskilled_days"] == Q_UNSKILLED
+
+
+# ── ⑱ 畸形载荷统一 400 malformed_payload（不是 Pydantic 的 422）────────────────────────
+def test_malformed_payload_is_400_not_422(built):
+    """spec §5.2：非 dict 的 `sheets` / body 非对象 / body 非法 JSON 一律 **400**
+    `malformed_payload`，响应体是 `{rejected, detail}` —— 不是 Pydantic 的 422
+    `{"detail": [...]}`。前端只需处理一种错误信封。
+
+    端点自己不交给 Pydantic 判形（见 `preview.py:_parsed_body`）：模型级校验会先把它变成
+    422。判别力（反证）：把端点改回"Pydantic 直接吃 dict"（`req: PreviewSaveRequest` +
+    `sheets: dict`）→ 本用例 FAILED（实测：`{"sheets": []}` 得 422、响应体无 `rejected`）。
+    """
+    b = built["s16"]
+    assert b["cases"], b
+    for tag, c in b["cases"].items():
+        assert c["status"] == 400, (tag, c)
+        assert [e["reason"] for e in c["rejected"]] == ["malformed_payload"], (tag, c)
+    assert b["db_unchanged"], "畸形载荷被拒时 DB 必须零变化"
+
+
+# ── ⑲ `rows: []` 清空该表且不动同 session 的另一分段（端到端）───────────────────────────
+def test_empty_rows_clears_sheet_and_spares_other_segment(built):
+    """`rows: []` 的语义 = **清空该表**；同 session 的表三丙（与表三甲共用 `budget_entries`）
+    必须逐字段原样。
+
+    为何要这条端到端用例：清空语义此前只有纯逻辑层（`test_empty_rows_means_clear_the_sheet`）
+    与直调 `bulk_replace_sheet` 的用例守着，没有一条走 HTTP 端点 —— 而"空载荷必须显式带
+    `budget_type`，否则会把同 session 的另一段一起删光"正是本仓库踩过的老坑（C1）。
+    判别力（反证）：去掉 `preview_helpers.bulk_replace_sheet` 里显式传给 `replace_entries`
+    的 `budget_type=budget_type` → 空载荷下 `replace_entries` 判 `missing_budget_type` 抛 400
+    （或串段删光表三丙），本用例 FAILED。
+    """
+    b = built["s17"]
+    assert b["status"] == 200, b
+    assert b["applied"] == 0, b
+    assert b["cons_count"] == 0, "rows:[] 必须把表三甲清空"
+    assert b["inst_unchanged"], "清空表三甲不得动到同 session 的表三丙（逐字段指纹）"

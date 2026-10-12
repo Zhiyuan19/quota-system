@@ -145,7 +145,7 @@
 - **表四设备的大类不在可编辑列里**（`TABLE_4_EQUIPMENT_COLS` 只有 B–F/J/K/L，没有大类列，`generate_budget.py:2415-2418`），所以新行的大类**由提交顺序推断**：取该新行**上方最近的既有行**的大类；上方没有既有行 → 400 `unknown_category`（与"插到选中行之后"的语义天然对应，仍然不猜）
 - 细表的预填显示行**不需要任何标记**：没碰的前端不提交、碰了的前端整批提交（见 5.4）
 - 只提交**被动过的表**；未动的表整个不出现
-- 响应沿用现状：`{snapshot, editable, coord_map, applied, prefill_materialized, generated_at}`
+- 响应沿用现状：`{snapshot, editable, coord_map, applied, prefill_materialized, generated_at}`（实现已去掉 `prefill_materialized`：预填行在新契约里就是普通新行，服务端不需要该标记）
 
 ### 5.2 校验（一次事务，整批拒绝）
 

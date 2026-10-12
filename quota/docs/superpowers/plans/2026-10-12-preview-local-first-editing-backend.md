@@ -1678,6 +1678,7 @@ Task 4/5 的 21 个 error **全部落在 `tests/test_preview_save.py`**（`KeyEr
 14. Task 7（本次）：计划 Task 7 Step 4 的 `git add` 只列两个 `.md`；实际提交还含后端代码改动（见提交）。
 15. Task 7（本次）：残留清单/交接文档称前端 `preview.js` 的 `POST …/preview/rows` 在 `28-29` 行（任务简报另称"第 30 行"）—— 实测 `rowOp` 声明在 **28 行**、POST 在 **29 行**，`28-29` 本就不误 ⇒ **未改**。
 16. Task 7（本次）：死代码处置见下节（较计划"Task 7 收尾项"扩围：删 `sheet_for_db_table`/`DB_TABLE_BY_SHEET`/`_normalize_row`/`validate_and_plan`/`preview_rows.py`/未用导入）。
+17. Task 4（终审收口补录）：`resolved` 映射键从计划的 `(sheet, idx)` **下标**（见本文件 Task 4 示例 `resolved[(sheet, idx)] = fields`）改为 `id(row_plan)` **对象身份**。为什么：`plan_commit` 的 `order_plans` 会重排行 list（表四主材按供货类型分段、表四设备按大类分块），重排后下标不再等于提交序位置，用下标作键会**错配**（把某行的解析字段安到另一行上）；而 `order_plans` 只重排 list、**共享同一批 `row_plan` dict 对象**，故对象身份在重排后不变。守着它的白盒用例：`tests/test_preview_commit.py::test_order_plans_reorders_lists_but_keeps_the_same_row_plan_objects`（前提"重排共享同一批对象"）+ `tests/test_preview_commit_api.py::test_build_sheet_rows_resolves_by_row_identity_not_position`（契约"按身份取解析结果"）。
 
 ### 死代码处置（含"不该删"的判断）
 
