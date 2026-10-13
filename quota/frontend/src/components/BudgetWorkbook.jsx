@@ -46,7 +46,7 @@ import { QUOTA_SHEETS } from '../lib/preview/rowOps';
 import {
   baselineRows, buildEditableLookup, isEditableByKey, nextNewRowKey, countRowOps,
   buildSheetPayload, sheetNeedsSubmit, parseSaveError, isNewRowKey, isPrefillKey,
-  prefillMaterialize,
+  prefillMaterialize, DISPLAY_ONLY_COLS, sameCellValue,
 } from '../lib/preview/localRows';
 import {
   insertLocalRow, deleteLocalRow, swapLocalRows, reconcileRowMutation, rowRangeOf,
@@ -252,6 +252,15 @@ const BudgetWorkbook = ({ sessionId }) => {
    * 换快照/放弃修改时清空；组里格子被撤销清掉后自然不再计数（见 `dirtyCount`）。
    */
   const [swapGroups, setSwapGroups] = useState([]);
+  /**
+   * 本地新行的"带出值"（行 key → {列字母: 值}）—— 插行时由 `insertAfterSelected` 登记，
+   * 换快照时清空。
+   *
+   * 用途：这些格是**显示用**的（保存时服务端按解析键重新带出），既不该计入
+   * 「保存修改（N）」，也不该进载荷（范围由 `DISPLAY_ONLY_COLS` 限定）。用户**改动过**
+   * 的格照常计入与提交 —— 判据是"当前值是否仍等于带出值"（见 `liveDirty`）。
+   */
+  const [autoFilled, setAutoFilled] = useState(() => new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [snapshot, setSnapshot] = useState(null);
@@ -302,7 +311,8 @@ const BudgetWorkbook = ({ sessionId }) => {
    * 索引 ⇒ 每次都要整份重建，不做增量合并（增量必然错位）。
    */
   const rebuildLocalModel = (nextCoord, nextEditable) => {
-    setSwapGroups([]);   // 换快照 ⇒ 旧的调序补丁组全部失效
+    setSwapGroups([]);            // 换快照 ⇒ 旧的调序补丁组全部失效
+    setAutoFilled(new Map());     // 带出值台账同样作废（行 key 全换了）
     const keys = {};
     const lookups = {};
     for (const sheetName of Object.keys(nextCoord || {})) {
@@ -378,7 +388,13 @@ const BudgetWorkbook = ({ sessionId }) => {
   }
   const liveDirty = new Map();
   for (const [mapKey, change] of dirty) {
-    if (!change.key || liveKeys.has(change.key)) liveDirty.set(mapKey, change);
+    if (change.key && !liveKeys.has(change.key)) continue;      // 孤儿条目（行已撤销掉）
+    // 本地新行的**带出值**不算改动：它在网格里只是"显示"，真值由服务端按解析键重新带出；
+    // 让它进计数/载荷就会白跳 6 笔"修改"，还可能覆盖服务端结果。用户改过就不相等 ⇒ 照常算。
+    const auto = change.key ? autoFilled.get(change.key) : null;
+    const displayOnly = auto && DISPLAY_ONLY_COLS[change.sheet]?.includes(change.col);
+    if (displayOnly && sameCellValue(auto[change.col], change.value)) continue;
+    liveDirty.set(mapKey, change);
   }
 
   /** 有没有未保存的改动（格编辑或行操作）—— 离开拦截只关心这一位，不关心条数 */
@@ -989,13 +1005,18 @@ const BudgetWorkbook = ({ sessionId }) => {
     const hit = selectedRowRef();
     if (!hit || savingRef.current) return false;
     const lookup = editableLookup[hit.sheetName] || { colsForNewRow: [] };
+    const newKey = nextNewRowKey();
+    // 记下"这一行是我们带出来的值"（key → {列: 值}）：计数与载荷都要把它当**显示用**，
+    // 不算用户改动（见 liveDirty）—— 否则插一行会白跳出 6 笔"修改"，而且这些列的真值
+    // 本来就在服务端（保存时按解析键重新带出）。
+    setAutoFilled((prev) => new Map(prev).set(newKey, { ...valuesByCol }));
     withSingleUndoStep(univerRef.current, univerAPIRef.current, () => insertLocalRow({
       univerAPI: univerAPIRef.current,
       sheetName: hit.sheetName,
       afterRow0: hit.row0,
       valuesByCol,
       editableCols: lookup.colsForNewRow || [],
-      newKey: nextNewRowKey(),
+      newKey,
       onPending: (info) => { pendingRef.current = info; },
     }));
     return true;
@@ -1099,21 +1120,45 @@ const BudgetWorkbook = ({ sessionId }) => {
   /**
    * 对话框里选定后本地插一行（插在**打开对话框时**选中的那一行之后）。
    *
-   * 只写"前端确实知道"的列：定额编号（服务端按它带出定额名 / 单位 / 工日，spec §12 D4）、
-   * 集成内容 + 属性（服务端按它解析单位工日）。
+   * 写两类列：
+   *   ① **解析键 / 用户输入**：定额编号 B（表三甲/三丙）、工作内容 D + 属性 E（细表）
+   *      —— 保存时必须提交，服务端按它们解析；
+   *   ② **带出值**：名称 C、单位 D/F、工日 F/G、单位工日 H —— 让用户**当场看到完整一行**
+   *      （否则只有一行编号，像空壳）。它们由挑选器把服务端给的字段带回来，前端**不自己算**。
    *
-   * ⚠️ **不要**顺手写单位 / 工日 / 数量：保存契约里 `cells` 的优先级**高于**服务端解析值
-   *（`preview_helpers.build_sheet_rows`："解析结果先写、cells 后覆盖"）⇒ 前端写一份自己猜的
-   * 单位与工日，保存时就会把服务端带出的真值盖掉。
+   * ⚠️ ② 类不能进载荷：保存契约里 `cells` 的优先级**高于**服务端解析值
+   *（`preview_helpers.build_sheet_rows`："解析结果先写、cells 后覆盖"）⇒ 前端那份会盖掉真值。
+   * 由 `DISPLAY_ONLY_COLS` + `autoFilledRef` 挡掉：只要用户**没改动**这格，就不计入脏数据
+   *（既不算「保存修改（N）」，也不进载荷）；改了则照常提交。
    *
    * 依赖 Modal 的遮罩与焦点圈禁：对话框打开期间用户改不了网格选区，
    * 故"确定那一刻"的 selection 与"打开那一刻"必然一致。
    */
   const handlePickQuota = (extra) => {
     const sheet = selection.sheetName;
-    if (QUOTA_SHEETS.includes(sheet)) insertAfterSelected({ B: extra.quota_no });
-    else if (sheet === '集成工作量细表') {
-      insertAfterSelected({ D: extra.work_item, E: extra.attr || '' });
+    // 列位与 writer 的常量一致（表三甲 TABLE_3A_COLS / 表三丙 TABLE_3C_COLS /
+    // 细表 WORKLOAD_COLS）；带出的值只用于**当场显示**，保存时服务端按解析键重新带出。
+    if (sheet === '表三甲') {
+      insertAfterSelected({
+        B: extra.quota_no,
+        C: extra.quota_name || '',
+        D: extra.unit || '',
+        E: 0,
+        F: extra.skilled_days ?? 0,
+        G: extra.unskilled_days ?? 0,
+      });
+    } else if (sheet === '表三丙') {
+      // 表三丙的可编辑列里没有工日：工日在 F/G/H 三列是**仪表明细**
+      // （machine_name / machine_qty_per_unit / machine_unit_price），由用户或编辑器维护
+      insertAfterSelected({ B: extra.quota_no, C: extra.quota_name || '', D: extra.unit || '', E: 0 });
+    } else if (sheet === '集成工作量细表') {
+      insertAfterSelected({
+        D: extra.work_item,
+        E: extra.attr || '',
+        F: extra.unit || '',
+        G: 0,
+        H: extra.unit_days ?? 0,
+      });
     }
     setPickerOpen(false);
   };

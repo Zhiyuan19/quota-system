@@ -184,6 +184,33 @@ export const categoryOf = (serial) => (
   typeof serial === 'string' && serial.includes('.') ? serial.split('.')[0] : String(serial ?? '')
 );
 
+/**
+ * 「服务端保存时**会重新解析**」的列 —— 本地插入时会把值写进网格供用户看到，
+ * 但它们**不该进载荷**（真值在服务端：`cells` 的优先级高于解析结果，
+ * 前端写一份就可能把服务端带出的真值盖掉）。
+ *
+ * 只列这类列；其余列（定额编号 B、数量 E、供货类型 J、细表的工作内容 D / 属性 E）
+ * 要么是解析键、要么服务端不解析 ⇒ 该发就得发。
+ * 表四主材的 J（供货类型）**必须**发：服务端主材新行的 `supply_type` 正是从它取的。
+ */
+export const DISPLAY_ONLY_COLS = {
+  表三甲: ['C', 'D', 'E', 'F', 'G'],
+  表三丙: ['C', 'D', 'E'],
+  // 细表的 D（工作内容）/ E（属性）是**解析键**，必须进载荷 ⇒ 不在这里
+  集成工作量细表: ['F', 'G', 'H'],
+};
+
+/** 带出值是否**未被用户改动**（数值容差比较：网格里的值可能是格式化串） */
+export const sameCellValue = (a, b) => {
+  if (a === b) return true;
+  const na = Number(a);
+  const nb = Number(b);
+  if (Number.isFinite(na) && Number.isFinite(nb) && String(a).trim() !== '' && String(b).trim() !== '') {
+    return Math.abs(na - nb) < 1e-9;
+  }
+  return String(a ?? '') === String(b ?? '');
+};
+
 /** 保存失败的中文文案（错误码表见计划 1 交接清单；未收录的 code 退回服务端 detail） */
 export const SAVE_ERR_TEXT = {
   malformed_payload: '提交格式不正确（请刷新页面后重试）',

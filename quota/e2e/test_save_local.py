@@ -90,6 +90,58 @@ def db_row_count(api, sheet_name):
     return sum(1 for v in band.values() if v.get("record_id") is not None)
 
 
+def grid_cell(page, sheet, a1):
+    return page.evaluate(
+        "([name, ref]) => window.__univerAPI.getActiveWorkbook().getSheetByName(name)"
+        ".getRange(ref).getValue()", [sheet, a1])
+
+
+def test_new_quota_row_shows_name_unit_days_immediately(workbook, api):
+    """🔴 用户报障：本地插入的定额行必须**当场**带出名称 / 单位 / 技工 / 普工。
+
+    报障原文：「这怎么插入的行 名称不写，单位和单位定额也没有呀，就一个编号」——
+    本地先行之后插入不再走服务端往返，若不把挑选器已经拿到的字段写进网格，
+    用户看到的就是一行空壳。
+
+    真值来源：`GET /quota-search`（与服务端保存时读的同一份参照库数据）。
+    另钉两条：① 带出值**不计入**「保存修改（N）」（它是显示用，真值在服务端）；
+    ② 保存后网格里的值不变（服务端按定额编号重新带出，结果一致）。
+    """
+    quota_no = "TSY3-031"
+    hits = api.get("/api/agent/budget-entries/quota-search",
+                   params={"q": quota_no, "budget_type": "construction", "limit": 5},
+                   timeout=120_000).json()
+    truth = next(h for h in hits if h["quota_no"] == quota_no)
+
+    before, rows = _rows_of(api, SHEET)
+    anchor = rows[1]
+    activate_row(workbook, SHEET, anchor)
+    insert_quota_via_ui(workbook, quota_no)
+
+    new_row = anchor + 1
+    assert grid_cell(workbook, SHEET, f"B{new_row}") == quota_no
+    assert grid_cell(workbook, SHEET, f"C{new_row}") == truth["quota_name"], "名称必须当场带出"
+    assert grid_cell(workbook, SHEET, f"D{new_row}") == (truth["unit"] or ""), "单位必须当场带出"
+    assert abs(float(grid_cell(workbook, SHEET, f"F{new_row}") or 0)
+               - float(truth["skilled_days"] or 0)) < 1e-6, "技工工日必须当场带出"
+    assert abs(float(grid_cell(workbook, SHEET, f"G{new_row}") or 0)
+               - float(truth["unskilled_days"] or 0)) < 1e-6, "普工工日必须当场带出"
+
+    # 带出值（名称 / 单位 / 数量 / 工日）只用于显示，**不计入**计数：
+    # 计数 = 新增 1 行 + 1 笔真实写入（定额编号 B，它是解析键，必须提交）。
+    # 若带出值没被挡住，这里会是（7）（插 1 行 + 6 格"修改"）。
+    workbook.get_by_text("保存修改（2）").wait_for(timeout=30_000)
+    assert preview(api)["coord_map"][SHEET] == before["coord_map"][SHEET], "插入阶段不得写库"
+
+    # 保存后服务端按定额编号重新带出，网格里的值必须一致（载荷里没有这些格，也不会丢）
+    workbook.get_by_role("button", name=SAVE_BTN).click()
+    workbook.wait_for_timeout(8000)
+    assert grid_cell(workbook, SHEET, f"C{new_row}") == truth["quota_name"], "保存后名称不变"
+    assert grid_cell(workbook, SHEET, f"D{new_row}") == (truth["unit"] or ""), "保存后单位不变"
+    assert abs(float(grid_cell(workbook, SHEET, f"F{new_row}") or 0)
+               - float(truth["skilled_days"] or 0)) < 1e-6, "保存后技工工日不变"
+
+
 def test_local_insert_then_save_persists_row(workbook, api):
     """本地插行 → 保存 → DB 里真的多一行，且行序与网格一致。
 

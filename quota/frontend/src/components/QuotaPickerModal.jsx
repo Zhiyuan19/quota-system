@@ -7,7 +7,11 @@
  *   → [{quota_no, quota_name, unit, skilled_days, unskilled_days, machines: [...]}]
  *
  * 本组件**不发插入请求、不碰 Univer**：它只负责"选中哪条定额"，由父组件提交。
- * 单位 / 工日由服务端按 quota_no 从参照库带出（spec §12 D4），前端不参与。
+ *
+ * 搜索结果里的 `quota_name / unit / skilled_days / unskilled_days` 会**随 onPick 一起交给
+ * 父组件**：本地插行后用户要当场看到名称 / 单位 / 工日（否则只有一行编号，像空壳）。
+ * 保存时这些值仍由服务端按 `quota_no` 重新解析（spec §12 D4），前端这份只用于即时显示
+ * —— 它们被 `localRows.DISPLAY_ONLY_COLS` 挡在载荷之外，不会覆盖服务端真值。
  */
 import { useEffect, useRef, useState } from 'react';
 import { Modal, Input, Table, Typography, message } from 'antd';
@@ -93,7 +97,7 @@ const QuotaPickerModal = ({ open, budgetType, submitting, onCancel, onPick }) =>
       okText="插入到选中行之后"
       cancelText="取消"
       okButtonProps={{ disabled: !picked, loading: submitting }}
-      onOk={() => { if (!picked) return; onPick({ quota_no: picked.quota_no }); }}
+      onOk={() => { if (!picked) return; onPick({ ...picked }); }}
       onCancel={close}
     >
       <Input.Search
@@ -121,7 +125,8 @@ const QuotaPickerModal = ({ open, budgetType, submitting, onCancel, onPick }) =>
         onRow={(record) => ({ onClick: () => setPicked(record), style: { cursor: 'pointer' } })}
       />
       <Text type="secondary" style={{ fontSize: 12 }}>
-        选中即由服务端带出单位与工日；插入位置＝打开对话框时选中的那一行的下方。
+        插入后当场带出名称 / 单位 / 工日（保存时由服务端按定额编号复核）；
+        插入位置＝打开对话框时选中的那一行的下方。
       </Text>
     </Modal>
   );
