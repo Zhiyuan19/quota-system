@@ -35,3 +35,36 @@ def test_zero_operation_page_has_empty_undo_stack(workbook, api):
     """
     assert preview(api)["coord_map"], "页面应已加载"
     assert undo_stack_depth(workbook) == 0, "静止状态下撤销栈必须为空（撤销键应为灰）"
+
+
+def test_local_insert_row_is_undone_by_one_undo(workbook, api):
+    """Univer 层能力：本地插行占且仅占一条撤销记录，一次撤销行就消失。
+
+    ⚠️ 与计划原文的断言写法不同（写法 bug，非语义）：计划写的是
+    `after_undo == after_insert[0:1] + after_undo[0:3][1:]`，右侧只拼出 3 个元素，
+    而左侧 `after_undo` 是 4 个元素，恒为 False（实测报 "Left contains one more item"）。
+    这里改成直白等价形式——直接比较"插行前 / 撤销后同一窗口的 B 列序列"，语义不变且更完整
+    （4 格全比，不只 3 格）。
+    """
+    data = preview(api)
+    rows = rows_sorted(data["coord_map"], SHEET)
+    k = rows[1] - 1
+
+    def b_col(r0):
+        """读从 r0（0 基）起 4 行的 B 列值。"""
+        return workbook.evaluate(
+            "([sheet, r]) => window.__univerAPI.getActiveWorkbook().getSheetByName(sheet)"
+            ".getRange(r, 0, 4, 13).getValues().map((x) => x[1])", [SHEET, r0])
+
+    before = b_col(k)
+    workbook.evaluate(
+        "([sheet, r]) => window.__univerAPI.getActiveWorkbook().getSheetByName(sheet)"
+        ".insertRowAfter(r)", [SHEET, k])
+    workbook.wait_for_timeout(800)
+    after_insert = b_col(k)
+    assert after_insert[1] is None, "新行应为空行（B 列为空）"
+    workbook.evaluate("async () => await window.__univerAPI.undo()")
+    workbook.wait_for_timeout(800)
+    after_undo = b_col(k)
+    assert after_undo == before, "撤销后 B 列序列应回到插行前"
+    assert after_undo[1] == after_insert[2], "锚点下一行应恢复成原来的第二行"
