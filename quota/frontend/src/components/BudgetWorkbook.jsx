@@ -4,6 +4,9 @@
  * P0: 只读，snapshot 由 GET /agent/sessions/{id}/preview 提供。
  * P1: 按响应里的 editable 白名单解锁数据区；改动先攒成脏数据，点「保存修改」时
  *     POST /preview/save 回写 DB，并用响应里的新快照整体替换重新渲染。
+ * P2: 行操作（插 / 删 / 调序）也是**本地先行**的：直接发 Univer 命令、进撤销栈，
+ *     由行 mutation 对账更新本地行序（行身份的唯一台账，见 lib/preview/localRows.js
+ *     与 lib/univer/rowCommands.js），保存时按行提交，不再即时写库。
  *
  * 编辑拦截跑在 Univer facade 事件上（@univerjs/core/lib/types/facade/f-event.d.ts）：
  *   - BeforeCommandExecute（:216-227）→ 置 event.cancel = true（:221）即可取消命令
@@ -33,13 +36,20 @@ import { useEffect, useRef, useState } from 'react';
 import { Spin, Alert, Button, Space, Typography, message } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import { createUniverInstance, disposeUniver } from '../lib/univer/setup';
-import { clearUndoRedo } from '../lib/univer/undo';
-import { getPreview, savePreview, rowOp } from '../lib/api/preview';
+import { clearUndoRedo, withSingleUndoStep } from '../lib/univer/undo';
+import { getPreview, savePreview } from '../lib/api/preview';
 import api from '../api';
 import PreviewRowToolbar from './PreviewRowToolbar';
 import QuotaPickerModal from './QuotaPickerModal';
 import WorkItemPickerModal from './WorkItemPickerModal';
-import { parseRowOpError, buildInsertPayload, QUOTA_SHEETS, rowEntryOf } from '../lib/preview/rowOps';
+import { QUOTA_SHEETS } from '../lib/preview/rowOps';
+import {
+  baselineRows, buildEditableLookup, isEditableByKey, nextNewRowKey, countRowOps,
+} from '../lib/preview/localRows';
+import {
+  insertLocalRow, deleteLocalRow, swapLocalRows, reconcileRowMutation, rowRangeOf,
+  ROW_MUTATION_IDS,
+} from '../lib/univer/rowCommands';
 
 const { Text } = Typography;
 
@@ -212,11 +222,40 @@ const BudgetWorkbook = ({ sessionId }) => {
    * 故重建后用它切回原来的表。
    */
   const activeSheetIdRef = useRef(null);
+  /**
+   * 当前 Univer facade（实例创建 effect 里挂上、卸载时置 null）。
+   *
+   * 行操作函数（本组件后半段）与对账监听都在 effect 外，只能经 ref 拿 facade；
+   * 不能读 `window.__univerAPI`（那是 DEV-only 的测试钩子，生产构建里不存在）。
+   */
+  const univerAPIRef = useRef(null);
+  /**
+   * 镜像 `lineKeys`：行 mutation 监听里要读**最新**行序，而它不能进实例创建 effect
+   * 的依赖（进去就变成"每次插行都重建 Univer 实例"）。同步见下方那个小 effect。
+   */
+  const lineKeysRef = useRef({});
+  /** 镜像 `editableLookup`（监听里按行 key 判某格是否可写） */
+  const editableLookupRef = useRef({});
+  /**
+   * 刚发起、等待对账的行操作（`rowCommands` 的 pendingOp）：对账时靠它认身份 ——
+   * 尤其"删掉的是哪个 key""插进去的新行用哪个 key"。无则 null。
+   */
+  const pendingRef = useRef(null);
+  /** 删除栈：表名 → `[{index, key}]`，撤销"删除行"时按 index 还原该行原身份（key） */
+  const removedRef = useRef(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [snapshot, setSnapshot] = useState(null);
   const [editable, setEditable] = useState(null);
   const [coordMap, setCoordMap] = useState(null);
+  /** 本地行序：表名 → 数组（下标 = 0 基网格行号，值 = 行 key 或 null） */
+  const [lineKeys, setLineKeys] = useState(() => ({}));
+  /**
+   * 每表「按行 key 查可编辑列」的台账。
+   * `editable[表名][行号]` 的行号是**加载那一刻**的行号，本地插行后会错位 ⇒ 加载 / 重建
+   * 快照时一次性翻译成"按 key 查"（翻译在 `localRows.buildEditableLookup`）。
+   */
+  const [editableLookup, setEditableLookup] = useState(() => ({}));
   /** 脏数据：key = `sheet!0基行:0基列` → { sheet, row(1 基), col(列字母), value(单元格值) } */
   const [dirty, setDirty] = useState(() => new Map());
   const [saving, setSaving] = useState(false);
@@ -231,13 +270,44 @@ const BudgetWorkbook = ({ sessionId }) => {
    * 且它是 id 不是表名，而 `coord_map` 按表名索引 ⇒ 必须用 `getActiveSheet().getSheetName()` 现读）。
    * 回调只当"选区可能变了"的信号。
    *
-   * 值由行操作条（PreviewRowToolbar）消费：它据此解析出操作行的 record_id。
+   * 值由行操作条（PreviewRowToolbar）与行操作函数消费：它们据此在**本地行序**里取
+   * 操作行的行 key（`lineKeys[表名][行号 - 1]`）—— 本地插行后"行号 ↔ record_id"的
+   * 对应关系会漂移，而"行号 ↔ 行 key"在网格里恒成立。
    */
   const [selection, setSelection] = useState({ sheetName: null, row: null });
   /** 表四主材的插入供货类型（默认甲供，spec §7.1） */
   const [supplyType, setSupplyType] = useState('甲供材料');
   /** 「添加」对话框是否打开（表三甲/三丙的定额检索；Task 6 会复用给集成细表） */
   const [pickerOpen, setPickerOpen] = useState(false);
+
+  // 事件监听（行 mutation 对账）读的是 ref：不能等下一次渲染，也不能进实例创建
+  // effect 的依赖（进去就变成"每次行操作都重建 Univer 实例"）。
+  useEffect(() => { lineKeysRef.current = lineKeys; }, [lineKeys]);
+  useEffect(() => { editableLookupRef.current = editableLookup; }, [editableLookup]);
+
+  /**
+   * 由 `coord_map` + `editable` 重建本地行序与「按行 key 判可编辑列」的台账。
+   *
+   * 三条路径共用：首次加载 / 服务端返回新快照（保存成功）/ 放弃修改。三者都是"换一份
+   * 快照"，而 `lineKeys` 记的是行身份、`editable` 与 `coord_map` 是**加载那一刻**的行号
+   * 索引 ⇒ 每次都要整份重建，不做增量合并（增量必然错位）。
+   */
+  const rebuildLocalModel = (nextCoord, nextEditable) => {
+    const keys = {};
+    const lookups = {};
+    for (const sheetName of Object.keys(nextCoord || {})) {
+      const arr = [];
+      for (const { row, key } of baselineRows(nextCoord, sheetName)) arr[row - 1] = key;
+      keys[sheetName] = arr;
+      lookups[sheetName] = buildEditableLookup(nextEditable, nextCoord, sheetName);
+    }
+    setLineKeys(keys);
+    setEditableLookup(lookups);
+    // 顺手同步 ref：同一 tick 内紧接着到达的行 mutation 也要读到新行序（不等渲染）
+    lineKeysRef.current = keys;
+    editableLookupRef.current = lookups;
+    removedRef.current = new Map();
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -251,6 +321,7 @@ const BudgetWorkbook = ({ sessionId }) => {
         setSnapshot(data.snapshot);
         setEditable(data.editable || {});
         setCoordMap(data.coord_map || {});
+        rebuildLocalModel(data.coord_map || {}, data.editable || {});
         setDirty(new Map());
       })
       .catch((e) => {
@@ -263,8 +334,23 @@ const BudgetWorkbook = ({ sessionId }) => {
     return () => { cancelled = true; };
   }, [sessionId]);
 
-  /** 有没有脏数据（离开拦截只关心这一位，不关心条数） */
-  const hasDirty = dirty.size > 0;
+  /**
+   * 行操作计数：把每张表的**当前本地行序**与该表基线行序比对得出（插入 / 删除 / 位移）。
+   *
+   * 位移按"两边都在的行之间的相对顺序变了几个"算（成对交换 = 2），而不是"插过又撤掉"
+   * 这类历史动作 —— 只有**最终状态**与基线不同才算脏（"插一行再撤销"因此回到不脏）。
+   */
+  const rowOpCount = { inserted: 0, deleted: 0, moved: 0 };
+  for (const [sheetName, arr] of Object.entries(lineKeys)) {
+    const base = coordMap?.[sheetName] ? baselineRows(coordMap, sheetName).map((r) => r.key) : [];
+    const c = countRowOps(arr.filter(Boolean), base);
+    rowOpCount.inserted += c.inserted;
+    rowOpCount.deleted += c.deleted;
+    rowOpCount.moved += c.moved;
+  }
+  const rowDirty = rowOpCount.inserted + rowOpCount.deleted + rowOpCount.moved > 0;
+  /** 有没有未保存的改动（格编辑或行操作）—— 离开拦截只关心这一位，不关心条数 */
+  const hasDirty = dirty.size > 0 || rowDirty;
 
   // 有脏数据时的离开确认。本应用用的是 <BrowserRouter>（src/App.jsx:29），不是 data router，
   // useBlocker 在非 data router 下会抛错，故用 beforeunload + history.pushState + popstate 拦截等价实现。
@@ -416,6 +502,7 @@ const BudgetWorkbook = ({ sessionId }) => {
         return undefined;
       }
       univerRef.current = univer;
+      univerAPIRef.current = univerAPI;
 
       // 切回重建前用户所在的表（快照里没有该表 id 时保持默认，不报错）。
       // 首次挂载时 ref 为空，此时把快照的默认活动表记下来。
@@ -497,7 +584,14 @@ const BudgetWorkbook = ({ sessionId }) => {
             event.cancel = true;
             return;
           }
-          const bad = cells.find((c) => !isEditable(editable, sheetName, c.row, c.col));
+          // 判据优先按**行 key**（行号在本地插行后会整体漂移，白名单是按加载时的行号索引的）；
+          // 还没有行 key（极早期命令 / 行序尚未初始化）时回退到按行号判。
+          const bad = cells.find((c) => {
+            const rowKey = lineKeysRef.current[sheetName]?.[c.row] ?? null;
+            return rowKey
+              ? !isEditableByKey(editableLookupRef.current[sheetName], rowKey, colLetter(c.col))
+              : !isEditable(editable, sheetName, c.row, c.col);
+          });
           if (!bad) return;
           event.cancel = true;
           message.warning(`「${sheetName}」第 ${bad.row + 1} 行 ${colLetter(bad.col)} 列是只读区域，不可编辑`);
@@ -508,7 +602,11 @@ const BudgetWorkbook = ({ sessionId }) => {
         const fSheet = univerAPI.getActiveWorkbook?.()?.getSheetByName?.(sheetName);
         const entries = [];
         for (const c of cells) {
-          if (!isEditable(editable, sheetName, c.row, c.col)) continue;
+          const rowKey = lineKeysRef.current[sheetName]?.[c.row] ?? null;
+          const writable = rowKey
+            ? isEditableByKey(editableLookupRef.current[sheetName], rowKey, colLetter(c.col))
+            : isEditable(editable, sheetName, c.row, c.col);
+          if (!writable) continue;
           let value = c.value;
           if (!c.hasValue) {
             const cellRange = fSheet?.getRange?.(c.row, c.col);
@@ -569,6 +667,65 @@ const BudgetWorkbook = ({ sessionId }) => {
         univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
           if (event?.id === CMD_SET_SELECTIONS) readSelectionDeferred();
         }),
+        /**
+         * 行 mutation 对账：**唯一**更新本地行序的地方。用户点按钮、Ctrl+Z/Ctrl+Y、
+         * 以及"保存后服务端重建"以外的所有行增删都走这一条路径。
+         *
+         * 为什么监听 mutation 而不是命令：撤销/重做**不派发** CommandExecuted 的**命令**
+         * 事件（上面 handler 的注释里有记录），但逆 mutation 会以 mutation id 出现在同一
+         * 事件流里 ⇒ 一条对账逻辑同时覆盖用户操作与撤销/重做，不需要两套代码。
+         *
+         * 撤销判据（源码 + 实测双证）：mutation 参数里的 `trigger` 是**发起它的命令 id**
+         * （`@univerjs/core` 的 `CommandService.syncExecuteCommand` 给 MUTATION 型命令注入
+         * `params.trigger = 执行栈上最近的那条 COMMAND`，core/lib/es/index.js:3755-3762）。
+         * 实测（Task 4 临时探针：删一行再撤销）事件序列：
+         *   {id: sheet.mutation.remove-rows, trigger: 'sheet.command.remove-row-by-range'} ← 我们发的删除
+         *   {id: sheet.mutation.insert-row,  trigger: 'univer.command.undo'}               ← 撤销插回这一行
+         * （同序列里 `sheet.command.*` 那类 COMMAND 事件的 trigger 是 null —— 注入只作用于
+         * MUTATION 型命令，所以只按行 mutation 的 id 过滤即可。）
+         * 取不到 trigger 时（更老的 Univer / 未覆盖路径）回落到"这条插入不是我们请求的"
+         * —— 只有撤销"删除"才会插入一条非请求行。
+         */
+        univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
+          const id = event?.id;
+          if (id !== ROW_MUTATION_IDS.INSERT && id !== ROW_MUTATION_IDS.REMOVE
+            && id !== ROW_MUTATION_IDS.MOVE) return;
+          const sheetName = sheetNameOf(event.params, univerAPI, editable, sheetIdToName);
+          if (!sheetName) return;
+
+          const range = rowRangeOf(event.params);
+          const pending = pendingRef.current;
+          const trigger = event.params?.trigger;
+          const undoDriven = trigger === 'univer.command.undo'
+            || (trigger === undefined && pending?.kind !== 'insert');
+          const arr = reconcileRowMutation({
+            mutationId: id,
+            params: event.params,
+            keys: lineKeysRef.current[sheetName] || [],
+            pendingOp: pending,
+            makeNewKey: nextNewRowKey,
+          });
+          pendingRef.current = null; // pendingOp 只对账一次，避免污染后续变更
+          if (!arr) return;
+          let keys = arr.keys;
+
+          if (id === ROW_MUTATION_IDS.INSERT && undoDriven) {
+            // 撤销一次"删除行"时 Univer 插回的是一行**空行**：把原行身份（key）还原回
+            // 该位置，否则这一行会被当成新增行（保存时它不在 baseline 里 ⇒ 服务端按
+            // "删除 + 新增"处理 ⇒ 数据完整性问题）。
+            // 同 index 有多条记录时取**最后**一条（删除栈按 LIFO 消费）；条目**不弹出**，
+            // 这样"删 → 撤销 → 重做 → 再撤销"仍是同一身份（重做会重新派发 remove）。
+            const stack = removedRef.current.get(sheetName) || [];
+            const hit = [...stack].reverse().find((x) => x.index === range?.startRow);
+            if (hit) {
+              keys = keys.slice();
+              keys[hit.index] = hit.key;
+            }
+          }
+
+          lineKeysRef.current = { ...lineKeysRef.current, [sheetName]: keys };
+          setLineKeys((prev) => ({ ...prev, [sheetName]: keys }));
+        }),
       ].filter(Boolean);
 
       // 初始状态也要有值，否则用户不改选区就点按钮时，操作条会以为自己没有选中行。
@@ -587,22 +744,27 @@ const BudgetWorkbook = ({ sessionId }) => {
       for (const d of disposables) d?.dispose?.();
       disposeUniver(univerRef.current);
       univerRef.current = null;
+      univerAPIRef.current = null;
     };
   }, [snapshot, editable, coordMap, renderKey]);
 
-  const dirtyCount = dirty.size;
+  /** 保存按钮上的计数：格改动 + 行操作（插 / 删 / 位移），见上面 rowOpCount */
+  const dirtyCount = dirty.size + rowOpCount.inserted + rowOpCount.deleted + rowOpCount.moved;
 
   /**
-   * 把服务端返回的新快照整体替换到本地状态（保存 / 行操作共用）。
+   * 把服务端返回的新快照整体替换到本地状态（保存成功后）。
    *
-   * ⚠️ 刻意**不含** `setSelection`：保存不会移动行 ⇒ "行号 ↔ record_id" 映射不变，
-   * 清空选区只会带来一帧无谓的禁用闪烁。行操作则必须清（见 handleRowOp 里的说明）。
+   * ⚠️ 刻意**不含** `setSelection`：保存不会移动行 ⇒ "行号 ↔ 行 key"映射不变，
+   * 清空选区只会带来一帧无谓的禁用闪烁。
    */
   const applyServerSnapshot = (data) => {
     setDirty(new Map());
     if (data.snapshot) setSnapshot(data.snapshot);
     setEditable(data.editable || {});
     setCoordMap(data.coord_map || {});
+    // 行序也要跟着换一份：服务端重建后的行号与 record_id 关系可能已变（行操作落库后），
+    // 旧的行序台账（含本地新行的 n: key）在这里全部作废。
+    rebuildLocalModel(data.coord_map || {}, data.editable || {});
   };
 
   const handleSave = async () => {
@@ -665,92 +827,148 @@ const BudgetWorkbook = ({ sessionId }) => {
   };
 
   /**
-   * 执行行操作：服务端整体重建 + 客户端整体替换（spec §12 D2）。
+   * 当前选中行在本地行序里的 0 基下标 + 行 key；拿不到（没选 / 选中表头 / 合计行 /
+   * 空白行）返回 null。
    *
-   * `sheet` 在这里统一补上：操作条只发 `{op, record_id, direction}`（它不该知道表名），
-   * 而 `PreviewRowRequest.sheet` 是**必填**，漏了会直接 422；`payload` 自带 `sheet` 时不覆盖。
-   *
-   * 触发重建的是 snapshot/editable/coordMap 这三项的整体替换（setDirty/setSelection 不参与）：
-   * snapshot 换新对象会让下面那个依赖 [snapshot, editable, coordMap, renderKey] 的 effect
-   * 重新跑一遍，从而重建 Univer 实例 —— 与「放弃修改」走的是同一条重建路径，
-   * 不需要额外递增 renderKey。
-   *
-   * @returns {Promise<boolean>} 是否真的执行成功（被拦截或失败都是 false）——对话框路径据此决定要不要关闭。
+   * 这是行操作唯一的"选中行"判据 —— **不再**查 `coord_map`：本地插行后行号会漂移，
+   * 按行号查 record_id 会取到相邻行（数据丢失级）。
    */
-  const handleRowOp = async (payload) => {
-    if (savingRef.current) return false;
-    if (hasDirty) {
-      // spec §12 D8：脏数据时**前端拦截，不自动保存**
-      message.warning('有未保存的修改，请先保存或放弃');
-      return false;
-    }
-    const body = { ...payload, sheet: payload.sheet || selection.sheetName };
-    savingRef.current = true;
-    setSaving(true);
-    try {
-      const data = await rowOp(sessionId, body);
-      applyServerSnapshot(data);
-      // 行操作后工作簿整体重建 ⇒ 旧的"选中行 ↔ record_id"对应关系已失效。
-      // 不置空的话，会出现"coordMap 已是新的、selection 还是旧的"的窗口 ——
-      // 那期间点删除会按新坐标表取到**相邻行的 record_id**（数据丢失级）。
-      setSelection({ sheetName: null, row: null });
-      message.success({ delete: '已删除', move: '已调整顺序', insert: '已插入' }[body.op] || '已完成');
-      return true;
-    } catch (e) {
-      console.error('[BudgetWorkbook] 行操作失败:', e);
-      message.error(parseRowOpError(e).text);
-      return false;
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
+  const selectedRowRef = () => {
+    const sheetName = selection.sheetName;
+    if (!sheetName || !Number.isInteger(selection.row)) return null;
+    const row0 = selection.row - 1;
+    const key = (lineKeys[sheetName] || [])[row0] || null;
+    return key ? { sheetName, row0, key } : null;
   };
 
-  /** 当前选中行的 record_id（锚点）；没有选中数据行时为 null */
-  const anchorIdOf = (sheetName, row) => (
-    rowEntryOf(coordMap, sheetName, Number.isInteger(row) ? row - 1 : null)?.record_id ?? null
-  );
+  /** 当前选中行的行 key（工具栏与行操作函数共用同一判据；null = 不是可操作行） */
+  const selectedKey = selectedRowRef()?.key || null;
+
+  /**
+   * 在**当前选中行之后**本地插一行（只发 Univer 命令，不写库、不发请求）。
+   *
+   * 行身份（key）不在这里登记进状态：`insertLocalRow` 把 `newKey` 作为 pendingOp 交给
+   * 对账，对账在 mutation 到达时注入 ⇒ 这里再登记一次就是双计（会多出空槽位）。
+   *
+   * 撤销语义：一次插入是「插空行」+「往新行写带出值」两条命令，必须收敛成**一条**撤销
+   * 记录（用户按一次 Ctrl+Z 就要整行消失）；收敛方式见 `withSingleUndoStep` 的 docstring
+   * （**不是** `withBatchedUndo`：批处理的追加顺序会把锚点下一行的内容写空）。
+   */
+  const insertAfterSelected = (valuesByCol) => {
+    const hit = selectedRowRef();
+    if (!hit || savingRef.current) return false;
+    const lookup = editableLookup[hit.sheetName] || { colsForNewRow: [] };
+    withSingleUndoStep(univerRef.current, univerAPIRef.current, () => insertLocalRow({
+      univerAPI: univerAPIRef.current,
+      sheetName: hit.sheetName,
+      afterRow0: hit.row0,
+      valuesByCol,
+      editableCols: lookup.colsForNewRow || [],
+      newKey: nextNewRowKey(),
+      onPending: (info) => { pendingRef.current = info; },
+    }));
+    return true;
+  };
+
+  /**
+   * 本地删除选中行。
+   *
+   * 删除栈在**这里**登记（而不是等对账到达）：撤销一次删除时 Univer 插回的是一行**空行**，
+   * 只有知道"这个位置原来是谁"，对账才能把原行身份还原回去 —— 否则这一行会被当成新增行，
+   * 保存时变成"新增 + 删除"（数据完整性问题）。
+   */
+  const handleDeleteRow = () => {
+    const hit = selectedRowRef();
+    if (!hit || savingRef.current) return;
+    const stack = removedRef.current.get(hit.sheetName) || [];
+    stack.push({ index: hit.row0, key: hit.key });
+    removedRef.current.set(hit.sheetName, stack);
+    deleteLocalRow({
+      univerAPI: univerAPIRef.current,
+      sheetName: hit.sheetName,
+      row0: hit.row0,
+      key: hit.key,
+      onPending: (info) => { pendingRef.current = info; },
+    });
+    // 行被删掉后整表上移一格，"行号 ↔ 行 key"立刻失效 ⇒ 清空选区
+    //（否则下一次操作会按旧行号取到相邻行的 key）。下一次 set-selections 会重新读出。
+    setSelection({ sheetName: null, row: null });
+  };
+
+  /**
+   * 本地上移 / 下移（交换相邻两行）。
+   *
+   * ⚠️ 这条路径**不经过**行 mutation 对账：交换的是**可编辑列的值**，行数不变、
+   * 行身份不动（实测 `moveRows` 是 no-op，见 rowCommands 的 T0-5 记录），所以
+   * `lineKeys` 直接在这里交换；两次写入由 `swapLocalRows` 内部合成一条撤销记录。
+   */
+  const handleMoveRow = (direction) => {
+    const hit = selectedRowRef();
+    if (!hit || savingRef.current) return;
+    const arr = lineKeys[hit.sheetName] || [];
+    const target = direction === 'up' ? hit.row0 - 1 : hit.row0 + 1;
+    if (!arr[target]) return;   // 越界 / 相邻行不存在：按钮本该是灰的
+    const lookup = editableLookup[hit.sheetName] || {};
+    swapLocalRows({
+      univer: univerRef.current,
+      univerAPI: univerAPIRef.current,
+      sheetName: hit.sheetName,
+      row0: direction === 'up' ? target : hit.row0,
+      editableCols: lookup.colsByKey?.get(hit.key) || lookup.colsForNewRow || [],
+    });
+    const lo = direction === 'up' ? target : hit.row0;   // 参与交换的两行 = lo / lo+1
+    setLineKeys((prev) => {
+      const a = (prev[hit.sheetName] || []).slice();
+      [a[lo], a[lo + 1]] = [a[lo + 1], a[lo]];
+      return { ...prev, [hit.sheetName]: a };
+    });
+    // 选中行跟着"被移动的那一行"走：下移后它在 lo+1，上移后它在 lo
+    const movedTo = hit.row0 === lo ? lo + 1 : lo;
+    setSelection({ sheetName: hit.sheetName, row: movedTo + 1 });
+  };
 
   /**
    * 「添加」入口：按活动表分流。
-   *   表三甲 / 表三丙        → 定额检索对话框（本 Task）
-   *   集成工作量细表          → 集成内容 + 属性对话框（Task 6）
-   *   表四主材 / 表四设备     → 直接提交（无检索；主材取供货类型，设备继承锚点大类）
+   *   表三甲 / 表三丙        → 定额检索对话框
+   *   集成工作量细表          → 集成内容 + 属性对话框
+   *   表四主材 / 表四设备     → 直接本地插行（主材带上当前供货类型；设备大类由服务端推断）
    */
   const handleAdd = () => {
-    if (hasDirty) {
-      message.warning('有未保存的修改，请先保存或放弃');
-      return;
-    }
     const sheet = selection.sheetName;
     if (QUOTA_SHEETS.includes(sheet) || sheet === '集成工作量细表') {
       setPickerOpen(true);
       return;
     }
-    const anchorId = anchorIdOf(sheet, selection.row);
-    if (sheet === '表四主材') {
-      handleRowOp(buildInsertPayload('表四主材', anchorId, { supply_type: supplyType }));
-      return;
-    }
-    if (sheet === '表四设备') {
-      handleRowOp(buildInsertPayload('表四设备', anchorId));
-    }
+    if (sheet === '表四主材') insertAfterSelected({ J: supplyType });
+    else if (sheet === '表四设备') insertAfterSelected({});
   };
 
-  /** 对话框里选定后的提交（新行插在**打开对话框时**选中的那一行之后）。
-   *  ⚠️ 只有真的成功才关对话框 —— handleRowOp 返回 false（被拦截/失败）时保持打开，
-   *  让用户看到错误提示并重试，而不是"弹窗关了、库里没变、像自己取消了"。
-   *  依赖 Modal 的遮罩与焦点圈禁：对话框打开期间用户改不了网格选区，
-   *  故"确定那一刻"的 selection 与"打开那一刻"必然一致。 */
-  const handlePickQuota = async (extra) => {
+  /**
+   * 对话框里选定后本地插一行（插在**打开对话框时**选中的那一行之后）。
+   *
+   * 只写"前端确实知道"的列：定额编号（服务端按它带出定额名 / 单位 / 工日，spec §12 D4）、
+   * 集成内容 + 属性（服务端按它解析单位工日）。
+   *
+   * ⚠️ **不要**顺手写单位 / 工日 / 数量：保存契约里 `cells` 的优先级**高于**服务端解析值
+   *（`preview_helpers.build_sheet_rows`："解析结果先写、cells 后覆盖"）⇒ 前端写一份自己猜的
+   * 单位与工日，保存时就会把服务端带出的真值盖掉。
+   *
+   * 依赖 Modal 的遮罩与焦点圈禁：对话框打开期间用户改不了网格选区，
+   * 故"确定那一刻"的 selection 与"打开那一刻"必然一致。
+   */
+  const handlePickQuota = (extra) => {
     const sheet = selection.sheetName;
-    const anchorId = anchorIdOf(sheet, selection.row);
-    const ok = await handleRowOp(buildInsertPayload(sheet, anchorId, extra));
-    if (ok) setPickerOpen(false);
+    if (QUOTA_SHEETS.includes(sheet)) insertAfterSelected({ B: extra.quota_no });
+    else if (sheet === '集成工作量细表') {
+      insertAfterSelected({ D: extra.work_item, E: extra.attr || '' });
+    }
+    setPickerOpen(false);
   };
 
   const handleDiscard = () => {
     setDirty(new Map());
+    // 行序也要回到当前快照的基线（本地新行 / 删行 / 调序全部作废）
+    rebuildLocalModel(coordMap || {}, editable || {});
     setRenderKey((k) => k + 1);
   };
 
@@ -784,12 +1002,13 @@ const BudgetWorkbook = ({ sessionId }) => {
         <PreviewRowToolbar
           sheetName={selection.sheetName}
           selectedRow={selection.row}
-          coordMap={coordMap}
-          dirtyCount={dirtyCount}
+          selectedKey={selectedKey}
+          lineKeys={lineKeys}
           saving={saving}
           supplyType={supplyType}
           onSupplyTypeChange={setSupplyType}
-          onOp={handleRowOp}
+          onDelete={handleDeleteRow}
+          onMove={handleMoveRow}
           onAdd={handleAdd}
         />
         {QUOTA_SHEETS.includes(selection.sheetName) && (
