@@ -33,6 +33,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Spin, Alert, Button, Space, Typography, message } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import { createUniverInstance, disposeUniver } from '../lib/univer/setup';
+import { clearUndoRedo } from '../lib/univer/undo';
 import { getPreview, savePreview, rowOp } from '../lib/api/preview';
 import api from '../api';
 import PreviewRowToolbar from './PreviewRowToolbar';
@@ -429,6 +430,10 @@ const BudgetWorkbook = ({ sessionId }) => {
       }
 
       applyReadOnlyHints(univerAPI, snapshot, editable, coordMap);
+
+      // 只读底纹是命令画的、会进撤销栈（实测每次重建 20 条）⇒ 画完清栈，
+      // 让静止状态下撤销键是灰的。必须在画完底纹之后、用户操作之前。
+      clearUndoRedo(univer, univerAPI);
 
       const sheetIdToName = new Map(
         Object.entries(snapshot.sheets || {}).map(([id, s]) => [id, s?.name])
