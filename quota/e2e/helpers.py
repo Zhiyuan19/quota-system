@@ -121,6 +121,42 @@ def wait_cell_value(page, sheet_name, a1, expected, timeout=30_000):
     )
 
 
+def grid_col_values(page, sheet_name, col0, r0, rows):
+    """读某表从 r0（0 基）起 rows 行的某列（0 基）—— 行序断言用它比业务键序列。"""
+    return page.evaluate(
+        "([name, c, r, n]) => window.__univerAPI.getActiveWorkbook().getSheetByName(name)"
+        ".getRange(r, c, n, 1).getValues().map((x) => x[0])",
+        [sheet_name, col0, r0, rows],
+    )
+
+
+def undo_once(page):
+    """点一次"撤销"（走 facade，与工具栏按钮同一条命令链）。返回是否真的撤销了。"""
+    return page.evaluate("async () => await window.__univerAPI.undo()")
+
+
+def undo_stack_depth(page, cap=100):
+    """撤销栈深度（销毁式：会把栈耗尽 —— 只在需要"清点"的用例里用）。"""
+    return page.evaluate(
+        """async (cap) => {
+          let n = 0;
+          while (n < cap) { if (!(await window.__univerAPI.undo())) break; n += 1; }
+          return n;
+        }""",
+        cap,
+    )
+
+
+def undo_button(page):
+    """工具栏撤销键。
+
+    ⚠️ 必须限定 `:visible`：实测同一时刻页面里有 **两个** 匹配
+    `[data-u-command="univer.command.undo"]` 的节点（另一个在 `.univer-invisible`
+    隐藏副本里），裸选择器会 `strict mode violation`。
+    """
+    return page.locator('[data-u-command="univer.command.undo"]:visible')
+
+
 def reason_text(page):
     """操作条右侧的禁用原因文案（PreviewRowToolbar 里的 data-testid）。"""
     return page.get_by_test_id("row-op-reason").inner_text().strip()

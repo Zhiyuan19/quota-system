@@ -124,14 +124,18 @@ export const prefillMaterialize = (baselineKeys, keys, dirtyByKey) => {
  *   - `d:<id>`  既有行 → `{record_id, cells}`（`cells` 只装改过的列）
  *   - `n:<seq>` 本地新行 → `{record_id: null, <解析键>, cells}`
  *   - `p:<row>` 预填显示行 → **没碰过就整个不进载荷**；碰过（见 `prefillMaterialize`）
- *     时整批以 `{record_id: null, cells}` 提交（服务端物化它们）
+ *     时整批以 `{record_id: null, <解析键>, cells}` 提交（服务端物化它们）——
+ *     解析键与本地新行同规矩：细表要 `work_item` / `attr`，否则服务端 400 `missing_work_item`。
+ *     `p:` 行的解析键由调用方按 `prefillMaterialize` 的结果一并交给 `parseKeysByKey`
+ *     （本函数只负责"物化批次里的 `p:` 行也要 spread 解析键"，不自己读网格）。
  *
  * @param {object} p
  * @param {string} p.sheetName
  * @param {string[]} p.baselineKeys  基线行 key
  * @param {string[]} p.keys          当前本地行序（网格顺序）
  * @param {Map<string, object>} p.dirtyByKey  key → {[列字母]: 值}
- * @param {object} p.parseKeysByKey  key → 新行解析键（表三甲/三丙 `{quota_no}`；细表 `{work_item, attr}`）
+ * @param {object} p.parseKeysByKey  key → 解析键（表三甲/三丙 `{quota_no}`；细表 `{work_item, attr}`）。
+ *   本地新行（`n:`）与**物化批次里的预填行（`p:`）**都从这里取；没给的 `p:` 行只提交 cells。
  * @returns {{baseline: number[], rows: object[]}}
  */
 export const buildSheetPayload = ({ baselineKeys, keys, dirtyByKey, parseKeysByKey }) => {
@@ -150,7 +154,9 @@ export const buildSheetPayload = ({ baselineKeys, keys, dirtyByKey, parseKeysByK
       // 预填行：没碰过就跳过（服务端 DB 里本就没有它）
       const touched = Object.keys(cells).length > 0;
       if (!materializePrefill && !touched) continue;
-      rows.push({ record_id: null, cells });
+      // 物化批次里的预填行与新行同形：带上解析键（细表没解析键会被服务端
+      // `missing_work_item` 拒掉）。没给解析键时不静默丢行，照发 cells。
+      rows.push({ record_id: null, ...(parseKeysByKey?.[key] || {}), cells });
       continue;
     }
     rows.push({ record_id: null, ...(parseKeysByKey?.[key] || {}), cells });
@@ -199,7 +205,7 @@ export const SAVE_ERR_TEXT = {
 
 /**
  * 解析保存失败响应 → 可直接展示的中文串。
- * 两种形态都要兼容（沿用 `rowOps.parseRowOpError` 的血泪教训）：
+ * 两种形态都要兼容（血泪教训：只认其中一种时，另一种会退化成 `[object Object]` 提示）：
  * HTTPException(400, detail={rejected:[…]}) 与 JSONResponse(400, {rejected:[…], detail:"…"})。
  */
 export const parseSaveError = (error) => {

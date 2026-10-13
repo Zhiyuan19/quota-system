@@ -21,6 +21,21 @@ import '@univerjs/preset-sheets-core/lib/index.css';
 let devExposedUniver = null;
 
 /**
+ * 最后一次创建的 facade（**生产可见**，不是测试钩子）。
+ *
+ * 用途：网格外的组件（如行操作条）要在渲染期现读某些单元格的值（表四主材的供货类型列、
+ * 表四设备的分类编号列），而把 facade 经 React **ref** 传下去会在渲染期访问 `.current`
+ * —— 既被 `react-hooks/refs` 判错，首屏那一次拿到的还是 `undefined`。
+ * 这里用一个模块级指针，与 `disposeUniver` 同进同出；本页同一时刻只有一个实例。
+ */
+let lastUniverAPI = null;
+/** 与 `lastUniverAPI` 成对的实例引用：dispose 时按**实例身份**判断该不该清指针 */
+let lastUniver = null;
+
+/** 取当前页面的 facade（没有实例时返回 null，调用方必须容忍） */
+export const getUniverApi = () => lastUniverAPI;
+
+/**
  * 在给定容器上创建 Univer 实例。
  *
  * 注意：本函数只复刻本项目用到的行为，并非与上游 createUniver 完全等价。
@@ -86,6 +101,8 @@ export function createUniverInstance(container, snapshotUniverData) {
 
   const univerAPI = FUniver.newAPI(univer);
   univerAPI.createWorkbook(snapshotUniverData);
+  lastUniverAPI = univerAPI;
+  lastUniver = univer;
 
   // 仅供自动化测试（quota/e2e）读取 facade：读当前选区、读某格的值。DEV-only ——
   // 生产构建把 import.meta.env.DEV 静态替换为 false，整块被消除（spec §8.3 / D11）。
@@ -100,12 +117,18 @@ export function createUniverInstance(container, snapshotUniverData) {
 
 /** 销毁实例，释放 canvas 与事件监听 */
 export function disposeUniver(univer) {
+  // 判身份用实例：晚到的 dispose 不能把**新**实例的指针清掉（与 DEV 面同一套理由）
+  const wasCurrent = devExposedUniver === univer;
   if (univer && typeof univer.dispose === 'function') {
     univer.dispose();
   }
+  if (lastUniver === univer) {
+    lastUniverAPI = null;
+    lastUniver = null;
+  }
   // DEV 观测面：按**实例**判身份，不是比全局指针 —— 指针变量与实例变量永远同进同出，
   // 那样的判据等价于 Boolean(window.__univerAPI)，晚到的 dispose 会误删新实例的指针。
-  if (import.meta.env.DEV && devExposedUniver === univer) {
+  if (import.meta.env.DEV && wasCurrent) {
     delete window.__univerAPI;
     devExposedUniver = null;
   }

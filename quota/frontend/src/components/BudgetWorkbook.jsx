@@ -45,7 +45,8 @@ import WorkItemPickerModal from './WorkItemPickerModal';
 import { QUOTA_SHEETS } from '../lib/preview/rowOps';
 import {
   baselineRows, buildEditableLookup, isEditableByKey, nextNewRowKey, countRowOps,
-  buildSheetPayload, sheetNeedsSubmit, parseSaveError, isNewRowKey,
+  buildSheetPayload, sheetNeedsSubmit, parseSaveError, isNewRowKey, isPrefillKey,
+  prefillMaterialize,
 } from '../lib/preview/localRows';
 import {
   insertLocalRow, deleteLocalRow, swapLocalRows, reconcileRowMutation, rowRangeOf,
@@ -244,6 +245,13 @@ const BudgetWorkbook = ({ sessionId }) => {
   const pendingRef = useRef(null);
   /** 删除栈：表名 → `[{index, key}]`，撤销"删除行"时按 index 还原该行原身份（key） */
   const removedRef = useRef(new Map());
+  /**
+   * 调序"补丁组"：每次上移/下移写入的 12 个脏数据 map 键归为一组，
+   * 只用于**计数**（一次调序显示成 1 处，而不是 12 处字段改动）。
+   * 用 state 而不是 ref：计数发生在渲染期，读 ref 会被 `react-hooks/refs` 拦下。
+   * 换快照/放弃修改时清空；组里格子被撤销清掉后自然不再计数（见 `dirtyCount`）。
+   */
+  const [swapGroups, setSwapGroups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [snapshot, setSnapshot] = useState(null);
@@ -294,6 +302,7 @@ const BudgetWorkbook = ({ sessionId }) => {
    * 索引 ⇒ 每次都要整份重建，不做增量合并（增量必然错位）。
    */
   const rebuildLocalModel = (nextCoord, nextEditable) => {
+    setSwapGroups([]);   // 换快照 ⇒ 旧的调序补丁组全部失效
     const keys = {};
     const lookups = {};
     for (const sheetName of Object.keys(nextCoord || {})) {
@@ -789,8 +798,23 @@ const BudgetWorkbook = ({ sessionId }) => {
   /**
    * 保存按钮上的计数：格改动 + 行操作（插 / 删 / 位移），见上面 rowOpCount。
    * 格改动只数**还活着的**（孤儿条目不算，理由见 `liveDirty`）。
+   *
+   * ⚠️ 调序留下的那 12 格里，**仍活着**的那些按"1 处调序"计（`swapGroupsRef`）：它们
+   * 是同一动作的实现细节，逐格计数会让"改一格 + 挪一行"显示成（13）。载荷不受影响 ——
+   * 这些格该发还是要发（见 `handleMoveRow` 的说明）。
+   * 一次调序被撤销后，它的格子会被采集器按"写回原值"清掉 ⇒ 这一组自然不再计数。
    */
-  const dirtyCount = liveDirty.size + rowOpCount.inserted + rowOpCount.deleted + rowOpCount.moved;
+  const swapAliveKeys = new Set();
+  let swapOpCount = 0;
+  for (const g of swapGroups) {
+    const alive = g.keys.filter((k) => liveDirty.has(k));
+    if (!alive.length) continue;
+    swapOpCount += 1;
+    alive.forEach((k) => swapAliveKeys.add(k));
+  }
+  const cellChangeCount = liveDirty.size - swapAliveKeys.size;
+  const dirtyCount = cellChangeCount + swapOpCount
+    + rowOpCount.inserted + rowOpCount.deleted + rowOpCount.moved;
 
   /**
    * 把服务端返回的新快照整体替换到本地状态（保存成功后）。
@@ -809,19 +833,32 @@ const BudgetWorkbook = ({ sessionId }) => {
   };
 
   /**
-   * 新行的解析键 —— **保存那一刻从网格现读**，而不是插入时记下来：
+   * 新行 / 预填行的解析键 —— **保存那一刻从网格现读**，而不是插入时记下来：
    * 用户在插入之后可能改过定额编号 / 集成内容，记的那份会过期。
    * 列位约定（与生成器一致）：表三甲/表三丙 定额编号 = B 列；细表 工作内容 = D、属性 = E。
    *
+   * 本地新行（`n:`）恒要解析键；**预填显示行（`p:`）只在整批物化时**才要 ——
+   * 服务端对细表提交的新行强制要 `work_item`（否则 400 `missing_work_item`），
+   * 而 `buildSheetPayload` 会把物化批次里的 `p:` 行一并当作新行提交，所以这里必须
+   * 同样补上它们的解析键，否则"碰一下整批物化"走不通。
+   *
+   * 🔴 网格里 D 列为空（没选集成内容）的预填行**照发**：不在这里静默丢行 ——
+   * 服务端会用 `missing_work_item` 明确拒掉，用户在网格里补上就能重存。
+   * 主材 / 设备没有解析键（服务端对这两张表的新行不做解析）。
+   *
+   * @param {string} sheetName
+   * @param {string[]} keys 该表当前行序（已滤掉空槽）
+   * @param {boolean} materializePrefill 该表预填行是否整批物化（`prefillMaterialize` 的结果）
    * @returns {object} 行 key → 服务端要的解析键（表三甲/三丙 `{quota_no}`；细表 `{work_item, attr}`）
    */
-  const parseKeysOf = (sheetName, keys) => {
+  const parseKeysOf = (sheetName, keys, materializePrefill) => {
     const ws = univerAPIRef.current?.getActiveWorkbook?.()?.getSheetByName?.(sheetName);
     const out = {};
     if (!ws) return out;
     const arr = lineKeys[sheetName] || [];
     keys.forEach((key) => {
-      if (!isNewRowKey(key)) return;
+      const wantsKey = isNewRowKey(key) || (materializePrefill && isPrefillKey(key));
+      if (!wantsKey) return;
       const row0 = arr.indexOf(key);
       if (row0 < 0) return;
       // getRange(row, col, numRows, numCols) 的多参签名是"数量"语义（helpers.activate_row 的注释里有 T0 实测）
@@ -864,7 +901,8 @@ const BudgetWorkbook = ({ sessionId }) => {
         baselineKeys: base,
         keys,
         dirtyByKey,
-        parseKeysByKey: parseKeysOf(sheetName, keys),
+        // 预填行整批物化时也要给它们解析键（见 parseKeysOf 的 docstring）
+        parseKeysByKey: parseKeysOf(sheetName, keys, prefillMaterialize(base, keys, dirtyByKey)),
       });
     }
     if (!Object.keys(sheets).length) return;
@@ -1002,20 +1040,42 @@ const BudgetWorkbook = ({ sessionId }) => {
     const target = direction === 'up' ? hit.row0 - 1 : hit.row0 + 1;
     if (!arr[target]) return;   // 越界 / 相邻行不存在：按钮本该是灰的
     const lookup = editableLookup[hit.sheetName] || {};
+    const lo = direction === 'up' ? target : hit.row0;   // 参与交换的两行 = lo / lo+1
+    const cols = lookup.colsByKey?.get(hit.key) || lookup.colsForNewRow || [];
+
+    /**
+     * 调序**只表达一次**：交换两行的可编辑列值，**不动行序**（`lineKeys` 不变）。
+     *
+     * 为什么不动行序（曾经动过、是错的）：行序变更与服务端按提交顺序重排 record 是同一件事；
+     * 若既换值又换序，Ctrl+Z 只会回滚"换值"这一半（值写入有逆命令，行序变更没有逆 mutation），
+     * 于是撤销后行号与身份错位 —— 脏数据会按**位置**把用户的编辑记到**相邻行**的头上，
+     * 保存时写错行（实测到过：改一格 + 下移 + 撤销 ⇒ 计数回到 12 且归属错乱）。
+     * 只换值则与网格所见完全一致（序号列 A 本就不该动），撤销/重做天然自洽。
+     *
+     * 代价：一次交换会写入 12 格（2 行 × 6 个可编辑列），脏数据采集器如实记 12 笔 ——
+     * 计数上把它们归成"1 处调序"（见 `swapGroupsRef` 的用法），但**载荷里照发这 12 格**：
+     * 它们就是"这次调序"在保存契约里的真实表达。
+     */
     swapLocalRows({
       univer: univerRef.current,
       univerAPI: univerAPIRef.current,
       sheetName: hit.sheetName,
-      row0: direction === 'up' ? target : hit.row0,
-      editableCols: lookup.colsByKey?.get(hit.key) || lookup.colsForNewRow || [],
+      row0: lo,
+      editableCols: cols,
     });
-    const lo = direction === 'up' ? target : hit.row0;   // 参与交换的两行 = lo / lo+1
-    setLineKeys((prev) => {
-      const a = (prev[hit.sheetName] || []).slice();
-      [a[lo], a[lo + 1]] = [a[lo + 1], a[lo]];
-      return { ...prev, [hit.sheetName]: a };
-    });
-    // 选中行跟着"被移动的那一行"走：下移后它在 lo+1，上移后它在 lo
+
+    // 记下这次交换写入的 12 个 map 键（`sheet!行key:列`）—— 计数时把它们算作"1 处调序"，
+    // 而不是 12 处字段改动；载荷不受影响（这些条目该发还是要发）。
+    const colsIdx = cols.map((c) => colIndexOf(c));
+    const group = [];
+    for (const row of [lo, lo + 1]) {
+      const rowKey = arr[row];
+      if (!rowKey) continue;
+      for (const col of colsIdx) group.push(`${hit.sheetName}!${rowKey}:${col}`);
+    }
+    setSwapGroups((prev) => [...prev, { sheetName: hit.sheetName, keys: group }]);
+
+    // 选中行跟着"被移动的那一行"走（下移后它在 lo+1，上移后它在 lo）
     const movedTo = hit.row0 === lo ? lo + 1 : lo;
     setSelection({ sheetName: hit.sheetName, row: movedTo + 1 });
   };

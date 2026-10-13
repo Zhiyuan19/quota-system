@@ -8,7 +8,7 @@
  * ⚠️ 本组件**不预解析单位工日**：解析由服务端在 insert 时用它自己的 resolve 实现完成
  * （spec §12 D4 的直接后果 —— "属性系数"语义只应有一处定义，前端再写一套必然漂移）。
  * 解析不出或**多命中需要消歧**时，后端返回 400 `workload_unresolved` 且透传成因，
- * 由 parseRowOpError 映射成可读文案。
+ * 由 `parseSaveError` 映射成可读文案。
  */
 import { useEffect, useState } from 'react';
 import { Modal, Select, Typography, message } from 'antd';

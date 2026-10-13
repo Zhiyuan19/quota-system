@@ -177,11 +177,11 @@ def test_prefill_rows_are_materialized_only_when_touched(workbook, api):
     生成器不会派生"预填显示行"（`record_id` 为 null 的行）。要真跑起来，需要一个
     细表 DB 为 0 行的 session。
 
-    ⚠️ 已知缺口（Task 5 实测，API 直接验证过）：当前 `localRows.buildSheetPayload`
-    给物化行只发 `{record_id: null, cells}`，而服务端对细表的新行要求解析键
-    `work_item`（`preview_commit.RESOLVE_KEYS`），缺失即 400 `missing_work_item`
-    ⇒ 本用例真跑起来时第二段会失败。修法（让前端从网格读 D/E 一起发、或服务端放宽）
-    超出 Task 5 的范围，未擅自改：见汇报里的"与计划不符之处"。
+    物化行要带解析键：服务端对细表新行强制要 `work_item`（`preview_commit.RESOLVE_KEYS`），
+    缺失即 400 `missing_work_item`。Task 5 实测到这一缺口（当时只发 `{record_id: null, cells}`），
+    已修：`BudgetWorkbook.parseKeysOf` 在 `prefillMaterialize` 为真时也给 `p:` 行从网格
+    D/E 列读 `work_item`/`attr`，D 列为空的预填行**照发**（服务端用 `missing_work_item`
+    明确拒掉，用户在网格里补上即可），不静默丢行。
     """
     band = dict(preview(api)["coord_map"].get(WORKLOAD) or {})
     if not band:
@@ -214,3 +214,35 @@ def test_prefill_rows_are_materialized_only_when_touched(workbook, api):
     save.click()
     workbook.wait_for_timeout(8000)
     assert db_row_count(api, WORKLOAD) == len(band), "碰过之后应整批物化"
+
+
+def test_local_move_round_trips_through_save(workbook, api):
+    """调序的语义：**交换两行的值、不动行序**（record_id 位置不变），保存后与网格一致。
+
+    为什么这样断言：调序若同时改行序与改值，就等于把同一件事表达两次 ——
+    服务端按提交顺序重排 record 之后结果会与网格相反（Ctrl+Z 只回滚值那一半，
+    行序留在错位状态，脏数据会按位置把编辑记到相邻行头上）。所以这里钉住两条：
+      ① 保存后网格的 B 列序列 == 调序那一刻的序列（值换了、位置没换）
+      ② 这两行的 record_id 位置**不变**（顺序没动，动的是列值）
+    """
+    before, rows = _rows_of(api, SHEET)
+    row = rows[1]
+    ids_before = [before["coord_map"][SHEET][str(r)]["record_id"] for r in (row, row + 1)]
+
+    activate_row(workbook, SHEET, row)
+    seq_before = grid_quota_nos(workbook, SHEET, before["coord_map"])
+    k = row - rows[0]                      # 该行在业务键序列里的下标
+    workbook.get_by_role("button", name="下移").click()
+    workbook.wait_for_timeout(1000)
+    swapped = grid_quota_nos(workbook, SHEET, before["coord_map"])
+    assert swapped == seq_before[:k] + [seq_before[k + 1], seq_before[k]] + seq_before[k + 2:], \
+        "下移必须把相邻两行的 B 列值互换，其余行一字不动"
+
+    workbook.get_by_role("button", name=SAVE_BTN).click()
+    workbook.wait_for_timeout(8000)
+
+    after = preview(api)
+    ids_after = [after["coord_map"][SHEET][str(r)]["record_id"] for r in (row, row + 1)]
+    assert ids_after == ids_before, "调序不得改变这两行的 record_id 位置（只换值、不换序）"
+    assert grid_quota_nos(workbook, SHEET, after["coord_map"]) == swapped, \
+        "保存后网格必须与调序那一刻一致（值跟身份走，没有双重交换）"
