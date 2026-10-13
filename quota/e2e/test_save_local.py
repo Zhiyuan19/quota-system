@@ -96,6 +96,12 @@ def grid_cell(page, sheet, a1):
         ".getRange(ref).getValue()", [sheet, a1])
 
 
+def grid_cell_formula(page, sheet, a1):
+    return page.evaluate(
+        "([name, ref]) => window.__univerAPI.getActiveWorkbook().getSheetByName(name)"
+        ".getRange(ref).getFormula()", [sheet, a1])
+
+
 def test_new_quota_row_shows_name_unit_days_immediately(workbook, api):
     """🔴 用户报障：本地插入的定额行必须**当场**带出名称 / 单位 / 技工 / 普工。
 
@@ -126,6 +132,34 @@ def test_new_quota_row_shows_name_unit_days_immediately(workbook, api):
                - float(truth["skilled_days"] or 0)) < 1e-6, "技工工日必须当场带出"
     assert abs(float(grid_cell(workbook, SHEET, f"G{new_row}") or 0)
                - float(truth["unskilled_days"] or 0)) < 1e-6, "普工工日必须当场带出"
+
+    # 只读列也要预填（用户报障 3：「序号合计都要预填」）：
+    #   ① 序号（A）：锚点序号 + 1；
+    #   ② 合计列（H = F×E、I = G×E）：Univer 插行**只继承样式、不复制公式**（T0-1 实测）
+    #      ⇒ 必须从锚点行复刻公式并把行号平移到新行，否则新行没有 0.00；
+    #   ③ 小计/总计的 SUM 区间要覆盖到新行。
+    assert int(grid_cell(workbook, SHEET, f"A{new_row}")) \
+        == int(grid_cell(workbook, SHEET, f"A{anchor}")) + 1, "序号必须预填（锚点 +1）"
+    assert grid_cell_formula(workbook, SHEET, f"H{new_row}") == f"=F{new_row}*E{new_row}", \
+        "合计列 H 必须复刻锚点行公式（行号平移到新行）"
+    assert grid_cell_formula(workbook, SHEET, f"I{new_row}") == f"=G{new_row}*E{new_row}"
+    sub = workbook.evaluate(
+        """([name, fromRow]) => {
+          const ws = window.__univerAPI.getActiveWorkbook().getSheetByName(name);
+          for (let r = fromRow - 1; r < fromRow + 30; r += 1) {
+            const b = ws.getRange(r, 1, 1, 1).getValue();
+            const c = ws.getRange(r, 2, 1, 1).getValue();
+            if (String(b || '').includes('小计') || String(c || '').includes('小计')) {
+              return { row: r + 1, formula: ws.getRange(r, 8, 1, 1).getFormula() };
+            }
+          }
+          return { row: null, formula: null };
+        }""", [SHEET, new_row])
+    # 区间必须**包含**新行：`=SUM(I8:I28)` 且新行 = 11 ⇒ 8 ≤ 11 ≤ 28。
+    #（⚠️ 别断言"区间终点 = 新行"：新行插在中部，区间终点是数据带最后一行（也跟着下移了一行）。）
+    m = re.fullmatch(r"=SUM\(I(\d+):I(\d+)\)", (sub["formula"] or "").upper().replace(" ", ""))
+    assert m and int(m.group(1)) <= new_row <= int(m.group(2)), \
+        f"小计区间必须覆盖新行（小计行={sub['row']}、公式={sub['formula']!r}、新行={new_row}）"
 
     # 带出值（名称 / 单位 / 数量 / 工日）只用于显示，**不计入**计数：
     # 计数 = 新增 1 行 + 1 笔真实写入（定额编号 B，它是解析键，必须提交）。

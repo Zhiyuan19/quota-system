@@ -200,6 +200,67 @@ export const DISPLAY_ONLY_COLS = {
   集成工作量细表: ['F', 'G', 'H'],
 };
 
+/**
+ * 公式里的**相对行引用**整体平移（Excel「复制到下一行」的语义）。
+ *
+ * 用途：本地插行时把锚点行公式列（如合计 `=F9*E9`）复刻到新行 —— Univer 的
+ * `insertRowAfter` **只继承样式、不复制公式**（T0-1 实测：插行后全表公式条数不变），
+ * 所以新行的合计列是空的，用户看到"别的行都有 0.00，就它没有"。
+ *
+ * 规则：只平移「列字母 + 行号」形态的**相对**引用；`$` 锁定的行、双引号内的文本、
+ * 以及 `ROW()-10` 这类裸数字一律不动（后者没有列字母前缀，天然跳过）。
+ * `=ROW()` 系（细表序号列 `="2."&ROW()-10`）靠自身语义自适应 ⇒ 原样复刻即正确。
+ */
+export const shiftFormulaRows = (formula, delta) => {
+  if (typeof formula !== 'string' || !formula.startsWith('=') || !delta) return formula;
+  let out = '';
+  let inStr = false;
+  for (let i = 0; i < formula.length; i += 1) {
+    const ch = formula[i];
+    if (ch === '"') { inStr = !inStr; out += ch; continue; }
+    if (inStr) { out += ch; continue; }
+    const rest = formula.slice(i);
+    const m = /^([A-Za-z]{1,3})(\$?)(\d+)/.exec(rest);
+    const prev = i > 0 ? formula[i - 1] : '';
+    if (m && !/[A-Za-z0-9_$.]/.test(prev)) {
+      const [, col, dollar, rowStr] = m;
+      out += dollar ? col + dollar + rowStr : col + String(Number(rowStr) + delta);
+      i += m[0].length - 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+};
+
+/**
+ * 序号列的"下一个值"：纯数字 → +1；点分编号（表四设备的 `2.3.5`）→ 末段 +1；
+ * 其它（文本等）→ `null` 表示**不猜、不写**。
+ *
+ * ⚠️ 这只是**本地显示**用的近似：服务端保存后按位置/大类重新编号（那是唯一真值）。
+ * 插在中间时，本行取"锚点 +1"、它下面那些行的序号暂时重复，保存后会被服务端改正。
+ */
+export const nextSerialValue = (prev) => {
+  if (typeof prev === 'number' && Number.isFinite(prev)) return prev + 1;
+  const s = String(prev ?? '').trim();
+  if (!s) return null;
+  if (/^\d+$/.test(s)) return Number(s) + 1;
+  const dotted = /^(.*\.)(\d+)$/.exec(s);
+  if (dotted) return `${dotted[1]}${Number(dotted[2]) + 1}`;
+  return null;
+};
+
+/** 列号（0 基）→ 列字母（A/B/…/AA）：与服务端/`BudgetWorkbook` 同一套写法 */
+export const colLetterOf = (col) => {
+  let s = '';
+  let n = col;
+  while (n >= 0) {
+    s = String.fromCharCode(65 + (n % 26)) + s;
+    n = Math.floor(n / 26) - 1;
+  }
+  return s;
+};
+
 /** 带出值是否**未被用户改动**（数值容差比较：网格里的值可能是格式化串） */
 export const sameCellValue = (a, b) => {
   if (a === b) return true;

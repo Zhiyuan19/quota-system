@@ -13,6 +13,7 @@
  *    BudgetWorkbook 的 BeforeCommandExecute 拦掉 ⇒ 所有写入都按 key 过滤白名单列。
  */
 import { withBatchedUndo } from './undo';
+import { colLetterOf, nextSerialValue, shiftFormulaRows } from '../preview/localRows';
 
 /**
  * 行 mutation 的三个 id（@univerjs/sheets，实测见本 Task Step 1 的探针输出）。
@@ -37,6 +38,56 @@ const sheetOf = (univerAPI, sheetName) => (
 );
 
 /**
+ * 把锚点行的「只读但需要预填」的内容复刻到新行 —— 公式列与序号列。
+ *
+ * 为什么需要它（实测）：`insertRowAfter` **只继承样式，不复制公式**（T0-1 实测：插行后
+ * 全表公式条数不变）⇒ 新行的合计列（表三甲 `=F9*E9` / `=G9*E9`，表四主材 `=E10*F10` …）
+ * 是空的，用户看到"别的行都有 0.00，就这一行没有"；序号列（A）同样是空的。
+ *
+ * 复刻规则（**不猜**）：
+ *   - 锚点行该列有**公式** → 复制并把相对行引用平移到新行（`=F9*E9` → `=F10*E10`）；
+ *     `=ROW()` 系（细表序号 `="2."&ROW()-10`）原样复刻即自适应。
+ *   - 锚点行该列是**数字/点分编号**（序号、表四设备的 `2.3.5`）→ 取"下一个值"。
+ *   - 其它非空值（文本等）→ **不复制**（避免把上一行的数据抄成重复值）。
+ *   - `skipCols`（本次已显式写入的带出值列）不参与，免得被覆盖。
+ *
+ * ⚠️ 这些列在网格里是**只读**（灰底），正常用户写不进去；本次写入靠调用方在
+ * `BudgetWorkbook` 里开的"内部写入"窗口放行（见那边的 `internalWriteRef`）。
+ */
+export const fillNewRowFromAnchor = ({
+  univerAPI, sheetName, afterRow0, skipCols = [],
+}) => {
+  const ws = sheetOf(univerAPI, sheetName);
+  if (!ws) return { formulas: 0, serials: 0 };
+  const maxCols = ws.getMaxColumns?.() ?? 0;
+  const skip = new Set(skipCols);
+  // 先读锚点行（只取 v/f 基本值，别留活对象）
+  const anchor = [];
+  for (let c = 0; c < maxCols; c += 1) {
+    const cell = ws.getRange(afterRow0, c, 1, 1).getCellData() || {};
+    anchor.push({ v: cell.v, f: cell.f });
+  }
+  const newRow = afterRow0 + 2;   // 1 基：afterRow0（0 基）之下
+  let formulas = 0;
+  let serials = 0;
+  anchor.forEach((cell, c) => {
+    const letter = colLetterOf(c);
+    if (skip.has(letter)) return;
+    if (cell.f) {
+      ws.getRange(`${letter}${newRow}`).setFormula(shiftFormulaRows(cell.f, 1));
+      formulas += 1;
+      return;
+    }
+    if (cell.v === undefined || cell.v === null || cell.v === '') return;
+    const next = nextSerialValue(cell.v);
+    if (next === null) return;      // 文本类只读值不复制（不猜）
+    ws.getRange(`${letter}${newRow}`).setValue(next);
+    serials += 1;
+  });
+  return { formulas, serials };
+};
+
+/**
  * 本地插入一行（发命令；**不**更新 React 状态 —— 状态由对账更新）。
  *
  * @param {object} p
@@ -44,7 +95,7 @@ const sheetOf = (univerAPI, sheetName) => (
  * @param {string} p.sheetName
  * @param {number} p.afterRow0       锚点行的 0 基行号（插入到它之后）
  * @param {object} p.valuesByCol     列字母 → 值（定额带出值；只写白名单列）
- * @param {string[]} p.editableCols  该行允许写的列
+ * @param {string[]} p.editableCols  该行允许写的列（同时决定复刻时要跳过的列）
  * @param {(info: object) => void} p.onPending 执行前登记 pendingOp（见模块头）
  * @param {string} p.newKey
  * @returns {boolean} 命令是否发出（对账是否真的生效由调用方的 E2E 断言守）
@@ -66,6 +117,13 @@ export const insertLocalRow = ({
       cols.forEach((c) => ws.getRange(`${c}${afterRow0 + 2}`).setValue(valuesByCol[c]));
     }
   }
+  // 再复刻"只读但要预填"的列（合计公式 + 序号）。
+  // 🔴 可编辑列一律跳过：它们是**用户输入**列，抄上一行的值等于凭空造数据
+  //    （表四主材的数量/单价就是这类列）。
+  fillNewRowFromAnchor({
+    univerAPI, sheetName, afterRow0,
+    skipCols: [...cols, ...(editableCols || [])],
+  });
   return true;
 };
 

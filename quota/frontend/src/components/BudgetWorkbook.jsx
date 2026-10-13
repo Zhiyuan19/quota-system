@@ -260,6 +260,12 @@ const BudgetWorkbook = ({ sessionId }) => {
    * 「保存修改（N）」，也不该进载荷（范围由 `DISPLAY_ONLY_COLS` 限定）。用户**改动过**
    * 的格照常计入与提交 —— 判据是"当前值是否仍等于带出值"（见 `liveDirty`）。
    */
+  /**
+   * "内部写入"窗口：为 true 时只读拦截放行（只用于本地插行给新行预填序号与合计公式，
+   * 见 `insertAfterSelected`）。只读拦截是**命令级**的（一格越权整条被 cancel），
+   * 所以预填必须在这个窗口里做，否则整条写命令会被自己拦掉。
+   */
+  const internalWriteRef = useRef(false);
   const [autoFilled, setAutoFilled] = useState(() => new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -632,6 +638,9 @@ const BudgetWorkbook = ({ sessionId }) => {
             event.cancel = true;
             return;
           }
+          // 内部写入窗口（`insertAfterSelected` 开的）：本地插行要在只读列上预填
+          // 序号与合计公式 —— 那**不是**用户编辑，放行。窗口只在这一次同步命令链里开。
+          if (internalWriteRef.current) return;
           // 判据优先按**行 key**（行号在本地插行后会整体漂移，白名单是按加载时的行号索引的）；
           // 还没有行 key（极早期命令 / 行序尚未初始化）时回退到按行号判。
           const bad = cells.find((c) => {
@@ -1006,19 +1015,26 @@ const BudgetWorkbook = ({ sessionId }) => {
     if (!hit || savingRef.current) return false;
     const lookup = editableLookup[hit.sheetName] || { colsForNewRow: [] };
     const newKey = nextNewRowKey();
+    // 内部写入窗口：新行要在**只读列**（合计公式列、序号列）上预填，而只读拦截是
+    // 命令级的（一格越权整条命令被 cancel）⇒ 这里临时放行我们自己的写入，写完即关。
+    internalWriteRef.current = true;
     // 记下"这一行是我们带出来的值"（key → {列: 值}）：计数与载荷都要把它当**显示用**，
     // 不算用户改动（见 liveDirty）—— 否则插一行会白跳出 6 笔"修改"，而且这些列的真值
     // 本来就在服务端（保存时按解析键重新带出）。
     setAutoFilled((prev) => new Map(prev).set(newKey, { ...valuesByCol }));
-    withSingleUndoStep(univerRef.current, univerAPIRef.current, () => insertLocalRow({
-      univerAPI: univerAPIRef.current,
-      sheetName: hit.sheetName,
-      afterRow0: hit.row0,
-      valuesByCol,
-      editableCols: lookup.colsForNewRow || [],
-      newKey,
-      onPending: (info) => { pendingRef.current = info; },
-    }));
+    try {
+      withSingleUndoStep(univerRef.current, univerAPIRef.current, () => insertLocalRow({
+        univerAPI: univerAPIRef.current,
+        sheetName: hit.sheetName,
+        afterRow0: hit.row0,
+        valuesByCol,
+        editableCols: lookup.colsForNewRow || [],
+        newKey,
+        onPending: (info) => { pendingRef.current = info; },
+      }));
+    } finally {
+      internalWriteRef.current = false;
+    }
     return true;
   };
 
