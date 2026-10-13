@@ -67,15 +67,27 @@ const PreviewRowToolbar = ({
   const upBlockedByCategory = categoryMismatchAt(row0 - 1);
   const downBlockedByCategory = categoryMismatchAt(row0 + 1);
 
+  // 表四主材：与相邻行的供货段（J 列，见 supplySegment）不同 ⇒ 该方向不许互换。
+  // 与上面的"跨段插入"同源判据：保存时服务端按供货段分段重排，跨段互换同样是隐性 no-op。
+  // 取不到供货类型的行按甲供（段 0）算 —— 与 crossSegment / 服务端 `preview_commit` 一致。
+  const segmentMismatchAt = (otherRow) => {
+    if (sheetName !== '表四主材' || !hasRow || !arr[otherRow]) return false;
+    const here = supplySegment(cellAt(row0, SUPPLY_COL0) || '甲供材料');
+    const there = supplySegment(cellAt(otherRow, SUPPLY_COL0) || '甲供材料');
+    return here !== there;
+  };
+  const upBlockedBySegment = segmentMismatchAt(row0 - 1);
+  const downBlockedBySegment = segmentMismatchAt(row0 + 1);
+
   // "能不能操作"只与"选中的是不是一行数据 + 跨段 / 跨大类判据"有关：本地先行之后，
   // 脏数据不再阻止行操作（行操作本身就是可撤销的本地动作，D8 的"有未保存的修改，
   // 请先保存或放弃"已作废）。
   const canInsert = supported && !busy && hasRow && !crossSegment;
   const canDelete = supported && !busy && hasRow;
   const canMoveUp = supported && !busy && hasRow && row0 > 0 && Boolean(arr[row0 - 1])
-    && !upBlockedByCategory;
+    && !upBlockedByCategory && !upBlockedBySegment;
   const canMoveDown = supported && !busy && hasRow && Boolean(arr[row0 + 1])
-    && !downBlockedByCategory;
+    && !downBlockedByCategory && !downBlockedBySegment;
 
   // 与"具体哪一行"无关的阻塞原因。
   // `!sheetName` 必须排在 `!supported` 之前：选区被清空（删除行之后的那一帧）时
@@ -88,6 +100,7 @@ const PreviewRowToolbar = ({
   const reason = baseReason
     || (!hasRow ? '请先选中一行数据（表头 / 合计行 / 空白行不能作为操作行）' : null)
     || (crossSegment ? '请先选中同供货类型的行' : null)
+    || (upBlockedBySegment || downBlockedBySegment ? '跨供货段的行不能互换顺序' : null)
     || (upBlockedByCategory || downBlockedByCategory ? '跨设备大类的行不能互换顺序' : null);
 
   return (

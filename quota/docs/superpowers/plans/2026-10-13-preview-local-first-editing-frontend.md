@@ -1721,13 +1721,17 @@ git commit -m "test(preview): E2E 重写为本地先行语义 + 落地记录"
 
 ## 落地记录（实施时填写，只写实测）
 
+> 本节数字全部是**实测**。Task 7 只重跑了"最终 tip 的全量 E2E"，故「各 tip commit」一栏记的是**最终 tip** 的数字（前序 Task 各自的数字见它们各自的提交）。
+
 | 项 | 实测 |
 |---|---|
-| Task 1–7 各 tip commit 的 E2E 结果 | ? |
-| 后端全量回归（Task 5 Step 6） | ? |
-| 反证测试 | ?（Task 1 / 3 / 4 / 7 各一条） |
-| 与计划的偏差 | ? |
-| 未验证项 | ? |
+| 全量 E2E（最终 tip：`cd quota/e2e && timeout 3600 python3 -m pytest -q`） | **31 passed, 2 skipped**，330s |
+| Task 1–7 各文件 passed/skip | `test_edit_guards.py` 5 passed；`test_local_undo.py` 3 passed；`test_local_undo_move.py` 3 passed + 1 skipped；`test_row_ops.py` 3 passed；`test_save_local.py` 4 passed + 1 skipped；`test_settings_page.py` 13 passed |
+| 本轮改动文件单独跑（`test_row_ops.py test_local_undo_move.py`） | 6 passed, 1 skipped，114s |
+| 后端全量回归（`cd quota/backend && ./.venv/bin/python -m pytest tests/ -q`） | **285 passed**（计划 Task 5 Step 6 写的 283 是旧数字，以实测 285 为准） |
+| 反证测试（Task 7） | 注释掉 `BudgetWorkbook.jsx` 的 `clearUndoRedo(univer, univerAPI);` ⇒ `test_local_undo.py` **2 failed**：`test_zero_operation_page_has_empty_undo_stack`（`assert 20 == 0`）、`test_reported_bug_insert_then_undo_removes_row`（栈里 20 条只读底纹在前，一次撤销撤不掉新行）⇒ 还原后 `git diff -- quota/frontend/src/components/BudgetWorkbook.jsx` 为空 |
+| 与计划的偏差 | ① `test_row_ops.py::test_delete_is_local_and_undo_restores_same_row`：计划在撤销后直接点「保存修改」，但撤销把删行抵消后 `dirtyCount==0`、保存键**禁用**，Playwright 点禁用键会超时（不是断言失败）⇒ 改为"断言计数为 0（= 行身份已还原）+ 再删另一行真正保存一次 + 断言被撤销回来的行 `record_id` 不变"。<br>② `test_local_undo_move.py` **新增**一条计划未要求的置灰规则"跨供货段的行不能互换顺序"（表四主材；是"只换值"调序语义与跨段插入判据的对称补全）。<br>③ 该用例（`test_material_cross_segment_move_is_disabled`）在 session 13 **未 skip**：主材 35 行 J 列全是甲供段、无天然跨段相邻行，用例在网格里把第二行的 J 列本地改成乙供材料来制造条件 ⇒ **真点到**了置灰的下移键，而不是只读代码判断。<br>④ `test_equipment_cross_category_move_is_disabled` 计划期望能找到"相邻行大类不同"的位置；实测 session 13 找不到 ⇒ skip（理由见未验证项 ①）。<br>⑤ 计划 Task 7 Step 1 还要求给 `helpers.py` 加 `undo_enabled`；实际已有 `undo_button`（返回 locator，自带 `:visible`）且无调用点需要它 ⇒ 未补（YAGNI）。 |
+| 未验证项 | ① **表四设备"跨设备大类移动置灰"在 session 13 恒 skip**（`test_local_undo_move.py:113`）：模板把每个大类排成连续块，**物理相邻**的数据行恒同大类（数据行 44/49/54-57 大类=`2`、130-133 大类=`3`），且 A 列不可编辑、无法就地制造 ⇒ 该规则**只有代码级**保证（它随 `8c73b36` 落地；其对称的表四主材规则已被实点验证）。<br>② **细表预填行用例在 session 13 恒 skip**（`test_save_local.py:190`）：细表 DB 已有 10 行、没有"预填显示行"（`record_id` 全为 null 的行）⇒ "没碰不物化 / 碰了整批物化"的端到端语义仍未被 E2E 覆盖。<br>③ 调序时 A 列（序号 / 分类号）不随行移动、保存后服务端按位置重排（计划「已知取舍」1；E2E 未断言 A 列）。<br>④ 本地新行的只读底纹在"锚点行本身是预填行"时可能与正式行不一致（计划「已知取舍」2；E2E 未断言）。<br>⑤ 表四主材"是否存在天然跨段相邻行"取决于数据（session 13 没有）—— 本用例靠就地制造条件覆盖，换到已有天然跨段相邻行的 session 时用例仍成立。 |
 
 ---
 

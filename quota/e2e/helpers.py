@@ -160,25 +160,3 @@ def undo_button(page):
 def reason_text(page):
     """操作条右侧的禁用原因文案（PreviewRowToolbar 里的 data-testid）。"""
     return page.get_by_test_id("row-op-reason").inner_text().strip()
-
-
-def insert_row_via_api(api, sheet, after_record_id, **extra):
-    """用 API 直接插一行（给"删除 / 调序"用例造靶子，避免每次都走一遍 UI）。
-
-    ⚠️ 调完必须 `reload_workbook`：页面里的 snapshot / coord_map 此时是**旧**的，
-    而"选中行 → record_id"正是查它 —— 不刷新就会删错行（这是本套 E2E 最容易
-    写出"看起来通过其实删错行"的地方）。
-    """
-    payload = {"op": "insert", "sheet": sheet, "after_record_id": after_record_id, **extra}
-    r = api.post(f"/api/agent/sessions/{TEMPLATE_SESSION_ID}/preview/rows", data=payload,
-                 timeout=120_000)
-    assert r.ok, f"插入失败: {r.status} {r.text()[:300]}"
-    return r.json()
-
-
-def delete_row_via_api(api, sheet, record_id):
-    r = api.post(f"/api/agent/sessions/{TEMPLATE_SESSION_ID}/preview/rows",
-                 data={"op": "delete", "sheet": sheet, "record_id": record_id},
-                 timeout=120_000)
-    assert r.ok, f"删除失败: {r.status} {r.text()[:300]}"
-    return r.json()
