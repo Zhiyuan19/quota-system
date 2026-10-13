@@ -93,16 +93,11 @@ def db_row_count(api, sheet_name):
 def test_local_insert_then_save_persists_row(workbook, api):
     """本地插行 → 保存 → DB 里真的多一行，且行序与网格一致。
 
-    ⚠️ 与计划原文的两处写法差异（都是为了让断言真的成立，语义不变）：
-    1) 锚点用 `rows[0]`（计划的 `rows[1]`）：计划用 TSY3-031 插到 1 基第 10 行之后，
-       而该位置在快照里**本来就是 TSY3-031** ⇒ 脏数据采集按"与服务端原值比对"把
-       这笔改动剔掉了（BudgetWorkbook 的 `originalValueOf`），计数只剩行操作那 1 ⇒
-       计划断言的 `"2"` 不成立。改插在最前一行之后，新行的值与该坐标原值不同。
-    2) 计数断言写成**整串等值**（`保存修改（2）`）而不是子串 `"2" in ...`：子串断言
-       在计数 12 / 20 时也成立，等于没断言。
+    ⚠️ 与计划原文的写法差异（语义不变）：计数断言写成**整串等值**（`保存修改（2）`）
+    而不是子串 `"2" in ...` —— 子串断言在计数 12 / 20 时也成立，等于没断言。
     """
     before, rows = _rows_of(api, SHEET)
-    k = 0
+    k = 1
     anchor_row = rows[k]
     seq_before = grid_quota_nos(workbook, SHEET, before["coord_map"])
 
