@@ -45,6 +45,7 @@ import WorkItemPickerModal from './WorkItemPickerModal';
 import { QUOTA_SHEETS } from '../lib/preview/rowOps';
 import {
   baselineRows, buildEditableLookup, isEditableByKey, nextNewRowKey, countRowOps,
+  buildSheetPayload, sheetNeedsSubmit, parseSaveError, isNewRowKey,
 } from '../lib/preview/localRows';
 import {
   insertLocalRow, deleteLocalRow, swapLocalRows, reconcileRowMutation, rowRangeOf,
@@ -349,8 +350,30 @@ const BudgetWorkbook = ({ sessionId }) => {
     rowOpCount.moved += c.moved;
   }
   const rowDirty = rowOpCount.inserted + rowOpCount.deleted + rowOpCount.moved > 0;
+
+  /**
+   * 行身份还活着的脏数据（**孤儿的过滤点**）。
+   *
+   * 为什么要过滤：本地"插行 → 撤销"只撤掉插行那一步（`undo.js::withSingleUndoStep`
+   * 把新行的格改动并进插行那一条撤销记录里），于是 `dirty` 里会留下一笔
+   * **key 已不在任何表行序里**的格改动（实测插一行会留 6 笔：新行 B..G 的抹白/写值）。
+   * 不过滤的后果正是用户报的那句"保存键常亮却点不动"：按钮数着这些孤儿条目常亮，
+   * 而组载荷时它们既不属于任何表、也凑不出 `sheetNeedsSubmit` ⇒ 点下去什么都不发生。
+   *
+   * `key` 为空的条目（极早期命令、或选中表头/合计行时按行号回退记录的改动）不作剔除
+   * —— 没有身份可判，宁可留着（它们是"行序还没初始化"时的唯一线索）。
+   */
+  const liveKeys = new Set();
+  for (const arr of Object.values(lineKeys)) {
+    for (const k of arr) if (k) liveKeys.add(k);
+  }
+  const liveDirty = new Map();
+  for (const [mapKey, change] of dirty) {
+    if (!change.key || liveKeys.has(change.key)) liveDirty.set(mapKey, change);
+  }
+
   /** 有没有未保存的改动（格编辑或行操作）—— 离开拦截只关心这一位，不关心条数 */
-  const hasDirty = dirty.size > 0 || rowDirty;
+  const hasDirty = liveDirty.size > 0 || rowDirty;
 
   // 有脏数据时的离开确认。本应用用的是 <BrowserRouter>（src/App.jsx:29），不是 data router，
   // useBlocker 在非 data router 下会抛错，故用 beforeunload + history.pushState + popstate 拦截等价实现。
@@ -613,9 +636,12 @@ const BudgetWorkbook = ({ sessionId }) => {
             if (!cellRange || typeof cellRange.getValue !== 'function') continue;
             value = cellRange.getValue();
           }
+          // 记账键按**行身份**（key）：行号在本地插行后会整体漂移，按行号记账会让
+          // "同一行同一列"在插行前后变成两笔改动（旧那笔永远删不掉）。`row` 仍然留着
+          // —— 它与服务端快照的原值比对（见下面 setDirty）按的是加载那一刻的网格坐标。
           entries.push([
-            `${sheetName}!${c.row}:${c.col}`,
-            { sheet: sheetName, row: c.row + 1, col: colLetter(c.col), value },
+            `${sheetName}!${rowKey ?? `r:${c.row}`}:${c.col}`,
+            { sheet: sheetName, key: rowKey, row: c.row + 1, col: colLetter(c.col), value },
           ]);
         }
         if (!entries.length) return;
@@ -631,7 +657,19 @@ const BudgetWorkbook = ({ sessionId }) => {
         setDirty((prev) => {
           const next = new Map(prev);
           for (const [key, change] of entries) {
-            const orig = originalValueOf(change.sheet, change.row - 1, colIndexOf(change.col));
+            /**
+             * 本地新行在服务端**没有**对应记录 ⇒ 它的"原值"只能是空，**不能**拿
+             * 加载那一刻的网格坐标去快照里查（那是被插行挤下去的另一行的值）。
+             *
+             * 实测（本 Task 的 e2e 探针）：插行时 Univer 会把新行整段抹白
+             * （A..K 一条 `set-range-values`，值全 null），落在白名单列 B..G 上的
+             * 6 格会被记成脏数据：新行本身一个值都没填，却凭空多出 6 笔改动。更要命
+             * 的是数值列（E 数量 / F 熟练工日 / G 非熟练工日）拿到 null 会被服务端判
+             * `invalid_value` ⇒ **插一行就保存必然 400**（实测：3 处 invalid_value）。
+             */
+            const orig = isNewRowKey(change.key)
+              ? undefined
+              : originalValueOf(change.sheet, change.row - 1, colIndexOf(change.col));
             const same = change.value === orig
               || (change.value == null && orig == null);
             if (same) next.delete(key);
@@ -748,8 +786,11 @@ const BudgetWorkbook = ({ sessionId }) => {
     };
   }, [snapshot, editable, coordMap, renderKey]);
 
-  /** 保存按钮上的计数：格改动 + 行操作（插 / 删 / 位移），见上面 rowOpCount */
-  const dirtyCount = dirty.size + rowOpCount.inserted + rowOpCount.deleted + rowOpCount.moved;
+  /**
+   * 保存按钮上的计数：格改动 + 行操作（插 / 删 / 位移），见上面 rowOpCount。
+   * 格改动只数**还活着的**（孤儿条目不算，理由见 `liveDirty`）。
+   */
+  const dirtyCount = liveDirty.size + rowOpCount.inserted + rowOpCount.deleted + rowOpCount.moved;
 
   /**
    * 把服务端返回的新快照整体替换到本地状态（保存成功后）。
@@ -767,25 +808,77 @@ const BudgetWorkbook = ({ sessionId }) => {
     rebuildLocalModel(data.coord_map || {}, data.editable || {});
   };
 
+  /**
+   * 新行的解析键 —— **保存那一刻从网格现读**，而不是插入时记下来：
+   * 用户在插入之后可能改过定额编号 / 集成内容，记的那份会过期。
+   * 列位约定（与生成器一致）：表三甲/表三丙 定额编号 = B 列；细表 工作内容 = D、属性 = E。
+   *
+   * @returns {object} 行 key → 服务端要的解析键（表三甲/三丙 `{quota_no}`；细表 `{work_item, attr}`）
+   */
+  const parseKeysOf = (sheetName, keys) => {
+    const ws = univerAPIRef.current?.getActiveWorkbook?.()?.getSheetByName?.(sheetName);
+    const out = {};
+    if (!ws) return out;
+    const arr = lineKeys[sheetName] || [];
+    keys.forEach((key) => {
+      if (!isNewRowKey(key)) return;
+      const row0 = arr.indexOf(key);
+      if (row0 < 0) return;
+      // getRange(row, col, numRows, numCols) 的多参签名是"数量"语义（helpers.activate_row 的注释里有 T0 实测）
+      const read = (col) => ws.getRange(row0, col, 1, 1).getValue();
+      if (QUOTA_SHEETS.includes(sheetName)) out[key] = { quota_no: String(read(1) ?? '') };
+      else if (sheetName === '集成工作量细表') {
+        out[key] = { work_item: String(read(3) ?? ''), attr: String(read(4) ?? '') };
+      }
+    });
+    return out;
+  };
+
+  /**
+   * 保存：把每张**动过的**表的「最终行序 + 每行改过的字段」按行提交（新契约见
+   * `lib/api/preview.js` 的 `savePreview`）。
+   *
+   * 两条硬约束：
+   *   - 未动的表整个不进载荷（`sheetNeedsSubmit`）—— 服务端是"提交的行清单即最终行序"，
+   *     把没动过的表也塞进去 = 让服务端白重建一遍。
+   *   - 失败时**不动任何本地状态**：脏数据、行序、撤销栈全部保留，用户可以直接改完重试
+   *     （唯一的例外是 `savingRef` 的解除，见 finally）。
+   */
   const handleSave = async () => {
-    if (!dirtyCount || savingRef.current) return;
-    const changes = [...dirty.values()];
+    if (!hasDirty || savingRef.current) return;
+    const sheets = {};
+    for (const sheetName of Object.keys(lineKeys)) {
+      const base = coordMap?.[sheetName] ? baselineRows(coordMap, sheetName).map((r) => r.key) : [];
+      const keys = (lineKeys[sheetName] || []).filter(Boolean);
+      const dirtyByKey = new Map();
+      for (const change of liveDirty.values()) {
+        if (change.sheet !== sheetName) continue;
+        if (!change.key) continue;
+        const bucket = dirtyByKey.get(change.key) || {};
+        bucket[change.col] = change.value;
+        dirtyByKey.set(change.key, bucket);
+      }
+      if (!sheetNeedsSubmit({ baselineKeys: base, keys, dirtyByKey })) continue;
+      sheets[sheetName] = buildSheetPayload({
+        sheetName,
+        baselineKeys: base,
+        keys,
+        dirtyByKey,
+        parseKeysByKey: parseKeysOf(sheetName, keys),
+      });
+    }
+    if (!Object.keys(sheets).length) return;
     savingRef.current = true;
     setSaving(true);
     try {
-      const data = await savePreview(sessionId, changes);
+      const data = await savePreview(sessionId, sheets);
       // 用响应里的新快照整体替换（不做局部合并，避免与重建结果不一致）
       applyServerSnapshot(data);
-      const applied = Number.isInteger(data.applied) ? data.applied : changes.length;
-      message.success(`已保存 ${applied} 处修改`);
+      message.success(
+        `已保存：新增 ${rowOpCount.inserted} 行、删除 ${rowOpCount.deleted} 行、修改 ${liveDirty.size} 处`);
     } catch (e) {
-      const rejected = e?.response?.data?.rejected;
-      if (Array.isArray(rejected) && rejected.length) {
-        const first = rejected.slice(0, 3).map((r) => `${r.sheet} ${r.col}${r.row}：${r.reason}`).join('；');
-        message.error(`保存被拒绝（${rejected.length} 处）：${first}`);
-      } else {
-        message.error(e?.response?.data?.detail || e.message || '保存失败');
-      }
+      // 🔴 失败时不动本地状态：脏数据 / 行序 / 撤销栈一律保留
+      message.error(parseSaveError(e));
     } finally {
       savingRef.current = false;
       setSaving(false);
