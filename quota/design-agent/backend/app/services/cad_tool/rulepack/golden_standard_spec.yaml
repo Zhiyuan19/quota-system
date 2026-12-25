@@ -1,0 +1,488 @@
+# 通信工程设计辅助工具 —— 金标准定义与评测规格
+# 版本 v2.8 | 2026-11-16
+# 配套文档：通信工程设计辅助工具_项目开发方案与计划_v2.8.md 第 9.1 / 9.2 / 9.3 / 9.4 / 9.5 / 9.6 节
+# 配套配置：template_mapping.yaml (v2.8)
+#
+# 本文件把「完整设计表 = 真实四表 = 金标准」从文字约定变成可执行评测配置。
+# 金标准不是 Excel 像素/单元格逐格比对，而是「结构化真值 + 版式断言 + 分层比对器 + 差异报告」。
+# v2.8：新增 6.3 端口表模板库真值；端口表版式断言分严格层（表头及以上）与容忍层（数据区）。
+
+version: "3.0"
+name: comm_design_golden_standard
+status: signed_off                          # 五份规则基线 2026-11-18 工程侧放行；自动抽取 JSON 的逐条业务方签字仍待补录
+
+# ---------------------------------------------------------------- 1. 主源与权威口径
+source:
+  workbook: "完整设计表.xlsx"
+  workbook_dir: "D:/AI/engineering/AI设计-模板"
+  workbook_revision: "2026-11-16 10:42 最新版（材料表 32/451/711，以当前版本为准）"
+  sheet_count: 11
+  network_description:
+    file: "D:/AI/engineering/AI设计-模板/组网.txt"
+    encoding: utf-8-sig
+    entries: 8
+    scope: intra_office_only
+    confirmed_by_business: "仅针对真表的局内链路，不涉及出局链路的说明"
+    verified_absence: ["出局", "锦霞", "MSE", "GW"]
+  authority: "业务方 2026-11-13 确认：即本项目真实四表"
+  roles:
+    - sole_authoritative_layout_source      # 唯一权威版式源
+    - derived_output_regression_baseline    # 派生结果回归基线
+  sheet_registry:
+    input:  [设备清单, "机架正视 "]          # 注意 Sheet 名含尾部空格
+    output:
+      port_tables: [出口交换机端口表, 防火墙端口表, 业务交换机端口表, 存储交换机端口表, 带内管理交换机端口表, 带外管理交换机端口表]
+      cabling: "布线表 "                     # 注意 Sheet 名含尾部空格
+      materials: 材料表
+    ignore: ["机柜测算 "]                    # 隐藏辅助表，不纳入生成范围
+  legacy_single_sheet_workbooks:
+    files: [设备清单.xlsx, 机柜面板.xlsx, 端口表.xlsx, 布线表.xlsx, 耗材表.xlsx]
+    role: style_reference_only
+    as_golden: false
+
+principles:
+  - "模板示例单元格数值不作业务事实、不反推规则"
+  - "业务方明确给出的权威规则（材料表公式、取整、电源线口径、端口编号、光模块分配）优先于真表内数值"
+  - "真值与权威公式冲突时登记 known_divergence，不改公式、不参与准确率判定"
+  - "导出前清空示例数据区，金标准只比结构与派生结果，不携带样例数值"
+  - "自动抽取产生的是草稿，业务方签字后才算金标准"
+
+# ---------------------------------------------------------------- 2. 金标准的四类用途
+purposes:
+  P1_layout_fidelity:
+    desc: "版式保真回归：导出文件与真表的版式结构一致"
+    compares: [sheet_names, sheet_order, header_rows, two_level_headers, column_mapping, merged_ranges, block_boundaries, column_widths, row_heights, data_validations, enum_vocabularies, string_formats]
+    effective_from: P0
+    depends_on_missing_inputs: false
+  P2_parse_truth:
+    desc: "输入解析真值：设备清单与机架正视的结构化结果正确"
+    compares: [device_instances, device_category, model, qty, config_extraction, rack_no, u_start, u_end, device_code]
+    effective_from: P0
+    depends_on_missing_inputs: false
+  P3_derived_regression:
+    desc: "确定性派生回归：端口占用、光模块闭合、链路分类、布线聚合、材料公式"
+    compares: [unique_occupancy, bidirectional_pair, module_closure, link_classification, merge_key, qty_conservation, formula_outputs]
+    effective_from: "P1-P2"
+    depends_on_missing_inputs: false
+  P4_e2e_blind_test:
+    desc: "端到端盲测（仅局内链路）：组网.txt → ConnectionRule → 实例化 LinkIntent → 三表全链路"
+    compares: [link_intent_f1, peer_fill_accuracy, rule_compile_accuracy, human_correction_ratio]
+    effective_from: M4
+    depends_on_missing_inputs: true
+    blocked_by: [I3-b, business_signoff]        # I3-a 已于 2026-11-16 到位
+    scope: intra_office_only
+    exclusions:
+      - "真表端口表 I 列 / 布线表 O 列标「出局链路」的行整体排除"
+      - "出局链路仍纳入 P3 的识别召回率不变量校验，但不参与语义层评分"
+      - "真表出局链路行对端有值（人工补填后的目标态），不得按「对端应为空」判定"
+
+# ---------------------------------------------------------------- 3. 体现形式：目录与文件
+artifacts:
+  root: golden/
+  files:
+    manifest.yaml:
+      desc: "主源声明、规则版本绑定、可比条件、签字状态"
+      required_fields: [golden_version, source_sha256, signed_off, signer, sign_date, versions]
+    structure/sheet_registry.yaml:
+      desc: "11 个 Sheet 的精确名（含尾部空格）、顺序、角色"
+    structure/layout_assertions.yaml:
+      desc: "表头行、列映射、横向/纵向合并、块布局、双线边框列带、样式指纹、枚举词表"
+    parse/device_list.json:
+      desc: "设备清单逐行真值：实例展开、两类设备分类、配置列抽取（端口/板卡/光模块/网卡/电源）"
+    parse/rack_front_view.json:
+      desc: "机架正视逐设备真值：机柜号、U 起止、名称、型号、设备编号"
+    links/link_intent.json:
+      desc: "连接意图真值：本端/对端、链路类别、依据原文片段；由组网.txt 的 8 条说明实例化展开并经业务方签字产生（仅局内链路）"
+    output/port_tables.json:
+      desc: "6 个端口表 Sheet 的分块结构化真值（块起始行、端口行、对端四项、备注枚举）"
+    output/cabling.json:
+      desc: "布线表逐行真值：分组键、数量、始末端、出局链路标记"
+    output/materials.json:
+      desc: "材料表逐行真值：线缆类与施工耗材类"
+    rules/port_allocation_baseline.yaml:
+      desc: "I3-b1 端口占用顺序基线（5 条规则、分区定义、签字状态）"
+    rules/cable_selection_baseline.yaml:
+      desc: "I3-b2 线缆选型基线（5 条规则、连接器组合、介质等级、长度档位与上限、字典版本、延后项、签字状态）"
+    known_divergences.yaml:
+      desc: "已知口径差异清单，比对器跳过"
+  eval_root: eval/
+  eval_files:
+    comparators/: [structure, parse, derive, e2e]
+    metrics.yaml: "指标定义与阈值，对齐方案第 9 章"
+    run.py: "分层执行入口，输出 report.md 逐字段差异报告"
+    fixtures/offline_links.json: "离线规则模式的结构化连接夹具（仅回归）"
+  bootstrap_script: "eval/bootstrap_from_workbook.py"
+  bootstrap_note: "从 Excel 自动抽取上述 JSON 草稿；签字前仅用于开发自测，不得作为评测基线"
+
+# ---------------------------------------------------------------- 4. 规则版本绑定与可比条件
+# 关键：端口分配顺序与线缆类型本身由规则决定。规则基线未锁定时，逐格比对没有判别意义。
+version_binding:
+  ruleset_version: "0.2-core-baseline-v3.3"  # 5 条核心基线内置；项目级定制 Demo 后补
+  template_set_version: "0.1-demo-layout"   # 端口表模板库（设计表 Sheet 版式）
+  port_template_lib_version: "0.3-template-lib-v3.0"  # v2.9 建立、v3.0 修订：端口行数基准移交型号规格库
+  spec_library_version: "0.5-spec-lib-v3.6"          # v3.6：端口号 X/X/X 从 1 起、功能口按型号实际、华为 83 型号入库（86）
+  form_library_version: "0.1-form-lib-v3.6"         # v3.6：四形态、形态不预设功能口标配、编号法/槽位/功能口位置由形态提供
+  cable_matrix_version: "0.4-core-baseline-v3.8"  # v3.6：两端芯数一致性；v3.8：字典扩充 30→153 条（GE系列/CFP2/25GE 单模/MPO-24），规则正文未变
+  formula_version: "1.0-ceil-after-redundancy"
+  mapping_version: "3.0"
+  optical_module_lib_version: "0.1-optical-lib-v3.8"   # v3.8：光模块参数库，字典按官方手册扩充至 153 条
+  cable_media_lib_version: "0.1-media-lib-v3.7"       # v3.7：线缆介质库，代码常量外置的数据资产
+  on_version_change: "标记受影响层为 needs_rebaseline，不判为回归失败；可回滚版本重算"
+
+comparability:
+  always:
+    - "structure.*"
+    - "parse.*"
+    - "derived.unique_occupancy"
+    - "derived.bidirectional_pair"
+    - "derived.module_closure"
+    - "derived.link_classification"
+    - "derived.merge_key"
+    - "derived.qty_conservation"
+    - "derived.formula_outputs"
+  requires_ruleset_baseline:
+    - "output.port_tables.port_no_assignment_order"
+    - "output.port_tables.pool_occupancy_result"
+    - "P4.rule_compile_accuracy"
+  requires_cable_matrix_baseline:
+    - "output.cabling.cable_type"
+    - "output.cabling.cable_spec"
+    - "output.materials.cable_rows"
+  requires_formula_baseline:
+    - "output.materials.construction_consumables"
+  requires_I3a_and_I3b:                 # v2.6：I3-a + I3-b1 + I3-b2 全部到位
+    - "P4.*"
+  note: "规则版本或基线不一致时，比对器输出 SKIPPED(reason) 并仍校验不变量，不输出 FAIL"
+  baseline_status:
+    I3_b1_port_order: "v2.5 到位（5 条规则），已放行（签字人待补录）"
+    I3_b2_cable_selection: "v2.6 到位、v2.7 修订 MPO 搭配口径、v3.6 增补两端芯数一致性、v3.8 字典扩充至 153 条（5 条规则 + 光模块技术参数.xlsx），按 0.4-core-baseline-v3.8 已放行（签字人待补录）"
+    note: "端口顺序类字段在 I3-b1 签字 + ruleset_version 一致后可比对；线缆类字段在 I3-b2 签字 + cable_matrix_version 与字典版本一致后可比对；未满足时输出 SKIPPED(reason) 并仍校验不变量"
+
+# ---------------------------------------------------------------- 5. 分层比对器
+comparators:
+  structure:
+    input: [golden/structure/*.yaml, generated_workbook]
+    method: "openpyxl 读取导出副本，按断言逐项比对；不做像素比对"
+    blocking: true
+    target: "端口表 Sheet/块结构正确率 = 100%"
+  parse:
+    input: [golden/parse/*.json, parsed_output.json]
+    method: "结构化对象逐字段 diff，忽略顺序但校验集合一致"
+    blocking: false
+    target: "输入解析字段覆盖率 ≥ 99%"
+  derive:
+    input: [golden/output/*.json, derived_output.json]
+    method: "按 comparability 过滤字段后逐字段 diff + 不变量校验"
+    blocking: true
+    target: "冲突率 0、光模块闭合 100%、材料表公式偏差 0、出局标记召回 100%、上联/互联类别不变量 100%、端口容量/速率/封装校验通过率 100%、连接器匹配/介质一致/长度档位与上限校验通过率 100%"
+  e2e:
+    input: [I3-a 组网说明, golden/links/link_intent.json, generated_workbook]
+    method: "LLM 输出 LinkIntent 与真值比对，再跑全链路"
+    blocking: false
+    target: "阈值待 I10 确认"
+    preconditions: [I3-a, I3-b1, I3-b2, signed_off, ruleset_baseline, cable_matrix_baseline]
+
+# ---------------------------------------------------------------- 6. 材料表基准与口径差异（v2.3）
+# 业务方 2026-11-16 二次修订真表，以最新版为准；电源线口径定稿后三项与权威公式完全闭合。
+known_divergences:
+  entries: []                                # 保持清空，不设差异豁免
+  resolution: "业务方 2026-11-16 最新版真表 32/451/711；P=62 时三项与权威公式完全闭合，KD001-KD003 维持撤销"
+  material_baseline_current: { device_label: 32, cable_label: 451, tie_wrap: 711 }
+  formula_inputs: { device_total: 29, fiber_total: 115, copper_total: 59, power_cord_total: 62 }
+  power_cord_basis: "清单写明按清单（44）+ 9 台未写明按缺省 2 模块（18）= 62；62 为唯一整数解"
+  q18_status: closed_by_business_v2_3
+  needs_verification_reminder:
+    device_classes: [业务交换机, 存储交换机, 带内管理交换机, 带外管理交换机]
+    instances: 9
+    default_cords: 18
+    note: "质量提示，不是评测差异豁免；核实后回填并重算"
+  q19_status: closed_by_business_v2_3
+  interconnect_baseline: "堆叠 / M-LAG / HA 两两互联，两端同数量同端口（实例化规则见 template_mapping.yaml）"
+  q19_scope_status: confirmed_by_business_v2_4
+  interconnect_scope_baseline: "互联仅限网络设备（交换机 / 路由器 / 防火墙等），不含服务器等终端设备"
+  uplink_baseline: "上联到一对互联交换机、每台 1*速率链路；2*25GE -> -1/-2 各 1 条（规则见 template_mapping.yaml）"
+  v2_4_invariants:
+    - "互联链路两端设备类别均为网络设备"
+    - "服务器等终端设备不产生 interconnect LinkIntent"
+    - "上联链路的对端落在同一互联对内"
+
+# ---------------------------------------------------------------- 6.1 端口占用顺序基线（v2.5 / I3-b1）
+port_allocation_baseline:
+  status: provided_by_business_v2_5
+  truth_file: "golden/rules/port_allocation_baseline.yaml"
+  rules_count: 5
+  rules: [R1_capacity, R1a_pool_partition, R2_rate_chain, R3_package_match, R4_functional_ports, R5_business_port_order]
+  spec_ref: "template_mapping.yaml -> business_rules.port_allocation_baseline"
+  covered_fields:
+    - "output.port_tables.port_no_assignment_order"
+    - "output.port_tables.pool_occupancy_result"
+    - "derived.capacity_check"
+    - "derived.rate_chain_check"
+    - "derived.package_match_check"
+  comparable_when: "I3-b1 signed_off AND ruleset_version matches"
+  not_covered: "none（线缆类字段由 cable_selection_baseline 覆盖）"
+  pending: "none（I3-b1 / I3-b2 均已到位并放行；签字人 / 日期待补录）"
+  signoff_items:
+    - "5 条规则逐条复核"
+    - "三种用途分区形态（速率 / 区间 / 板卡）确认"
+    - "『11-10』笔误容错确认"
+    - "示例数字不作本项目设备配置事实确认"
+  typo_tolerance: "原文『11-10 口接存储服务器』按『从第 11 口起继续分配下一类设备』理解，须人工确认"
+
+# ---------------------------------------------------------------- 6.2 线缆选型基线（v2.6 / I3-b2，v2.7 MPO 口径修订）
+cable_selection_baseline:
+  status: provided_by_business_v2_6
+  revision: "v3.8_dictionary_expanded_153__cable_matrix_0.4-core-baseline-v3.8"
+  truth_file: "golden/rules/cable_selection_baseline.yaml"
+  dictionary: "D:/AI/engineering/AI设计-模板/光模块技术参数.xlsx"
+  dictionary_sheets: [800G系列, 400G系列, 200G系列, 100G系列, 40G系列, 25G系列, 10G系列, GE系列]
+  rules_count: 5
+  rules: [C1_connector_module_match, C2_optical_connectors, C3_fiber_medium, C4_length_tier_and_limit, C5_dictionary_driven]
+  spec_ref: "template_mapping.yaml -> business_rules.cable_selection_baseline"
+  covered_fields:
+    - "output.cabling.cable_type"
+    - "output.cabling.cable_spec"
+    - "output.materials.cable_rows"
+    - "derived.connector_match_check"
+    - "derived.fiber_medium_consistency"
+    - "derived.length_tier_and_limit_check"
+  comparable_when: "I3-b2 signed_off AND cable_matrix_version matches AND optical_module_dictionary_hash matches"
+  invariants_always_checked: [both_end_connector_match, no_single_multi_mode_mixing, length_within_medium_limit, start_end_consistency, merge_key, qty_conservation]
+  active_connector_pairs: ["LC-LC", "LC-FC", "LC-SC", "MPO-MPO"]   # v2.7
+  forbidden_connector_pairs: ["MPO-LC", "MPO-FC", "MPO-SC", "MPO-ST", "LC-MPO", "FC-MPO", "SC-MPO", "ST-MPO"]
+  deferred_items: [MPO_mixed_connector_pairs, OM4, OM5, power_budget_loss_calc, copper_category_enum]
+  mpo_pairing_note: "业务方 v2.7 澄清：暂不考虑 MPO 指 MPO 固定线缆为 MPO-MPO，不支持 MPO-LC 等混搭；MPO-MPO 为生效组合、MPO 系列字典型号参与判定，混搭组合本期禁用（阻断级）。v3.6 增补：MPO-MPO 两端芯数须一致，不一致阻断该行；字典未声明芯数写待确认、不臆造"
+  version_change_note: "组合矩阵变更导致 cable_matrix_version 由 0.1-core-baseline-v2.6 升级为 0.2-core-baseline-v2.7；此前按旧版本签字的结论须按新版本重新复核"
+  signoff_items:
+    - "5 条规则逐条复核"
+    - "光模块技术参数.xlsx 字段映射与型号启用范围确认"
+    - "MPO-MPO 生效与 MPO-LC 等混搭禁用口径复核（v2.7 已澄清，确认落地）"
+    - "cable_matrix_version=0.4-core-baseline-v3.8 按新版本重新签字、MPO 系列字典型号启用范围确认"
+    - "v3.6 芯数一致性：两端不等阻断、裸 MPO 标待确认、规格串按字典实际芯数出值，三项逐条确认"
+    - "多模默认 OM3、长度上限取两端模块较小值确认"
+    - "5m 档位与规格串格式确认"
+    - "字典数值不作模板样例、不用于反推真表数值确认"
+    - "前端可视化配置页（附录 E.5）呈现与启停行为确认"
+  visual_config_ref: "附录 E.5"
+
+# ---------------------------------------------------------------- 7. 测试夹具边界
+fixtures:
+  offline_links:
+    file: "eval/fixtures/offline_links.json"
+    derived_from: "完整设计表.xlsx 的 6 个端口表 Sheet（反向整理）"
+    derived_from_golden_output: true
+    purpose: "Demo 期离线规则模式跑通派生链路的回归夹具"
+    allowed: [deterministic_derived_regression, demo_smoke_test]
+    forbidden: [training, model_tuning, rule_derivation, llm_semantic_evaluation, business_fact_source]
+    business_truth_source: "组网.txt 实例化展开 + 业务方签字（links/link_intent.json）"
+  note: "这是从结果表构造测试夹具，不是从示例数值归纳业务规则，与口径不冲突"
+  v2_2_note: "I3-a 到位后，links/link_intent.json 成为语义层真值主源；offline_links.json 仍只用于确定性派生回归，两者用途严格分离"
+  v2_3_note: "Q19 闭环后，link_intent.json 的互联部分按两两互联规则展开并经业务方签字；夹具边界不变"
+  v2_4_note: "link_intent.json 的上联部分按互联对均分展开、互联部分仅限网络设备，两者均须业务方签字；夹具边界不变"
+  v2_5_note: "端口占用顺序基线单独归档为 golden/rules/port_allocation_baseline.yaml，不作为连接夹具；夹具边界不变"
+  v2_6_note: "线缆选型基线单独归档为 golden/rules/cable_selection_baseline.yaml；光模块技术参数.xlsx 为技术字典而非夹具或评测基线；夹具边界不变"
+  v2_7_note: "MPO-MPO 纳入生效组合、MPO 混搭组合禁用；夹具边界不变，但线缆类字段的比对须绑定 0.2-core-baseline-v2.7，旧版本签字结论不具可比性"
+
+# ---------------------------------------------------------------- 8. 签字与生效
+# ---------------------------------------------------------------- 6.3 端口表模板库（v2.8）
+device_spec_library:
+  status: signed_off
+  library_version: "0.5-spec-lib-v3.6"
+  file: "device_spec_library.yaml"
+  spec_ref: "template_mapping.yaml -> business_rules.device_spec_library"
+  material_nature: >
+    型号级物理端口结构登记。数据来源为设计表端口表 Sheet 的结构观察（板卡分段、端口号区间、
+    端口形态）与硬件描述手册建模（2026-12-21 v3.6 起：新华三 3 型号 + 华为 83 型号 = 86 型号）；
+    属结构事实登记，不是模板样例、不是评测基线，不反推任何业务数值。
+  models_registered: 86
+  models_registered_vendors: ["新华三", "华为"]
+  models_registered_ref: "device_spec_library.yaml -> models[]（新华三 3 + 华为 83；板卡 128 与模块 95 不入库）"
+  port_model:
+    physical_vs_module: "物理端口 = 交换机端口（固定 / 由业务板卡决定）+ 端口模块（选配）"
+    row_rule: "端口表行数 = 物理端口总数；实配为空不等于没有端口"
+    empty_module: "无实配模块的物理端口照样占一行，端口模块类型列写「空」"
+    cassette: "端口固定，仅模块可选配（如 S6825-54HF 56 口 = 54 业务 + 2 功能口，实配 24 模块则其余为「空」）"
+    chassis: "业务端口由业务板卡数量/速率与模块配置共同决定；板卡数 ≤ 业务槽位数"
+    functional_ports: "Console / MGMT / COMBO 为固化电口，无需光模块；v3.6 按型号实际登记，不强制补 MGMT"
+    numbering: "v3.6 统一 X/X/X 三段式、从 1 起（盒式固定端口 0/0/1..N 跨速率连号；框式/插卡 {slot}/0/1..n 每槽位一组）"
+    functional_in_table: "功能口无端口号（C 列留空）、排在业务口之后；v3.6 由型号 functional_ports 给出（S5554 仅 Console）"
+  rowwise_expected:
+    - {model: "S6825-54HF", ports: 56, segments: "24×25G + 6×100G + 24×25G + Console + 管理口", functional_ports: 2, numbering: global, functional_in_table: true}
+    - {model: "S5554S-EI-D", ports: 55, segments: "48×GE 电口 + 6×10G 光口 + Console", functional_ports: 1, numbering: global, functional_in_table: true}
+    - {model: "F5000-M", ports: 21, segments: "主控 1 MGMT + 3 COMBO + Console + 2×8×10GE", functional_ports: 5, numbering: per_card, functional_in_table: true}
+  module_column:
+    optical_with_module: "{module_speed}{media}"      # 10GE单模 / 25GE多模 / 100GE单模
+    optical_without_module: "空"
+    copper: "电口"
+    functional: ["Console", "MGMT", "COMBO"]
+  covered_fields:
+    - "output.port_tables.row_count"             # v3.0：行数 == 物理端口数
+    - "output.port_tables.empty_module_rows"     # v3.0：空模块行数 == 物理口数 − 实配模块数
+    - "output.port_tables.module_column"         # v3.0：模块列取值（实配描述 / 空 / 电口 / 功能口）
+    - "output.port_tables.functional_ports"      # 功能口是否入表、入表位置
+  comparable_when: "form_library_version matches AND spec_library_version matches AND mapping_version == 3.0 AND 业务方签字"
+  blocking_invariants:
+    - "端口表每张表的数据行数 = 该型号物理端口总数 × 该表设备台数"
+    - "无实配模块的物理端口必须保留行，模块列写「空」，不得删行"
+    - "实配模块数 = 模块列为具体模块描述的行数（电口/功能口不计）"
+    - "模块与端口必须同封装族（SFP 系列 / QSFP 系列），跨族不允许"
+    - "无实配模块的光口不得接链路（链路只能落在有模块的端口上）"
+    - "清单未声明实配模块数时须告警，不得静默按 0 或按满配处理"
+  signoff_items:
+    - "S6825-54HF 物理 56 口（54 业务 + Console + 管理口）、端口号 0/0/1..54、功能口无号确认（v3.6）"
+    - "S5554S-EI-D 物理 55 口（54 业务 + Console、无管理口）、端口号 0/0/1..54、功能口按型号实际确认（v3.6）"
+    - "F5000-M 主控 1 MGMT（0/0/1）+ 3 COMBO（0/0/2-4）+ Console（无号）+ 2×8 口 10GE（1/0/1..8、2/0/1..8）确认（v3.6）"
+    - "端口号统一 X/X/X 三段式、从 1 起（盒式跨速率连号 / 框式每槽位一组跨板卡不连号）确认（v3.6）"
+    - "功能口按型号实际登记（不强制补 MGMT）、入表排业务口之后、无号功能口 C 列留空确认（v3.6）"
+    - "无模块物理端口照样占行、模块列写「空」的呈现口径确认"
+
+port_table_template_library:
+  status: provided_by_business_v3_0
+  library_version: "0.3-template-lib-v3.0"
+  default_template_file: "D:/AI/engineering/AI设计-模板/网络设备默认模板表格.xlsx"
+  default_template_sheets: ["48个10GE+8个100GE", "48个GE+6个10GE", "8槽框式交换机"]
+  spec_ref: "template_mapping.yaml -> business_rules.port_table_template_library"
+  material_nature: "业务方明确给出的默认端口表样式骨架，非模板样例、非评测基线"
+  matching:
+    order: [model_template, default_template, config_only]
+    model_key: "厂家 + 型号（去空格、去 H3C/HUAWEI 前缀）"
+    score_rule: "低速口数偏差率 + 高速口数偏差率；低速形态完全不符（电口 vs 光口）+2.0"
+    same_model_rule: "同厂家同型号的多类设备必须命中同一套模板，差异只在端口数量与速率"
+  row_model:
+    rule: "一行一个物理端口。端口行数 = 型号物理端口总数（由设备型号规格库给出），与实配模块数无关"
+    block_gap: 2
+    note: "块间 2 行为设备块分隔版式，不属于数据行；模板多余块按实际设备数收敛不输出"
+  card_naming:
+    rule: "板卡名中的数量必须等于该板卡覆盖的端口行数（端口号列 1-24 → 板卡列 24*速率）"
+    merge_rule: "槽位/板卡列按连续段重新合并，合并区长度与端口区间严格一致"
+    cassette: "盒式 0 槽位下按速率分虚拟业务板卡（不可插拔），常规一组低速一组高速；Console/MGMT 各自独立板卡"
+    chassis: "框式按业务槽位物理板卡，板卡序号即槽位号且 ≤ 槽位数"
+  note_column:
+    rule: "备注列留空备用，不写「上联 / 互联 / 预留 / 空端口 / 功能端口」等状态词"
+    rationale: "状态由对端列与来源标记承载，备注列留给设计人员人工补充"
+  covered_fields:
+    - "output.port_tables.card_layout"           # 槽位 / 板卡顺序 / 端口号编排
+    - "output.port_tables.functional_ports"      # Console / MGMT 位置与命名
+    - "output.port_tables.port_count"            # 型号物理端口总数（v3.0：不再等于实配端口数）
+    - "output.port_tables.rate_and_package"      # 速率与封装随配置改写
+    - "output.port_tables.row_count"             # v2.9：端口行数 == 端口数
+    - "output.port_tables.card_span"             # v2.9：板卡名数量 == 覆盖行数
+    - "output.port_tables.note_column"           # v2.9：备注列恒空
+  comparable_when: "port_template_lib_version matches AND mapping_version == 3.0"
+  blocking_invariants:
+    - "模板命中的端口表列结构必须与设计表 Sheet 表头一致（增行不改列）"
+    - "端口数量必须等于型号规格库登记的物理端口总数，不得沿用模板固定行数（v3.0）"
+    - "同厂家同型号的不同设备类型必须命中同一 template_id，否则告警"
+    - "框式实配业务板卡数 ≤ 业务槽位数，超出阻断"
+    - "服务器等终端设备对端端口号统一为「待确认」，不作阻断项"
+    - "端口表数据区内每一行必须有端口号，不得出现无端口号的空行（v2.9）"
+    - "板卡名中的数量必须等于该板卡覆盖的端口行数，否则告警（v2.9）"
+    - "备注列必须为空，写入内容即告警（v2.9）"
+  layout_assertion_layering:
+    strict: ["sheet_exists", "headers", "col_widths", "state", "merges(header)"]
+    tolerant: ["merges(data)"]                   # 按配置增行/加块导致的数据区合并区变化
+    note: "数据区行数按实际端口重排属预期行为，只记为 data_area_changes，不判为版式保真失败"
+  signoff_items:
+    - "三套默认模板的板卡划分、功能口位置、列结构确认"
+    - "同型号不同配置复用同一模板、端口数量随配置改写口径确认"
+    - "框式板卡数 ≤ 槽位数、单块上限 48 口、主控板只列一套功能口确认"
+    - "服务器对端端口号标「待确认」为常态、不作为待办确认"
+    - "一行一个端口、无端口号不留行、块间 2 行分隔的版式确认（v2.9）"
+    - "板卡名数量与端口行数严格对应、槽位/板卡列按段合并的呈现确认（v2.9）"
+    - "备注列留空备用、状态不写入备注的确认（v2.9）"
+    - "端口表行数按物理端口数（非实配数）呈现的确认（v3.0）"
+
+signoff:
+  required: true
+  signer_role: 业务方领域设计工程师
+  checklist:
+    - "11 个 Sheet 名（含尾部空格）与角色确认"
+    - "设备清单逐行实例展开与配置列抽取结果复核"
+    - "机架正视 U 位与设备编号复核"
+    - "连接意图真值（I3-a 到位后）逐条复核"
+    - "材料表三项基准值 32/451/711 与电源线口径（清单优先 + 缺省 2 模块）复核"
+    - "9 台缺省电源模块设备的「电源模块数量待核实」提醒逐项复核"
+    - "规则基线说明（I3-b：I3-b1 端口占用 + I3-b2 线缆选型）两份基线归档"
+    - "上联 / 互联实例化口径（v2.4：互联设备范围、上联互联对、服务器不生成互联）复核"
+    - "端口占用顺序基线（I3-b1）5 条规则逐条复核"
+    - "三种用途分区形态、框式跨板卡同端口号、『11-10』笔误容错确认"
+    - "线缆选型基线（I3-b2）5 条规则逐条复核"
+    - "光模块技术参数.xlsx 字段映射、型号启用范围与字典版本确认"
+    - "MPO-MPO 生效与 MPO 混搭禁用（v2.7 已澄清）、OM4/OM5 延后、长度上限取两端较小值确认"
+    - "cable_matrix_version 升级为 0.4-core-baseline-v3.8 后的基线重新签字确认"
+    - "线缆选型规则可视化配置页（编辑/启停/干跑/版本）行为确认"
+    - "端口表模板库（v2.8）：三套默认模板的板卡划分、功能口位置、列结构确认"
+    - "同型号不同配置复用同一模板、端口数量随配置改写（48+8 → 48+6）口径确认"
+    - "框式板卡数 ≤ 业务槽位数、单块上限 48 口、主控板只列一套功能口确认"
+    - "服务器等终端设备对端端口号标「待确认」为常态、不作待办确认"
+  before_signoff: "JSON 仅供开发自测，不得用于验收或指标报告"
+  after_signoff: "manifest.yaml signed_off=true，四层比对器可正式运行"
+
+# ---------------------------------------------------------------- 9. 仍需补充的材料
+missing_inputs:
+  already_provided:
+    - id: I3-a
+      name: "组网.txt（8 条，仅局内链路）"
+      status: "2026-11-16 到位，缺口闭环"
+    - id: Q18
+      name: "电源线取值口径（清单优先 + 缺省 2 模块 + 待核实提醒）"
+      status: "2026-11-16 v2.3 闭环"
+    - id: Q19
+      name: "同类型互联语义（两两互联、两端同数量同端口；v2.4 限定仅网络设备）"
+      status: "2026-11-16 v2.3 闭环"
+    - id: V2-4-SEMANTICS
+      name: "上联语义 + 互联设备范围（业务方第三轮澄清）"
+      status: "2026-11-16 v2.4 闭环，已并入实例化规则与签字清单"
+    - id: I3-b1
+      name: "端口占用顺序基线（5 条权威规则）"
+      status: "2026-11-16 v2.5 到位，2026-11-18 工程侧放行；端口顺序类字段可比性解除"
+    - id: I3-b2
+      name: "线缆选型基线（5 条规则 + 光模块技术参数.xlsx 技术字典）"
+      status: "2026-11-16 v2.6 到位，2026-11-18 工程侧放行；线缆类型/规格字段可比性解除"
+    - id: V2-6-VISUAL
+      name: "线缆选型规则前端可视化配置页（编辑/修改/启用・关闭）"
+      status: "2026-11-16 v2.6 已纳入附录 E.5 与 Demo 验收清单，非开工前置"
+    - id: V2-7-MPO
+      name: "MPO 搭配口径澄清（MPO-MPO 生效、MPO-LC 等混搭禁用）"
+      status: "2026-11-16 v2.7 闭环，已并入生效组合矩阵与签字清单"
+  required_for_e2e: []
+  e2e_remaining_condition: "业务方对真值 JSON、port_allocation_baseline.yaml、cable_selection_baseline.yaml 的签字复核；cable_selection_baseline.yaml 须按 0.4-core-baseline-v3.8 重新签字（MPO-MPO 口径已闭环，v3.6 增补两端芯数一致性，v3.8 字典扩充至 153 条，含 OM4-OM5 等延后项与 MPO 型号启用范围确认）"
+  recommended:
+    - id: I6
+      name: "机房名称/编码、项目批次、供方/施工方、走线方式口径确认"
+      note: "真表布线表已含候选值，如「附楼7楼天翼云机房」"
+    - id: I7
+      name: "服务器网卡端口厂商字典"
+      note: "真表对端端口号存在三段式（5/0/25）与厂商特定命名混用"
+    - id: I3-c
+      name: "第 2 套不同规模/设备形态的完整四表（可选）"
+      note: "仅用于泛化性评测，非开工前置"
+    - id: I10
+      name: "准确性验收阈值与零容忍错误类型"
+    - id: I8
+      name: "扎带单位（条 / 包）"
+      note: "附录 B Q6 的剩余子项，已配置化，不阻塞开发"
+  not_required:
+    - "更多真实四表作为开工前置（已由业务方确认撤销）"
+    - "线缆长度真值（一期人工补填）"
+    - "出局链路对端信息（一期范围边界：留空并标记人工补充）"
+
+# ---------------------------------------------------------------- 10. 阻塞性判定（回应补充说明 6）
+blocking_assessment:
+  demo_development_P0_P2: "NOT_BLOCKED"
+  integration_regression_P3: "NOT_BLOCKED"
+  e2e_blind_test_and_acceptance_M4: "CONDITIONALLY_BLOCKED_BY: [business_signoff]"
+  conclusion: "当前输入不阻塞下一步推进，可立即开工 Demo（P0）；I3-a / Q18 / Q19 / I3-b1 / I3-b2、v2.4 上联/互联口径、v2.7 MPO 搭配口径、v3.6 芯数一致性与 v3.8 字典扩充均已闭环，M4 条件收敛为业务方按 0.4-core-baseline-v3.8 签字"
+  demo_scope:
+    inputs: ["设备清单", "机架正视", "eval/fixtures/offline_links.json"]
+    semantic_truth_available: "组网.txt（仅局内链路），Demo 期不用于语义层评分，留待 M4"
+    mode: offline_rules_only            # 不调用大模型
+    config_entries: "端口占用规则与模板库入口为空集 + 禁用态示例；线缆选型入口已内置 5 条基线规则与技术字典（v2.6），MPO-MPO 已生效（v2.7），两端芯数一致性生效（v3.6），混搭组合与延后项禁用"
+    outputs: ["6 个端口表 Sheet", "布线表", "材料表"]
+    acceptance:
+      - "版式保真 100%（Sheet 名/表头/合并区/块边界）"
+      - "派生一致性（连接数、分组数、光模块闭合、公式闭合）"
+      - "三个配置入口可增删改查且示例恒禁用"
+      - "线缆选型配置页（附录 E.5）可视化呈现与逐条启停符合验收清单第 6/7 条"
+    excluded: ["LLM 语义层准确率评测", "端口分配规则效果评测", "线缆选型正确性评测"]
+    excluded_note: "v2.6：三项基线均已到位，但按既定边界仍留待 M4 签字后执行，非 Demo 范围"

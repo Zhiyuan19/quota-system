@@ -1,0 +1,155 @@
+name: 通信工程设计辅助工具 · 规则资产包
+rulepack_version: '1.0'
+created_at: '2026-12-23 09:45:46'
+status: engineering_release
+note: 规则包只含数据（YAML 库 / golden 真值 / 模板文件），不含可执行代码；宿主设置 CAD_RULEPACK_DIR=<本目录> 即可让 cad.config
+  解析到包内资产。
+loader:
+  env: CAD_RULEPACK_DIR
+  required_file: rulepack.yaml
+  template_env_override: CAD_TEMPLATE_DIR
+  contract: cad.config / cad.pipeline.run / cad.generation.semantic
+version_binding:
+  ruleset_version: 0.2-core-baseline-v3.3
+  cable_matrix_version: 0.4-core-baseline-v3.8
+  port_template_lib_version: 0.3-template-lib-v3.0
+  spec_library_version: 0.5-spec-lib-v3.6
+  form_library_version: 0.1-form-lib-v3.6
+  mapping_version: '3.0'
+  optical_module_lib_version: 0.1-optical-lib-v3.8
+  cable_media_lib_version: 0.1-media-lib-v3.7
+signoff:
+  engineering_release: true
+  business_signoff_pending: true
+  note: 工程侧放行 ≠ 业务方已签；manifest 内 signer / sign_date 待业务方补录
+files:
+  cable_media_library.yaml:
+    sha256: dcd8e41cfe5ce03e56f07637f85cb074359925f5cdc0efff07bf7413103eaf04
+    bytes: 1478
+    role: rule_library
+  device_board_library.yaml:
+    sha256: 7e9e7155fee4c2feec86be1c3c9c0a09d023e64db7dd994b2a6666508d2f9dc9
+    bytes: 27829
+    role: rule_library
+  device_form_library.yaml:
+    sha256: 0cc0e8ff3ba5c653b0f28dfbd13ceac4e2033d06a1225b37f365e2124ff67b97
+    bytes: 9211
+    role: rule_library
+  device_spec_library.yaml:
+    sha256: c51a6c5899b05c331835e2701a29ea104bfa8b99b3b516f139317b696f5db40e
+    bytes: 386739
+    role: rule_library
+  golden/manifest.yaml:
+    sha256: 983f150f7e514c3806710e1b209a47f55ab6fde1256a859b0f94a215186b0e33
+    bytes: 3407
+    role: golden_manifest
+  golden/rules/cable_media_library.yaml:
+    sha256: 5c065524f7064f74cf2e9373b09fd5a4aac13ac6630552ac7deb3af5443e92c0
+    bytes: 1390
+    role: golden_rule_baseline
+  golden/rules/cable_selection_baseline.yaml:
+    sha256: 348d5c9373ae4e68bd2e29f9525f58f6916de69f4262f64b9f6343b7a7bad728
+    bytes: 11355
+    role: golden_rule_baseline
+  golden/rules/device_form_library.yaml:
+    sha256: 39ba548b442ffe77fcec96bcff36a070e66519b0a09816bcf87b70b2efc18307
+    bytes: 7671
+    role: golden_rule_baseline
+  golden/rules/device_spec_library.yaml:
+    sha256: 0e178d3c36fc565bdd0d413c6e31fa6fb31b990000cbf3b043dde8f144cf4277
+    bytes: 8069
+    role: golden_rule_baseline
+  golden/rules/optical_module_library.yaml:
+    sha256: 156ee098bb46580b0bbc7dc63a909c1e254f5dc8d688fcee3b65a03179dc3ea5
+    bytes: 1580
+    role: golden_rule_baseline
+  golden/rules/port_allocation_baseline.yaml:
+    sha256: 8316323f2a7de1c7aa5502f2774d740e5ff50b4f77cfb2bbfad77ad3b13cdc2b
+    bytes: 8782
+    role: golden_rule_baseline
+  golden/rules/port_table_template_library.yaml:
+    sha256: 65467a79fcc768e29417ca709bdc576982606279b8b441b2e13d6b7289c6aa7d
+    bytes: 7984
+    role: golden_rule_baseline
+  golden_standard_spec.yaml:
+    sha256: 9c4dd843bb0fc8851c31858c31de6f047f4b8aebeb064b420eef955da10df436
+    bytes: 34913
+    role: rule_library
+  high_availability_library.yaml:
+    sha256: 4a7ee20c91a0f591855ccf1eb17ab3ee0b1bced2380053c9ab9cb6af12c78848
+    bytes: 14438
+    role: rule_library
+  modeling/H3C_交换机模型_v0.2_含模板映射.json:
+    sha256: e6f45eebb69dc719eb6ca07f2c8ef09a5b2ee8e3e9958457a456a4c6b1d86ba2
+    bytes: 1287647
+    role: modeling_asset
+  modeling/H3C_交换机端口模板_v0.2.json:
+    sha256: 208fc611740e452fad6b0c0122370a86d0eb236f2e5a2137c9e2fb2ae3179abb
+    bytes: 197679
+    role: modeling_asset
+  modeling/H3C_型号命名逐段解析_v0.2.json:
+    sha256: c4cd3daccc7934c931fb6a3fb593d1aeb0a41fef9abc487c3afe0d6198cabbe1
+    bytes: 324018
+    role: modeling_asset
+  modeling/H3C_模板归并校验报告_v0.2.json:
+    sha256: 04fb148a4873bcc88d8fd56ec3b2cdb1748613f2bd706b19754c08b803ad5466
+    bytes: 503
+    role: modeling_asset
+  modeling/Ruijie_board_library_manual_boards_v0.2.yaml:
+    sha256: 837cc13b05db30b8101c08b860e3c03d84d111f3e5cc65a708044ce282bd4ffb
+    bytes: 27434
+    role: modeling_asset
+  modeling/Ruijie_交换机硬件中间模型_v0.2.json:
+    sha256: 483293adbd691b7dd9b8b9ddb0ef839427b4cb789520b36deb9e5f560becbe5a
+    bytes: 513642
+    role: modeling_asset
+  modeling/Ruijie_建模统计摘要_v0.2.json:
+    sha256: b1d6c0241662625033c16d841a1f7cac177d5ce9c2b2e0dfbc1a6f0844ff139c
+    bytes: 1278
+    role: modeling_asset
+  modeling/Ruijie_设备型号库增量候选_v0.2_未评审.yaml:
+    sha256: 8468d4d11446f0b4077ee0fb862341fa0cac5e132f8616b3a63d153935236be2
+    bytes: 40302
+    role: modeling_asset
+  modeling/板卡库补全校验.json:
+    sha256: 194507ac2535eca41b2edfa60097b3bf194606103c20fe3b4d955a2fa8eb52e4
+    bytes: 1433
+    role: modeling_asset
+  modeling_summary.yaml:
+    sha256: be57d1d6fe495dc08dd9da6133d2b3cc524f5d0fd5d9a569f2f1658b824da7b1
+    bytes: 632
+    role: rule_library
+  network_topology_rules.yaml:
+    sha256: 3525ba60421c515d4cab8eebbb850d1bc370ef6d48688e9bece2c7927949a451
+    bytes: 53143
+    role: rule_library
+  optical_module_library.yaml:
+    sha256: 3dd3d7380d892fa8a319a65b417556d40cfdf45b1544c57a899dd5deefead59e
+    bytes: 39071
+    role: rule_library
+  template_mapping.yaml:
+    sha256: 5bf417bacf9d3f520d485de7555fc2d721691ff5eeb3029901e398117a8373cd
+    bytes: 66876
+    role: rule_library
+  templates/光模块技术参数.xlsx:
+    sha256: f8b25fd7a758020d5abec3854cf171f081dfdf69bdf2314783a36d40ad5c331b
+    bytes: 24779
+    role: template_asset
+  templates/完整设计表.xlsx:
+    sha256: 69ce150d71204cd8d4ba33c7c547b77494ff437d3e283d618bf481fffb88161f
+    bytes: 127279
+    role: template_asset
+  templates/组网.txt:
+    sha256: 646e510aa8f9982178a9f57332ed04d895672f75d8612851b825e5130aa838d3
+    bytes: 1186
+    role: template_asset
+  templates/网络设备默认模板表格.xlsx:
+    sha256: 52190425eb044f5729a7f5a25e20d872de8e9455b23510cd47d37200c3dc917c
+    bytes: 23346
+    role: template_asset
+counts:
+  libraries: 10
+  golden_files: 8
+  templates: 4
+  total: 31
+  modeling_files: 9

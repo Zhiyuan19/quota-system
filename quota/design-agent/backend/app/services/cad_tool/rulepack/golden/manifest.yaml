@@ -1,0 +1,58 @@
+# 金标准 manifest —— 主源声明、规则版本绑定、可比条件、签字状态
+# 结构契约见 golden_standard_spec.yaml -> artifacts.files.manifest.yaml.required_fields
+#
+# 2026-11-18 工程侧统一放行：五份规则基线 status 置 signed_off，评测四层比对器
+# 据此把对应字段从 SKIPPED(reason=signoff_pending) 转为正式可比。
+# 2026-12-22 基线对齐 v3.6：型号规格库升 0.5-spec-lib-v3.6、设备形态库升 0.1-form-lib-v3.6
+# （端口号 X/X/X 从 1 起、功能口按型号实际、4 形态、三型号 56/55/21），两份真值哈希已重算。
+# 2026-12-22 基线对齐 v3.8：光模块字典扩至 153 条（9507 手册 112 条 + 9519 三条 25GE + 3819 三条 CFP2，
+# 新增 GE系列 / CFP2 / MPO-24），光模块库升 0.1-optical-lib-v3.8，线缆选型基线按字典变更策略
+# 重新基线化升 0.4-core-baseline-v3.8；两份真值哈希已重算。
+# 注意：signer / sign_date 为业务方签字留位，当前未代填；本文件不得视为业务方已签的法律记录。
+
+golden_version: "1.0"
+source_sha256:
+  source_file: "D:/AI/engineering/AI设计-模板/完整设计表.xlsx"
+  source: "69ce150d71204cd8d4ba33c7c547b77494ff437d3e283d618bf481fffb88161f"
+  source_note: "2026-11-18 现场计算；主模板为唯一权威版式源"
+  note: "下列 hashes 为七份规则/数据真值文件自身哈希（五份规则基线 + 光模块库 + 介质库）"
+  rules:
+    port_allocation_baseline.yaml: "8316323f2a7de1c7aa5502f2774d740e5ff50b4f77cfb2bbfad77ad3b13cdc2b"
+    cable_selection_baseline.yaml: "348d5c9373ae4e68bd2e29f9525f58f6916de69f4262f64b9f6343b7a7bad728"
+    port_table_template_library.yaml: "65467a79fcc768e29417ca709bdc576982606279b8b441b2e13d6b7289c6aa7d"
+    device_spec_library.yaml: "0e178d3c36fc565bdd0d413c6e31fa6fb31b990000cbf3b043dde8f144cf4277"
+    device_form_library.yaml: "39ba548b442ffe77fcec96bcff36a070e66519b0a09816bcf87b70b2efc18307"
+    optical_module_library.yaml: "156ee098bb46580b0bbc7dc63a909c1e254f5dc8d688fcee3b65a03179dc3ea5"
+    cable_media_library.yaml: "5c065524f7064f74cf2e9373b09fd5a4aac13ac6630552ac7deb3af5443e92c0"
+
+signed_off: true
+signoff_mode: engineering_release        # 工程侧放行；业务方逐条签字仍待补录
+signer: "待业务方领域设计工程师补录"
+sign_date: "待补录"
+signed_off_at: "2026-11-18"
+business_signoff_pending: true
+
+versions:
+  ruleset_version: "0.2-core-baseline-v3.3"
+  cable_matrix_version: "0.4-core-baseline-v3.8"
+  port_template_lib_version: "0.3-template-lib-v3.0"
+  spec_library_version: "0.5-spec-lib-v3.6"
+  form_library_version: "0.1-form-lib-v3.6"
+  mapping_version: "3.0"
+  optical_module_lib_version: "0.1-optical-lib-v3.8"
+  cable_media_lib_version: "0.1-media-lib-v3.7"
+
+comparable_when:
+  - "signed_off == true"
+  - "版本绑定与 golden_standard_spec.yaml::version_binding 全等"
+  - "规则真值文件 sha256 与本文件记录一致"
+otherwise: "输出 SKIPPED(reason)，仍校验不变量，不判 FAIL"
+
+signoff_scope:
+  - "9.4 端口占用 0.2-core-baseline-v3.3"
+  - "9.5 线缆选型 0.4-core-baseline-v3.8"
+  - "9.6 端口表模板库 0.3-template-lib-v3.0"
+  - "9.7 型号规格库 0.5-spec-lib-v3.6"
+  - "设备形态库 0.1-form-lib-v3.6"
+  - "光模块信号及参数库 0.1-optical-lib-v3.8"
+  - "线缆介质库 0.1-media-lib-v3.7"

@@ -46,7 +46,7 @@ FORMULA_COLS = {
 # 期望的 列 → 字段（以 writer 为准）
 EXPECTED_COLS = {
     "表三甲": {"B": "quota_no", "C": "quota_name", "D": "unit", "E": "quantity",
-               "F": "skilled_days", "G": "unskilled_days"},
+               "F": "skilled_days", "G": "unskilled_days", "K": "calc_note"},
     "表三丙": {"B": "quota_no", "C": "quota_name", "D": "unit", "E": "quantity",
                "F": "machine_name", "G": "machine_qty_per_unit", "H": "machine_unit_price"},
     "表四主材": {"B": "material_name", "C": "material_spec", "D": "unit", "E": "quantity",

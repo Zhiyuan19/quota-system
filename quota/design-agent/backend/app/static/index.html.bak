@@ -1,0 +1,1503 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>设计图纸辅助生成智能体 · 输入文件中心与在线编辑</title>
+<link rel="icon" href="data:," />
+<style>
+  :root{
+    --bg:#f5f7fb; --panel:#ffffff; --line:#e5e9f0; --text:#1f2937; --muted:#6b7280;
+    --primary:#2563eb; --primary-soft:#eff6ff; --ok:#059669; --warn:#d97706; --err:#dc2626;
+    --chip:#f1f5f9; --radius:12px; --edit:#2563eb; --chg:#d97706;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:"Microsoft YaHei","PingFang SC",system-ui,-apple-system,sans-serif;font-size:14px}
+  header{height:56px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 20px;gap:12px}
+  header h1{font-size:16px;margin:0;font-weight:600}
+  header .tag{font-size:12px;background:var(--primary-soft);color:var(--primary);padding:2px 8px;border-radius:999px}
+  header .spacer{flex:1}
+  header a{color:var(--muted);font-size:12px;text-decoration:none}
+  .layout{display:flex;height:calc(100vh - 56px);gap:16px;padding:16px}
+  .sidebar{width:280px;flex:none;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);display:flex;flex-direction:column;overflow:hidden}
+  .sidebar h2{font-size:13px;color:var(--muted);margin:0;padding:14px 14px 8px;font-weight:500}
+  .project-form{padding:0 14px 12px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line)}
+  input[type=text],select,textarea{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:13px;outline:none;font-family:inherit;background:#fff;color:var(--text)}
+  input[type=text]:focus,select:focus,textarea:focus{border-color:var(--primary)}
+  .project-form input{width:100%}
+  button{cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 12px;font-size:13px;color:var(--text);font-family:inherit}
+  button.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+  button.primary:hover{background:#1d4ed8}
+  button.ghost{padding:4px 8px;font-size:12px}
+  button.danger{color:var(--err);border-color:#fecaca}
+  button:disabled{opacity:.55;cursor:not-allowed}
+  .project-list{overflow:auto;flex:1;padding:8px}
+  .project-item{padding:10px 10px;border-radius:8px;cursor:pointer;margin-bottom:4px}
+  .project-item:hover{background:#f8fafc}
+  .project-item.active{background:var(--primary-soft);color:var(--primary)}
+  .project-item .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .project-item .meta{font-size:12px;color:var(--muted);margin-top:3px}
+  .main{flex:1;display:flex;flex-direction:column;gap:12px;min-width:0;overflow:auto}
+  .empty{flex:1;display:flex;align-items:center;justify-content:center;color:var(--muted);border:1px dashed var(--line);border-radius:var(--radius);background:var(--panel);padding:20px;text-align:center}
+  .project-head{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .project-head .title{font-size:16px;font-weight:600}
+  .project-head .sub{font-size:12px;color:var(--muted);margin-top:4px}
+  .summary{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+  .chip{background:var(--chip);border-radius:999px;padding:4px 10px;font-size:12px;color:#334155}
+  .tabs{display:flex;gap:8px}
+  .tab{padding:7px 14px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:13px}
+  .tab.active{background:var(--primary);border-color:var(--primary);color:#fff}
+  .toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .upload-box{border:1px dashed #b6c3d6;border-radius:var(--radius);background:#fbfcff;padding:10px 14px;display:flex;align-items:center;gap:10px;flex:1;min-width:260px;flex-wrap:wrap}
+  .upload-box small{color:var(--muted)}
+  .files{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:2px}
+  .file-card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;align-items:center;gap:12px}
+  .kind-icon{width:38px;height:38px;border-radius:9px;background:var(--primary-soft);color:var(--primary);font-weight:700;font-size:11px;display:flex;align-items:center;justify-content:center;flex:none}
+  .file-main{flex:1;min-width:0}
+  .file-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .file-meta{font-size:12px;color:var(--muted);margin-top:4px;display:flex;gap:10px;flex-wrap:wrap}
+  .status{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--chip);color:#475569;white-space:nowrap}
+  .status.parsed,.status.pass{background:#ecfdf5;color:var(--ok)}
+  .status.failed,.status.fail{background:#fef2f2;color:var(--err)}
+  .status.pending_p3,.status.unsupported,.status.warn{background:#fffbeb;color:var(--warn)}
+  .status.parsing,.status.info{background:#eff6ff;color:var(--primary)}
+  .file-actions{display:flex;gap:6px;flex:none;align-items:center}
+
+  /* workbench */
+  .workbench{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+  .wb-left{flex:1 1 430px;min-width:360px;display:flex;flex-direction:column;gap:8px}
+  .wb-right{flex:1 1 420px;min-width:360px;display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 210px);overflow:auto}
+  .card-title{font-size:14px;font-weight:600;margin:0 0 4px;display:flex;align-items:center;gap:8px}
+  .ops-area{width:100%;min-height:215px;font-family:Consolas,monospace;font-size:12px;line-height:1.45;resize:vertical}
+  .form-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .form-row input[type=text]{flex:1;min-width:150px}
+  .cs-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fff}
+  .cs-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .cs-name{font-weight:600;font-size:13px;flex:1;min-width:120px}
+  .cs-sub{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5}
+  .cs-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
+  .cs-actions a{text-decoration:none}
+  .mini-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+  .mini-chip{font-size:11px;background:#f8fafc;border:1px solid var(--line);border-radius:999px;padding:2px 7px;color:#475569}
+  .empty-note{font-size:12px;color:#9ca3af;padding:8px 2px}
+  /* AI 设计助手 */
+  .ai-card{width:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:8px}
+  .ai-row{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+  .ai-input{flex:1 1 480px;min-height:68px;font-size:13px;line-height:1.55;padding:8px 10px;border:1px solid var(--line);border-radius:8px;resize:vertical;outline:none;font-family:inherit}
+  .ai-input:focus{border-color:var(--primary)}
+  .ai-side{display:flex;flex-direction:column;gap:6px;width:200px;flex:none}
+  .ai-side input{width:100%;box-sizing:border-box}
+  .ai-status{font-size:11px;color:#64748b;line-height:1.4}
+  .ai-reply{background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.6;white-space:pre-wrap}
+  .ai-list{margin:6px 0 0 0;padding-left:18px;font-size:12px;color:#475569;line-height:1.6}
+  .ai-json{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:8px 10px;font-size:11px;line-height:1.5;overflow:auto;max-height:220px;white-space:pre}
+  .ai-issue{font-size:12px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 9px;margin-top:6px;white-space:pre-wrap}
+  .ai-ok{font-size:12px;color:#15803d;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:6px 9px;margin-top:6px}
+  details.ai-details{margin-top:6px}
+  details.ai-details summary{cursor:pointer;font-size:12px;color:#475569}
+
+
+  /* P7 右侧设计助手对话窗 */
+  .chat-dock{width:380px;flex:none;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  .chat-dock.collapsed{width:46px;align-items:center}
+  .chat-collapsed{display:none;flex-direction:column;align-items:center;padding-top:12px;gap:10px;width:100%}
+  .chat-dock.collapsed .chat-collapsed{display:flex}
+  .chat-dock.collapsed .chat-expanded{display:none}
+  .chat-vert{writing-mode:vertical-rl;letter-spacing:4px;color:#6b7280;font-size:12px;user-select:none;margin-top:4px}
+  .chat-expanded{display:flex;flex-direction:column;min-height:0;flex:1}
+  .chat-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+  .chat-title{font-weight:600;font-size:14px}
+  .chat-sub{font-size:11px;color:var(--muted);max-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chat-msgs{flex:1;min-height:0;overflow:auto;padding:12px 10px;background:#fafcff;display:flex;flex-direction:column;gap:12px}
+  .chat-empty{padding:16px 8px;color:#64748b;font-size:12.5px;line-height:1.7}
+  .chat-empty .ce-title{font-weight:700;font-size:15px;color:#1f2937;margin-bottom:4px}
+  .chat-empty .ce-desc{margin-bottom:10px}
+  .chat-sugs{display:flex;flex-direction:column;gap:6px}
+  .chat-sugs button{text-align:left;font-size:12px;padding:7px 9px;background:#fff;border:1px solid var(--line);border-radius:8px;white-space:normal;line-height:1.45}
+  .chat-sugs button:hover{border-color:var(--primary);color:var(--primary)}
+  .chat-row{display:flex;gap:8px;align-items:flex-start}
+  .chat-row.user{flex-direction:row-reverse}
+  .chat-avatar{width:26px;height:26px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;background:#eff6ff;color:#2563eb}
+  .chat-avatar.user{background:#e0f2fe;color:#0284c7}
+  .chat-bubble{max-width:calc(100% - 38px);min-width:0;border-radius:12px;padding:8px 10px;font-size:12.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid #e8edf5;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+  .chat-bubble.user{background:linear-gradient(135deg,#0ea5e9,#3b82f6);color:#fff;border:none;border-radius:12px 12px 4px 12px}
+  .chat-bubble.sys{background:#f8fafc;border-style:dashed}
+  .chat-sys-title{font-weight:600;font-size:12px;margin-bottom:2px}
+  .chat-at{color:#1d4ed8;background:#eff6ff;border-radius:4px;padding:0 3px;font-weight:600}
+  .chat-bubble.user .chat-at{color:#fff;background:rgba(255,255,255,.22)}
+  .chat-refs-inline{font-size:11px;color:#64748b;margin-top:4px}
+  .chat-bubble.user .chat-refs-inline{color:rgba(255,255,255,.85)}
+  .chat-note{font-size:12px;color:#475569;margin-top:6px}
+  .chat-note.warn{color:#b45309}
+  .chat-note ul{margin:3px 0 0;padding-left:17px}
+  .chat-stat-line{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+  .chat-stat-line .stat{font-size:11px;padding:2px 6px;border-radius:6px;background:#f8fafc;border:1px solid var(--line);color:#334155}
+  .chat-stat-line .stat.add{background:#ecfdf5;color:#047857;border-color:#a7f3d0}
+  .chat-stat-line .stat.chg{background:#fffbeb;color:#b45309;border-color:#fde68a}
+  .chat-stat-line .stat.del{background:#fef2f2;color:#b91c1c;border-color:#fecaca}
+  .chat-issue{font-size:11.5px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:7px;padding:5px 7px;margin-top:6px;white-space:pre-wrap}
+  .chat-details summary{cursor:pointer;font-size:11.5px;color:#64748b;margin-top:5px}
+  .chat-json{background:#0f172a;color:#e2e8f0;border-radius:7px;padding:6px 8px;font-size:10.5px;line-height:1.45;overflow:auto;max-height:160px;white-space:pre;margin:5px 0 0}
+  .chat-card-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:7px}
+  .chat-card-actions button{padding:4px 10px;font-size:12px}
+  .chat-card-actions a{text-decoration:none}
+  .chat-applied-ok{font-size:11.5px;color:#15803d;margin-top:5px}
+  .chat-applied-card .chat-card-actions{margin-top:6px}
+  .chat-typing{color:#64748b;font-size:12px}
+  .chat-compose{border-top:1px solid var(--line);padding:8px 10px 10px;background:#fff;position:relative;display:flex;flex-direction:column;gap:6px}
+  .chat-refs{display:flex;gap:5px;flex-wrap:wrap}
+  .chat-ref-chip{display:inline-flex;align-items:center;gap:4px;font-size:11px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:999px;padding:2px 4px 2px 8px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chat-ref-chip button{border:none;background:transparent;padding:0 3px;font-size:12px;color:#1d4ed8;cursor:pointer}
+  .chat-textarea{width:100%;resize:none;font-size:13px;line-height:1.5;border:1px solid var(--line);border-radius:9px;padding:8px 9px;outline:none;font-family:inherit;min-height:54px;max-height:140px}
+  .chat-textarea:focus{border-color:var(--primary)}
+  .chat-actions{display:flex;align-items:center;gap:8px}
+  .chat-upload-btn{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:12px;cursor:pointer;color:#334155;background:#fff;white-space:nowrap}
+  .chat-upload-btn:hover{border-color:var(--primary);color:var(--primary)}
+  .chat-upload-btn input{display:none}
+  .chat-hint{font-size:11px;color:#94a3b8;flex:1;line-height:1.35}
+  .chat-mention{display:none;position:absolute;left:10px;right:10px;bottom:calc(100% - 4px);background:#fff;border:1px solid var(--line);border-radius:9px;box-shadow:0 -8px 24px rgba(15,23,42,.14);max-height:220px;overflow:auto;z-index:5}
+  .chat-mention-item{display:flex;flex-direction:column;gap:2px;padding:7px 10px;cursor:pointer;border-bottom:1px solid #f1f5f9}
+  .chat-mention-item:hover{background:#eff6ff}
+  .chat-mention-item .cm-name{font-size:12.5px;font-weight:600;word-break:break-all}
+  .chat-mention-item .cm-meta{font-size:11px;color:#64748b}
+  .chat-mention-empty{padding:9px 10px;font-size:12px;color:#94a3b8}
+
+  /* file preview drawer */
+  .overlay{position:fixed;inset:0;background:rgba(15,23,42,.35);display:none;z-index:20}
+  .overlay.show{display:block}
+  .drawer{position:fixed;top:0;right:-720px;width:min(720px,92vw);height:100vh;background:#fff;z-index:21;transition:right .18s ease;display:flex;flex-direction:column;box-shadow:-8px 0 30px rgba(15,23,42,.18)}
+  .drawer.show{right:0}
+  .drawer-head{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+  .drawer-head .title{font-weight:600;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .drawer-body{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:14px}
+  .section-title{font-size:12px;color:var(--muted);font-weight:600;margin:0 0 6px}
+  .block{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:6px;background:#fcfdff}
+  .block .loc{font-size:11px;color:var(--primary);font-family:Consolas,monospace}
+  .block .txt{font-size:12px;color:#334155;margin-top:4px;white-space:pre-wrap;word-break:break-all;max-height:120px;overflow:auto}
+  .fact{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:6px;background:#fff}
+  .fact .top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .badge{font-size:11px;background:var(--primary-soft);color:var(--primary);border-radius:6px;padding:1px 6px}
+  .badge.st-new{background:#fef2f2;color:#dc2626}
+  .badge.st-chg{background:#fffbeb;color:#b45309}
+  .badge.st-move{background:#fff7ed;color:#c2410c}
+  .badge.st-edit{background:#eff6ff;color:#2563eb}
+  .badge.st-base{background:#f1f5f9;color:#64748b}
+  .fact .val{font-size:12px;color:#334155;margin-top:4px;word-break:break-all;white-space:pre-wrap}
+  .fact .ev{font-size:11px;color:var(--muted);margin-top:4px;font-family:Consolas,monospace;word-break:break-all}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#111827;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;display:none;z-index:120;max-width:80vw;text-align:center}
+  .toast.show{display:block}
+  .loading{font-size:12px;color:var(--primary)}
+
+  /* online editor */
+  .editor-overlay{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:60;display:none;align-items:center;justify-content:center;padding:14px}
+  .editor-overlay.show{display:flex}
+  .editor{width:min(1540px,98vw);height:min(960px,96vh);background:#fff;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px rgba(15,23,42,.28)}
+  .editor-top{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .editor-title{flex:1;min-width:240px;display:flex;flex-direction:column;gap:2px}
+  .editor-title b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60vw}
+  .editor-title span{font-size:11px;color:var(--muted)}
+  .editor-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .editor-actions a{text-decoration:none}
+  .editor-body{flex:1;display:flex;min-height:0}
+  .editor-grid-pane{flex:1;min-width:0;display:flex;flex-direction:column;padding:10px 12px;gap:8px}
+  .ed-hint{font-size:11px;color:var(--muted);display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+  .ed-legend{display:inline-flex;align-items:center;gap:4px}
+  .ed-legend i{display:inline-block;width:12px;height:12px;border-radius:2px;border:2px solid #f59e0b}
+  .ed-legend i.edit{border-color:#2563eb}
+  .wb-tabs{display:flex;gap:6px;flex-wrap:wrap}
+  .wb-tabs button{padding:4px 8px;font-size:12px;border-radius:6px}
+  .wb-tabs button.active{background:var(--primary);border-color:var(--primary);color:#fff}
+  .wb-wrap{overflow:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
+  .ed-wrap{flex:1;min-height:0}
+  table.wb{border-collapse:collapse;font-size:11px;width:max-content}
+  table.wb td{border:1px solid #d1d5db;padding:2px 5px;min-width:34px;max-width:230px;white-space:pre-wrap;word-break:break-all;vertical-align:middle;line-height:1.35}
+  table.wb td.rowhdr{background:#f8fafc;color:#64748b;text-align:center;min-width:28px;position:sticky;left:0;z-index:2}
+  table.wb td.f{color:#b45309;font-family:Consolas,monospace;font-size:10px}
+  table.wb td.bold{font-weight:600}
+  table.wb.editable td[data-coord]{cursor:cell}
+  table.wb.editable td[data-coord]:hover{filter:brightness(.96)}
+  table.wb td.chg{box-shadow:inset 0 0 0 2px #f59e0b}
+  table.wb td.chg[data-mstatus="已编辑"]{box-shadow:inset 0 0 0 2px #2563eb}
+  table.wb td.selected{outline:3px solid #2563eb;outline-offset:-3px;position:relative;z-index:1}
+  .inspector{width:340px;flex:none;border-left:1px solid var(--line);padding:12px 14px;overflow:auto;display:flex;flex-direction:column;gap:12px;background:#fcfdff}
+  .insp-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .insp-head b{font-size:15px;font-family:Consolas,monospace}
+  .insp-label{font-size:12px;color:var(--muted);font-weight:600;margin-bottom:4px}
+  .insp-current{border:1px solid var(--line);border-radius:8px;padding:8px;background:#fff;font-family:Consolas,monospace;font-size:12px;white-space:pre-wrap;word-break:break-all;max-height:120px;overflow:auto}
+  .insp-section{border-top:1px dashed var(--line);padding-top:10px}
+  .insp-textarea{width:100%;min-height:74px;font-family:Consolas,monospace;font-size:12px;line-height:1.45;resize:vertical}
+  .insp-textarea:disabled{background:#f1f5f9;color:#94a3b8}
+  .chk{display:flex;align-items:center;gap:6px;font-size:12px;color:#475569;margin:6px 0;cursor:pointer}
+  .chk input{accent-color:var(--primary)}
+  .insp-note{width:100%;font-size:12px;padding:6px 8px}
+  .row-btns{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .hist-item{border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:#fff;margin-top:6px;font-size:12px}
+  .hist-item .h-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .hist-item .h-diff{font-family:Consolas,monospace;font-size:11px;color:#334155;margin-top:4px;word-break:break-all;white-space:pre-wrap}
+  .hist-item .h-meta{font-size:11px;color:var(--muted);margin-top:3px}
+  .prov-item{border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:#fff;margin-top:6px;font-size:12px}
+  .prov-item .p-key{font-weight:600;word-break:break-all}
+  .prov-item .p-cite{color:var(--primary);font-size:11px;margin-top:3px;word-break:break-all}
+  .prov-item .p-remark{color:var(--muted);font-size:11px;margin-top:3px;word-break:break-all;white-space:pre-wrap}
+
+  /* modal panels */
+  .modal-overlay{position:fixed;inset:0;background:rgba(15,23,42,.42);z-index:90;display:none;align-items:center;justify-content:center;padding:18px}
+  .modal-overlay.show{display:flex}
+  .modal{width:min(1000px,96vw);max-height:90vh;background:#fff;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 18px 50px rgba(15,23,42,.3)}
+  .modal-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+  .modal-head b{flex:1;font-size:14px}
+  .modal-body{padding:14px;overflow:auto;display:flex;flex-direction:column;gap:12px}
+  .stat-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .stat{font-size:12px;border-radius:8px;padding:5px 9px;background:#f8fafc;border:1px solid var(--line)}
+  .stat.add{background:#ecfdf5;color:#047857;border-color:#a7f3d0}
+  .stat.del{background:#fef2f2;color:#b91c1c;border-color:#fecaca}
+  .stat.chg{background:#fffbeb;color:#b45309;border-color:#fde68a}
+  .stat.edit{background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe}
+  .diff-group{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fff}
+  .diff-group h4{margin:0 0 6px;font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .diff-item{border-top:1px dashed var(--line);padding:6px 0;font-size:12px}
+  .diff-item:first-of-type{border-top:none}
+  .diff-item .d-title{font-weight:600;word-break:break-all}
+  .diff-item .d-chg{font-family:Consolas,monospace;font-size:11px;color:#475569;margin-top:3px;white-space:pre-wrap;word-break:break-all}
+  .diff-item .d-cite{font-size:11px;color:var(--primary);margin-top:3px;word-break:break-all}
+  .check-item{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fff;display:flex;gap:10px;align-items:flex-start}
+  .check-item .c-main{flex:1;min-width:0}
+  .check-item .c-title{font-weight:600;font-size:12px}
+  .check-item .c-msg{font-size:12px;color:#475569;margin-top:3px;word-break:break-all;white-space:pre-wrap}
+  .check-item .c-detail{font-size:11px;color:#64748b;margin-top:4px;white-space:pre-wrap;word-break:break-all}
+  .prov-table{width:100%;border-collapse:collapse;font-size:12px}
+  .prov-table th,.prov-table td{border:1px solid var(--line);padding:5px 7px;text-align:left;vertical-align:top;word-break:break-all}
+  .prov-table th{background:#f8fafc;color:#475569;font-weight:600}
+  .formula-lock{font-size:11px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:5px 7px;margin-bottom:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>设计图纸辅助生成智能体</h1>
+  <span class="tag">P7 · 文件中心 / 图纸工作台 / 设计助手</span>
+  <span class="spacer"></span>
+  <a href="/docs" target="_blank">API 文档</a>
+</header>
+<div class="layout">
+  <aside class="sidebar">
+    <h2>项目</h2>
+    <div class="project-form">
+      <input id="newProjectName" type="text" placeholder="项目名称（如：惠州四期扩容试点）" />
+      <input id="newProjectSite" type="text" placeholder="地市 / 局点（可选）" />
+      <button class="primary" onclick="createProject()">新建项目</button>
+    </div>
+    <div class="project-list" id="projectList"></div>
+  </aside>
+  <main class="main" id="mainArea">
+    <div class="empty" id="emptyState">左侧选择或新建项目；上传方案 / 查勘表 / 图纸后，系统抽取文本与事实并保留证据定位。<br/>生成图纸后可在「图纸工作台」进入在线编辑、校验、差异与溯源。</div>
+  </main>
+  <aside class="chat-dock" id="chatDock">
+    <div class="chat-collapsed">
+      <button class="ghost" onclick="toggleChatDock()" title="展开设计助手">«</button>
+      <div class="chat-vert">设计助手</div>
+    </div>
+    <div class="chat-expanded">
+      <div class="chat-head">
+        <div class="chat-title">设计助手</div>
+        <div class="chat-sub" id="chatSub">未选择项目</div>
+        <span style="flex:1"></span>
+        <button class="ghost" onclick="loadChat()" title="刷新对话">刷新</button>
+        <button class="ghost" onclick="toggleChatDock()" title="收起">»</button>
+      </div>
+      <div class="chat-msgs" id="chatMsgs"></div>
+      <div class="chat-compose">
+        <div class="chat-refs" id="chatRefs"></div>
+        <div class="chat-mention" id="chatMention"></div>
+        <textarea id="chatInput" class="chat-textarea" rows="2" placeholder="描述设计变更或提问；输入 @ 引用已上传文件，Enter 发送，Shift+Enter 换行" oninput="chatInputChanged(this)" onkeydown="chatKeyDown(event,this)"></textarea>
+        <div class="chat-actions">
+          <label class="chat-upload-btn" title="上传更多输入文件（PDF/Word/PPT/Excel/Visio/DWG），系统自动解析后可用于对话">📎 附件<input type="file" id="chatFileInput" multiple accept=".xlsx,.xls,.csv,.docx,.pdf,.pptx,.vsd,.vsdx,.vsdm,.dwg,.dxf,.png,.jpg,.jpeg,.txt" onchange="chatUploadFiles(this)" /></label>
+          <span class="chat-hint" id="chatHint">Enter 发送 · Shift+Enter 换行 · @ 引用文件</span>
+          <button class="primary" id="chatSendBtn" onclick="chatSend()">发送</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- 文件预览抽屉（P1/P3） -->
+<div class="overlay" id="overlay" onclick="closeDrawer()"></div>
+<div class="drawer" id="drawer">
+  <div class="drawer-head">
+    <div class="title" id="drawerTitle">文件预览</div>
+    <button class="ghost" onclick="closeDrawer()">关闭</button>
+  </div>
+  <div class="drawer-body" id="drawerBody"></div>
+</div>
+
+<!-- 在线编辑全屏工作区（P4） -->
+<div class="editor-overlay" id="editorOverlay">
+  <div class="editor">
+    <div class="editor-top">
+      <div class="editor-title">
+        <b id="edTitle">产出图纸在线编辑</b>
+        <span id="edSub">点击单元格查看溯源并编辑；公式单元格默认保护</span>
+      </div>
+      <div class="editor-actions">
+        <button onclick="editorShowDiff()">变更差异</button>
+        <button onclick="editorShowValidation()">校验结果</button>
+        <button onclick="editorShowProvenance()">溯源总览</button>
+        <button onclick="editorRecalc()">LibreOffice 重算</button>
+        <button onclick="editorBackToFiles()">输入文件</button>
+        <a id="edDownload" href="#" target="_blank"><button>下载 xlsx</button></a>
+        <button class="primary" onclick="closeEditor()">完成 / 关闭</button>
+      </div>
+    </div>
+    <div class="editor-body">
+      <div class="editor-grid-pane">
+        <div class="wb-tabs" id="edTabs"></div>
+        <div class="ed-hint">
+          <span>点击任意单元格 → 右侧查看「出处 / 变更依据 / 编辑历史」并在线修改（改动会立即落盘并备份）</span>
+          <span class="ed-legend"><i></i> 变更行</span>
+          <span class="ed-legend"><i class="edit"></i> 已在线编辑</span>
+          <span id="edSheetInfo"></span>
+        </div>
+        <div class="wb-wrap ed-wrap" id="edGrid"><div class="loading" style="padding:12px">加载图纸…</div></div>
+      </div>
+      <aside class="inspector" id="edInspector">
+        <div class="empty-note">请选择左侧单元格。<br/>- 蓝/橙描边表示该格所在行有新增调整或已被在线编辑<br/>- 公式列以橙色等宽字体显示；修改公式需先解锁<br/>- 本机未装 LibreOffice，公式在 Excel/WPS 打开时自动重算</div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- 通用面板（差异 / 校验 / 溯源总览 / 预览弹层） -->
+<div class="modal-overlay" id="panelOverlay" onclick="if(event.target===this) closePanel()">
+  <div class="modal">
+    <div class="modal-head">
+      <b id="panelTitle">详情</b>
+      <button onclick="closePanel()">关闭</button>
+    </div>
+    <div class="modal-body" id="panelBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let state = {
+  projects: [], currentId: null, files: [], factsSummary: null, changesets: [],
+  view: 'files', previewFileId: null,
+  editor: { cid: null, sheet: null, coord: null, data: null, cell: null, marks: {} },
+  chat: {
+    sessionId: null, files: [], messages: [], sending: false, uploading: false,
+    mentionStart: null, open: (localStorage.getItem('design_agent_chat_open') !== '0'),
+  },
+};
+
+const api = async (url, opts={}) => {
+  const res = await fetch(url, opts);
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { const j = await res.json(); msg = j.detail || JSON.stringify(j); } catch(e) {}
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
+};
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const toast = (msg, ms=2400) => { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'), ms); };
+const fmtSize = (n) => n >= 1048576 ? (n/1048576).toFixed(1)+' MB' : (n/1024).toFixed(1)+' KB';
+const fmtTime = (iso) => (iso || '').replace('T', ' ').slice(0, 19);
+const STATUS_LABEL = { uploaded:'待解析', parsing:'解析中', parsed:'已解析', failed:'解析失败', pending_p3:'待视觉解析', pending_conversion:'DWG待转DXF', unsupported:'不支持' };
+const KIND_LABEL = { spreadsheet:'表格', document:'文档', presentation:'演示', pdf:'PDF', drawing:'图纸', image:'图片', other:'其他' };
+
+const DEMO_OPS = [
+  {op:"add_port", citations:["四期方案_20261012.pptx"], port:{local_device:"千兆接入层交换机-1（管理）", local_port:"interface GE1/0/4", peer_rack:"5-2", peer_device:"存储服务器-1", peer_port:"NIC1", module:"10GE多模", plane:"管理", vlan:"200"}},
+  {op:"add_link", citations:["四期方案_20261012.pptx"], link:{name:"管理网线", spec:"六类网线，灰色", qty:1, from_rack:"5-2", from_device:"千兆接入层交换机-1（管理）", to_rack:"5-2", to_device:"存储服务器-1"}}
+];
+const PILOT_OPS = [
+  {op:"add_device", citations:["四期方案_20261012.pptx P12","机房查勘表_惠州_20261118.xlsx"], device:{name:"分布式存储节点服务器-17", model:"C36E", vendor:"华为", qty:1, height_u:4, rack:"4-15", start_u:31}},
+  {op:"add_device", citations:["四期方案_20261012.pptx P12"], device:{name:"分布式存储节点服务器-18", model:"C36E", vendor:"华为", qty:1, height_u:4, rack:"4-15", start_u:37}},
+  {op:"add_device", citations:["四期方案_20261012.pptx P18"], device:{name:"千兆接入层交换机-3（管理）", model:"CE5855-48T4S2Q-EI", vendor:"华为", qty:1, height_u:1, rack:"5-2", start_u:3, category:"网络设备"}},
+  {op:"add_port", citations:["四期方案_20261012.pptx P20"], port:{local_device:"5-2机柜 CE5855-千兆接入层交换机-3（管理）", local_port:"interface GE1/0/1", peer_rack:"江南局IDC机房(5F)*4-15", peer_device:"分布式存储节点服务器-17", peer_port:"NIC1", module:"10GE多模", plane:"管理", vlan:"200"}},
+  {op:"add_port", citations:["四期方案_20261012.pptx P20"], port:{local_device:"5-2机柜 CE5855-千兆接入层交换机-3（管理）", local_port:"interface GE1/0/2", peer_rack:"江南局IDC机房(5F)*4-15", peer_device:"分布式存储节点服务器-18", peer_port:"NIC1", module:"10GE多模", plane:"管理", vlan:"200"}},
+  {op:"add_link", citations:["四期方案_20261012.pptx P20"], link:{name:"管理网线", spec:"六类网线，灰色", qty:1, from_rack:"5-2", from_device:"千兆接入层交换机-3（管理）", to_rack:"4-15", to_device:"分布式存储节点服务器-17"}},
+  {op:"add_link", citations:["四期方案_20261012.pptx P20"], link:{name:"管理网线", spec:"六类网线，灰色", qty:1, from_rack:"5-2", from_device:"千兆接入层交换机-3（管理）", to_rack:"4-15", to_device:"分布式存储节点服务器-18"}},
+  {op:"add_material", material:{类型:"标签", 规格:"设备标签", 单位:"张", 数量:6}}
+];
+
+function catLabel(c) {
+  return ({project:'项目', requirement:'需求', site:'机房/地点', survey_item:'调查表行', device_spec:'设备规格',
+    device:'设备清单', rack_device:'机柜设备', device_index:'设备索引', rack_slot:'机位', cable:'线缆', material:'耗材',
+    inband_port:'端口', drawing_meta:'图纸元信息', topology_node:'拓扑节点', topology_edge:'拓扑连线', cad_text:'CAD文字'})[c] || c;
+}
+function statusBadge(st) {
+  const s = String(st || '沿用');
+  let cls = 'st-base';
+  if (s.includes('新增')) cls = 'st-new';
+  else if (s.includes('改配') || s.includes('扩容')) cls = 'st-chg';
+  else if (s.includes('搬迁')) cls = 'st-move';
+  else if (s.includes('编辑')) cls = 'st-edit';
+  return `<span class="badge ${cls}">${esc(s)}</span>`;
+}
+
+// ------------------------------------------------------------------ 项目列表
+async function refreshProjects() {
+  state.projects = await api('/api/projects');
+  renderProjects();
+}
+function renderProjects() {
+  const box = document.getElementById('projectList');
+  if (!state.projects.length) { box.innerHTML = '<div style="padding:10px;color:#6b7280;font-size:12px">暂无项目</div>'; return; }
+  box.innerHTML = state.projects.map(p => `
+    <div class="project-item ${p.id===state.currentId?'active':''}" onclick="selectProject('${p.id}')">
+      <div class="name">${esc(p.name)}</div>
+      <div class="meta">${esc(p.site||'未填地市')} · ${p.file_count} 个文件 · ${p.fact_count} 条事实</div>
+    </div>`).join('');
+}
+async function createProject() {
+  const name = document.getElementById('newProjectName').value.trim();
+  const site = document.getElementById('newProjectSite').value.trim();
+  if (!name) return toast('请输入项目名称');
+  try {
+    const p = await api('/api/projects', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name, site: site||null})});
+    document.getElementById('newProjectName').value = ''; document.getElementById('newProjectSite').value = '';
+    state.currentId = p.id; state.view = 'files';
+    await refreshProjects(); await selectProject(p.id);
+  } catch(e) { toast('创建失败：'+e.message); }
+}
+async function selectProject(id, keepView=false) {
+  const changed = state.currentId !== id;
+  state.currentId = id;
+  if (!keepView && changed) state.view = 'files';
+  if (changed) {
+    state.chat.sessionId = null; state.chat.messages = []; state.chat.files = [];
+  }
+  renderProjects();
+  const p = state.projects.find(x => x.id === id);
+  if (!p) return;
+  const [files, summary, changesets] = await Promise.all([
+    api(`/api/projects/${id}/files`),
+    api(`/api/projects/${id}/facts/summary`),
+    api(`/api/projects/${id}/changesets`),
+  ]);
+  state.files = files; state.factsSummary = summary; state.changesets = changesets;
+  renderMain(p);
+  const sub = document.getElementById('chatSub');
+  if (sub) sub.textContent = p.name || '';
+  loadChat();
+}
+function switchView(v) {
+  state.view = v;
+  const p = state.projects.find(x => x.id === state.currentId);
+  if (p) renderMain(p);
+}
+async function refreshChangesets() {
+  if (!state.currentId) return;
+  try { state.changesets = await api(`/api/projects/${state.currentId}/changesets`); } catch(e) {}
+  const p = state.projects.find(x => x.id === state.currentId);
+  if (p && state.view === 'workbench') renderChangesetList();
+}
+
+// ------------------------------------------------------------------ 主页面渲染
+function renderMain(p) {
+  const catChips = Object.entries((state.factsSummary||{}).by_category||{})
+    .map(([k,v]) => `<span class="chip">${esc(catLabel(k))} ${v}</span>`).join('');
+  const tabs = `
+    <div class="tabs">
+      <button class="tab ${state.view==='files'?'active':''}" onclick="switchView('files')">输入文件 (${state.files.length})</button>
+      <button class="tab ${state.view==='workbench'?'active':''}" onclick="switchView('workbench')">图纸工作台 (${(state.changesets||[]).length})</button>
+    </div>`;
+  const head = `
+    <div class="project-head">
+      <div>
+        <div class="title">${esc(p.name)}</div>
+        <div class="sub">${esc(p.site||'未填地市')} · ${p.file_count} 个文件 · ${p.fact_count} 条事实 · 支持 xlsx/xls/docx/pdf/pptx/vsd/vsdx/dwg/dxf</div>
+        <div style="margin-top:10px">${tabs}</div>
+      </div>
+      <div class="summary">${catChips || '<span class="chip">暂无抽取事实</span>'}</div>
+    </div>`;
+  if (state.view === 'files') {
+    const filesHtml = state.files.length ? state.files.map(f => `
+      <div class="file-card">
+        <div class="kind-icon">${esc((f.ext||'').replace('.','').toUpperCase().slice(0,4) || 'FILE')}</div>
+        <div class="file-main">
+          <div class="file-name" title="${esc(f.filename)}">${esc(f.filename)}</div>
+          <div class="file-meta">
+            <span>${esc(KIND_LABEL[f.kind]||f.kind)}</span>
+            <span>${fmtSize(f.size)}</span>
+            <span class="status ${esc(f.status)}">${esc(STATUS_LABEL[f.status]||f.status)}</span>
+            <span>${f.fact_count} 条事实</span>
+            <span>${f.document_count} 个文本块</span>
+            ${f.error ? `<span style="color:#dc2626">${esc(f.error)}</span>` : ''}
+          </div>
+        </div>
+        <div class="file-actions">
+          <button class="ghost" onclick="parseFile('${f.id}')">${f.status==='parsed'?'重新解析':'解析'}</button>
+          <button class="ghost" onclick="openPreview('${f.id}')">预览/事实</button>
+          <a href="/api/files/${f.id}/download" target="_blank"><button class="ghost">原文件</button></a>
+          <button class="ghost danger" onclick="deleteFile('${f.id}')">删除</button>
+        </div>
+      </div>`).join('') : '<div class="empty" style="border-style:dashed;min-height:160px">尚无输入文件，点击上方上传</div>';
+    document.getElementById('mainArea').innerHTML = `${head}
+      <div class="toolbar">
+        <div class="upload-box">
+          <input type="file" id="fileInput" multiple accept=".xlsx,.xls,.csv,.docx,.pdf,.pptx,.vsd,.vsdx,.vsdm,.dwg,.dxf,.png,.jpg,.jpeg,.txt" />
+          <small>支持方案 PPT / Word / PDF、查勘表/图纸 XLSX、Visio vsd/vsdx、CAD dwg/dxf</small>
+          <button class="primary" onclick="uploadFiles()">上传</button>
+        </div>
+        <button onclick="parseAll()">解析全部待解析</button>
+        <button onclick="selectProject('${p.id}', true)">刷新</button>
+      </div>
+      <div class="files">${filesHtml}</div>`;
+  } else {
+    const preset = state.currentId && state.files.some(f => /source_20261202|设计图纸/i.test(f.filename)) ? 'pilot' : 'short';
+    const ops = preset === 'pilot' ? PILOT_OPS : DEMO_OPS;
+    document.getElementById('mainArea').innerHTML = `${head}
+      <div class="workbench">
+        <section class="card wb-left">
+          <h3 class="card-title">创建变更集 <span class="chip">自然语言/模型只产出 ops，落表由确定性引擎完成</span></h3>
+          <div class="form-row">
+            <input type="text" id="csName" value="四期扩容设计变更" placeholder="变更集名称" />
+            <select id="opsPreset" onchange="loadPreset()">
+              <option value="short" ${preset==='short'?'selected':''}>示例：新增端口 + 布线</option>
+              <option value="pilot" ${preset==='pilot'?'selected':''}>试点：扩容 2 存储 + 1 管理交换机 + 端口/布线/耗材</option>
+              <option value="custom">自定义 ops JSON</option>
+            </select>
+          </div>
+          <textarea id="opsInput" class="ops-area" spellcheck="false">${esc(JSON.stringify(ops, null, 2))}</textarea>
+          <div class="form-row">
+            <label class="chk" style="margin:0"><input type="checkbox" id="csBaseline" checked /> 以参考图纸重建基线（旧项目数据 → 新项目底图）</label>
+            <span style="flex:1"></span>
+            <button class="primary" onclick="createAndApply()">应用变更并生成图纸</button>
+          </div>
+          <div style="font-size:11px;color:#64748b;line-height:1.6">
+            ops 支持 add_device / update_device / move_device_slot / remove_device / update_power / add_port / add_link / add_material / annotate；
+            生成后自动打开在线编辑工作区，可逐格查看来源、修改、校验、撤销。
+          </div>
+        </section>
+        <section class="card wb-right">
+          <h3 class="card-title">变更集 <span id="csCount" class="chip">${(state.changesets||[]).length}</span></h3>
+          <div id="changesetList"></div>
+        </section>
+      </div>`;
+    renderChangesetList();
+  }
+}
+function renderChangesetList() {
+  const box = document.getElementById('changesetList');
+  if (!box) return;
+  const list = state.changesets || [];
+  document.getElementById('csCount') && (document.getElementById('csCount').textContent = list.length);
+  if (!list.length) { box.innerHTML = '<div class="empty-note">暂无变更集：在左侧选择模板并点击「应用变更并生成图纸」</div>'; return; }
+  box.innerHTML = list.map(c => {
+    const wr = c.write_report_brief || {};
+    const ps = wr.plan_summary || c.plan_summary || {};
+    const chips = [];
+    if (ps.device_summaries !== undefined) chips.push(`设备规格 ${ps.device_summaries}`);
+    if (ps.rack_devices !== undefined) chips.push(`机柜设备 ${ps.rack_devices}`);
+    if (ps.rack_slots !== undefined) chips.push(`机位 ${ps.rack_slots}`);
+    if (ps.ports !== undefined) chips.push(`端口 ${ps.ports}`);
+    if (ps.links !== undefined) chips.push(`布线 ${ps.links}`);
+    if (c.edits_count) chips.push(`在线编辑 ${c.edits_count}`);
+    const actions = [];
+    if (c.status === 'applied') {
+      actions.push(`<button class="primary ghost" style="color:#fff" onclick="openUniverEditor('${c.id}')">在线编辑 (Univer)</button>`);
+      actions.push(`<button class="ghost" onclick="showDiff('${c.id}')">差异</button>`);
+      actions.push(`<button class="ghost" onclick="showValidation('${c.id}')">校验</button>`);
+      actions.push(`<a href="${c.download_url}" target="_blank"><button class="ghost">下载 xlsx</button></a>`);
+    } else {
+      actions.push(`<button class="primary ghost" style="color:#fff" onclick="applyChangeset('${c.id}')">生成图纸</button>`);
+    }
+    return `<div class="cs-card">
+      <div class="cs-top">
+        <span class="cs-name">${esc(c.name)}</span>
+        <span class="status ${c.status==='applied'?'parsed':''}">${c.status==='applied'?'已生成':'草稿'}</span>
+      </div>
+      <div class="cs-sub">${esc(c.summary||'')}${c.output_name?`<br/>产物：${esc(c.output_name)}`:''}${c.updated_at?` · 更新 ${esc(fmtTime(c.updated_at))}`:''}</div>
+      <div class="mini-chips">${chips.map(x => `<span class="mini-chip">${esc(x)}</span>`).join('')}</div>
+      <div class="cs-actions">${actions.join('')}</div>
+    </div>`;
+  }).join('');
+}
+function loadPreset() {
+  const v = document.getElementById('opsPreset').value;
+  const ta = document.getElementById('opsInput');
+  if (v === 'short') ta.value = JSON.stringify(DEMO_OPS, null, 2);
+  else if (v === 'pilot') ta.value = JSON.stringify(PILOT_OPS, null, 2);
+}
+async function createAndApply() {
+  let ops;
+  try { ops = JSON.parse(document.getElementById('opsInput').value); if (!Array.isArray(ops)) throw new Error('需要 ops 数组'); }
+  catch(e) { return toast('ops JSON 格式错误：'+e.message, 3000); }
+  const name = (document.getElementById('csName').value || '设计变更').trim();
+  const includeBaseline = document.getElementById('csBaseline').checked;
+  toast('创建变更集…');
+  try {
+    const cs = await api(`/api/projects/${state.currentId}/changesets`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name, ops, include_baseline: includeBaseline}),
+    });
+    if (cs.apply_stats && cs.apply_stats.errors && !cs.apply_stats.applied) {
+      return toast('变更集无有效操作：' + cs.apply_stats.errors.join('；'), 4000);
+    }
+    toast('写回模板生成图纸…', 4000);
+    const ap = await api(`/api/changesets/${cs.id}/apply`, {method:'POST'});
+    const ok = ap.validation && ap.validation.ok;
+    toast(ok ? `已生成并通过校验：${ap.output_name}` : `已生成但校验有 ${ap.validation ? ap.validation.summary.errors : '?'} 项错误，请查看校验`, 3600);
+    await refreshProjects();
+    state.changesets = await api(`/api/projects/${state.currentId}/changesets`);
+    openUniverEditor(cs.id);
+  } catch(e) { toast('生成失败：'+e.message, 4000); }
+}
+async function applyChangeset(cid) {
+  toast('写回模板生成图纸…', 4000);
+  try {
+    const ap = await api(`/api/changesets/${cid}/apply`, {method:'POST'});
+    toast(ap.validation && ap.validation.ok ? `已生成：${ap.output_name}` : `已生成（校验有告警/错误）`, 3200);
+    await refreshProjects(); await refreshChangesets(); openUniverEditor(cid);
+  } catch(e) { toast('生成失败：'+e.message, 4000); }
+}
+
+// ------------------------------------------------------------------ 上传 / 解析 / 文件预览（P1/P3）
+async function uploadFiles() {
+  const inp = document.getElementById('fileInput');
+  if (!inp.files || !inp.files.length) return toast('请先选择文件');
+  const fd = new FormData();
+  for (const f of inp.files) fd.append('files', f);
+  toast('上传中…');
+  try {
+    await api(`/api/projects/${state.currentId}/files`, {method:'POST', body: fd});
+    toast('上传成功'); await refreshProjects(); await selectProject(state.currentId, true);
+  } catch(e) { toast('上传失败：'+e.message); }
+}
+async function parseFile(id) {
+  toast('解析中…', 4000);
+  try {
+    const r = await api(`/api/files/${id}/parse`, {method:'POST'});
+    toast(r.status === 'parsed' ? `解析完成：${r.block_count} 个文本块 / ${r.fact_count} 条事实` : (r.error || r.status));
+    await refreshProjects(); await selectProject(state.currentId, true);
+  } catch(e) { toast('解析失败：'+e.message); }
+}
+async function parseAll() {
+  toast('批量解析中…', 4000);
+  try {
+    const rs = await api(`/api/projects/${state.currentId}/parse`, {method:'POST'});
+    toast(`完成 ${rs.length} 个文件`);
+    await refreshProjects(); await selectProject(state.currentId, true);
+  } catch(e) { toast('失败：'+e.message); }
+}
+async function deleteFile(id) {
+  if (!confirm('确认删除该文件及其抽取结果？')) return;
+  try { await api(`/api/files/${id}`, {method:'DELETE'}); toast('已删除'); await refreshProjects(); await selectProject(state.currentId, true); }
+  catch(e) { toast('删除失败：'+e.message); }
+}
+async function openPreview(id) {
+  const f = state.files.find(x => x.id === id);
+  state.previewFileId = id;
+  document.getElementById('drawerTitle').textContent = f ? f.filename : '文件预览';
+  document.getElementById('drawerBody').innerHTML = '<div class="loading">加载预览…</div>';
+  document.getElementById('overlay').classList.add('show');
+  document.getElementById('drawer').classList.add('show');
+  try {
+    const data = await api(`/api/files/${id}/preview?limit=250`);
+    const ST = { extracted:'待确认', confirmed:'已确认', rejected:'已忽略' };
+    const factsHtml = (data.facts||[]).length ? data.facts.map(x => `
+      <div class="fact">
+        <div class="top"><span class="badge">${esc(catLabel(x.category))}</span><b>${esc(x.name)}</b>
+          <span style="margin-left:auto;display:flex;gap:4px;align-items:center">
+            <span class="status ${x.status==='confirmed'?'parsed':''}">${ST[x.status]||x.status}</span>
+            <button class="ghost" onclick="setFactStatus(${x.id},'confirmed')">确认</button>
+            <button class="ghost" onclick="setFactStatus(${x.id},'rejected')">忽略</button>
+          </span>
+        </div>
+        <div class="val">${esc(x.value)}</div>
+        <div class="ev">${esc(x.evidence)} · 置信度 ${x.confidence}</div>
+      </div>`).join('') : '<div class="loading">暂无事实抽取结果</div>';
+    const blocksHtml = (data.blocks||[]).map(b => `
+      <div class="block"><div class="loc">${esc(b.locator)} · ${esc(b.block_type)}</div><div class="txt">${esc(b.text)}</div></div>`).join('');
+    let thumbHtml = '';
+    if (data.preview_url) thumbHtml = `<div><p class="section-title">图纸缩略图（视觉证据）</p>
+      <img src="${data.preview_url}?t=${Date.now()}" style="max-width:100%;border:1px solid #e5e9f0;border-radius:8px" />
+      <button class="ghost" style="margin-top:6px" onclick="runVision('${id}')">VLM 识图并交叉校验</button></div>`;
+    let topoHtml = '';
+    const topo = data.topology;
+    if (topo && topo.stats) {
+      const st = topo.stats;
+      const nodes = (topo.nodes||[]).slice(0,30).map(n => `<div class="fact"><div class="top"><span class="badge">节点</span><b>${esc(n.text)}</b></div><div class="ev">page:${esc(n.page)} · shape:${esc(n.shape_id)} · x=${n.x},y=${n.y}</div></div>`).join('');
+      const edges = (topo.edges||[]).slice(0,30).map(e => `<div class="fact"><div class="top"><span class="badge">连线</span><b>${esc(e.src||e.src_id)} → ${esc(e.dst||e.dst_id)}</b></div><div class="ev">${e.label?'标注 '+esc(e.label)+' · ':''}page:${esc(e.page)} · connect:${esc(e.connector_id)}</div></div>`).join('');
+      topoHtml = `<div><p class="section-title">Visio 拓扑（${st.page_count} 页 / ${st.node_count} 节点 / ${st.edge_count} 连线，矢量置信度 0.85~0.9）</p>${nodes}${edges}</div>`;
+    }
+    let visionHtml = '';
+    const va = data.vision_analysis;
+    if (va) {
+      const cv = va.cross_validation;
+      visionHtml = `<div><p class="section-title">视觉交叉校验</p><div class="fact"><div class="top"><span class="badge">VLM</span><b>${esc(va.vision.status)}</b></div>
+        <div class="val">${cv ? `一致率 ${cv.agreement_rate}（节点 ${cv.node_agreement} / 连线 ${cv.edge_agreement}），冲突 ${cv.conflict_count} 条` : esc(va.vision.message||'')}</div>
+        ${cv && cv.conflicts && cv.conflicts.length ? `<div class="ev">${cv.conflicts.slice(0,10).map(c => esc(c.type)+':'+esc(c.source)+' '+esc(typeof c.value==='object'?JSON.stringify(c.value):c.value)).join('\\n')}</div>` : ''}
+      </div></div>`;
+    }
+    document.getElementById('drawerBody').innerHTML = `
+      ${thumbHtml}${topoHtml}${visionHtml}
+      <div><p class="section-title">抽取事实（${(data.facts||[]).length} / 共 ${data.file.fact_count}）</p>${factsHtml}</div>
+      <div><p class="section-title">文本块（显示 ${(data.blocks||[]).length} / 共 ${data.block_total}）</p>${blocksHtml}</div>`;
+  } catch(e) {
+    document.getElementById('drawerBody').innerHTML = `<div style="color:#dc2626">加载失败：${esc(e.message)}</div>`;
+  }
+}
+async function setFactStatus(fid, status) {
+  try { await api('/api/facts/' + fid, {method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({status})});
+    toast(status === 'confirmed' ? '已确认' : '已忽略'); await openPreview(state.previewFileId);
+  } catch(e) { toast('更新失败：'+e.message); }
+}
+async function runVision(fid) {
+  toast('调用视觉模型…', 3000);
+  try {
+    const r = await api('/api/files/' + fid + '/vision', {method:'POST'});
+    const st = r.vision ? r.vision.status : 'unknown';
+    toast(st === 'ok' ? '交叉校验完成' : ('视觉模型：' + (r.vision && r.vision.message || st)));
+    await openPreview(fid);
+  } catch(e) { toast('调用失败：'+e.message); }
+}
+function closeDrawer() {
+  document.getElementById('overlay').classList.remove('show');
+  document.getElementById('drawer').classList.remove('show');
+}
+
+// ------------------------------------------------------------------ 通用面板
+function openPanel(title, html) {
+  document.getElementById('panelTitle').textContent = title;
+  document.getElementById('panelBody').innerHTML = html;
+  document.getElementById('panelOverlay').classList.add('show');
+}
+function closePanel() { document.getElementById('panelOverlay').classList.remove('show'); }
+
+const DIFF_KIND_LABEL = {
+  device_summary: '设备规格 / 设备清单（汇总）', rack_device: '机柜设备 / 功耗表 / 引用表',
+  rack_slot: '机柜正视图机位', port: '带内管理端口表', link: '布线表', material: '耗材表', change_log: '变更日志'
+};
+function citeChips(cites) {
+  if (!cites || !cites.length) return '';
+  return cites.map(c => `<span class="mini-chip" style="color:#1d4ed8;background:#eff6ff;border-color:#bfdbfe">依据：${esc(c)}</span>`).join(' ');
+}
+function renderDiffHtml(d) {
+  const t = d.totals || {};
+  let html = `<div class="stat-row">
+    <span class="stat add">新增 ${t.added||0}</span><span class="stat del">删除 ${t.removed||0}</span>
+    <span class="stat chg">修改 ${t.changed||0}</span><span class="stat edit">在线编辑 ${d.online_edits_count||0}</span>
+    <span class="stat">基线：设备 ${d.baseline?.devices||0} / 机柜设备 ${d.baseline?.rack_devices||0} / 机位 ${d.baseline?.rack_slots||0} / 端口 ${d.baseline?.ports||0} / 布线 ${d.baseline?.links||0}</span>
+    <span class="stat">当前：设备 ${d.current?.devices||0} / 机柜设备 ${d.current?.rack_devices||0} / 机位 ${d.current?.rack_slots||0} / 端口 ${d.current?.ports||0} / 布线 ${d.current?.links||0}</span>
+  </div>`;
+  if (!(d.groups||[]).length) html += `<div class="empty-note">该变更集与基线无差异（或仅做基线重建）。</div>`;
+  for (const g of d.groups || []) {
+    const title = DIFF_KIND_LABEL[g.kind] || g.kind;
+    const rows = [];
+    for (const it of g.added || []) {
+      if (g.kind === 'change_log') {
+        rows.push(`<div class="diff-item"><div class="d-title">[日志 ${esc(it.date||'')}] ${esc(it.summary||'')}</div><div class="d-cite">${esc((it.citations||[]).join('；'))}</div></div>`);
+      } else {
+        rows.push(`<div class="diff-item"><div class="d-title"><span class="badge st-new">+ 新增</span> ${esc(it.title)}</div><div class="d-cite">${esc((it.citations||[]).join('；'))}</div></div>`);
+      }
+    }
+    for (const it of g.removed || []) {
+      rows.push(`<div class="diff-item"><div class="d-title"><span class="badge st-base">- 删除</span> ${esc(it.title)}</div><div class="d-cite">${esc((it.citations||[]).join('；'))}</div></div>`);
+    }
+    for (const it of g.changed || []) {
+      const chg = (it.changed||[]).map(x => `  ${x.label}：${JSON.stringify(x.old)} → ${JSON.stringify(x.new)}`).join('\n');
+      rows.push(`<div class="diff-item"><div class="d-title"><span class="badge st-chg">~ 修改</span> ${esc(it.title)}</div><div class="d-chg">${esc(chg)}</div><div class="d-cite">${esc((it.citations||[]).join('；'))}</div></div>`);
+    }
+    html += `<div class="diff-group"><h4>${esc(title)}
+      <span class="stat add" style="padding:1px 7px">+${g.counts.added}</span>
+      <span class="stat chg" style="padding:1px 7px">~${g.counts.changed}</span>
+      ${g.counts.removed?`<span class="stat del" style="padding:1px 7px">-${g.counts.removed}</span>`:''}
+    </h4>${rows.join('')}</div>`;
+  }
+  return html;
+}
+async function showDiff(cid) {
+  openPanel('变更差异（基线 → 当前）', '<div class="loading">计算差异…</div>');
+  try {
+    const d = await api(`/api/changesets/${cid}/diff`);
+    document.getElementById('panelBody').innerHTML = renderDiffHtml(d);
+  } catch(e) { document.getElementById('panelBody').innerHTML = `<div style="color:#dc2626">加载失败：${esc(e.message)}</div>`; }
+}
+function renderValidationHtml(v) {
+  const s = v.summary || {};
+  const rows = (v.checks || []).map(c => {
+    const cls = c.status === 'fail' ? 'fail' : c.status === 'warn' ? 'warn' : 'pass';
+    const label = c.status === 'fail' ? '错误' : c.status === 'warn' ? '告警' : '通过';
+    const detail = (c.details || []).length ? `<div class="c-detail">${esc(c.details.slice(0,10).join('\n'))}${c.details.length>10?'\n…':''}</div>` : '';
+    return `<div class="check-item">
+      <span class="status ${cls}">${label}</span>
+      <div class="c-main"><div class="c-title">${esc(c.title)} <span style="font-weight:400;color:#94a3b8">${esc(c.id)}${c.sheet?` · ${esc(c.sheet)}`:''}</span></div>
+      <div class="c-msg">${esc(c.message)}</div>${detail}</div>
+    </div>`;
+  }).join('');
+  return `<div class="stat-row">
+    <span class="stat">${esc(v.label || '校验')} · 范围 ${esc(v.scope || '-')}</span>
+    <span class="stat add">通过 ${s.passed||0}</span>
+    <span class="stat chg">告警 ${s.warnings||0}</span>
+    <span class="stat del">错误 ${s.errors||0}</span>
+    <span class="stat edit">在线编辑 ${v.online_edits_count||0}</span>
+    <span class="stat ${v.ok?'add':'del'}">${v.ok?'整体通过':'存在错误'}</span>
+  </div>${rows}`;
+}
+async function showValidation(cid) {
+  openPanel('校验结果（计划 + 产出图纸）', '<div class="loading">校验中…</div>');
+  try {
+    const v = await api(`/api/changesets/${cid}/validation`);
+    document.getElementById('panelBody').innerHTML = renderValidationHtml(v);
+  } catch(e) { document.getElementById('panelBody').innerHTML = `<div style="color:#dc2626">加载失败：${esc(e.message)}</div>`; }
+}
+async function showProvenanceOverview(cid) {
+  openPanel('溯源总览（表 → 变更行 / 依据 / 在线编辑）', '<div class="loading">汇总溯源…</div>');
+  try {
+    const p = await api(`/api/changesets/${cid}/provenance`);
+    const s = p.summary || {};
+    const rows = (s.sheets || []).map(x => `<tr>
+      <td>${esc(x.sheet)}</td><td>${x.rows}</td><td>${x.changed_rows}</td><td>${x.online_edits}</td>
+      <td>${esc((x.citations||[]).slice(0,8).join('；'))}${(x.citations||[]).length>8?' …':''}</td></tr>`).join('');
+    document.getElementById('panelBody').innerHTML = `
+      <div class="stat-row">
+        <span class="stat">行级溯源条目 ${s.entry_count||0}</span>
+        <span class="stat chg">变更行 ${s.changed_cells_rows||0}</span>
+        <span class="stat edit">在线编辑 ${s.online_edit_count||0}</span>
+        <span class="stat">涉及工作表 ${s.sheet_count||0}</span>
+      </div>
+      <div class="fact"><div class="ev">${esc(p.scope_note||'')}</div></div>
+      <table class="prov-table"><thead><tr><th>工作表</th><th>记录行数</th><th>变更行数</th><th>在线编辑</th><th>引用依据</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="5">暂无溯源记录</td></tr>'}</tbody></table>
+      ${(p.by_file||[]).length ? `<h4 style="margin:12px 0 6px;font-size:13px">按输入文件反查（点文件 → 影响了哪些表/行）</h4>
+      <table class="prov-table"><thead><tr><th>引用文件 / 依据</th><th>影响行数</th><th>变更行</th><th>涉及工作表</th><th>样例</th></tr></thead>
+      <tbody>${(p.by_file||[]).map(f => `<tr><td>${esc(f.citation)}</td><td>${f.count}</td><td>${f.changed}</td>
+        <td>${(f.sheets||[]).map(s => `${esc(s.sheet)}(${s.rows})`).join('、')}</td>
+        <td>${esc((f.samples||[]).map(x => `${x.sheet}!r${x.row} ${x.status}`).join('；'))}</td></tr>`).join('')}</tbody></table>` : ''}`;
+  } catch(e) { document.getElementById('panelBody').innerHTML = `<div style="color:#dc2626">加载失败：${esc(e.message)}</div>`; }
+}
+
+// ------------------------------------------------------------------ 在线编辑工作区（P4）
+function parseRange(rng) {
+  const m = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(rng);
+  if (!m) return null;
+  const colIdx = (letters) => { let n = 0; for (const ch of letters) n = n*26 + (ch.charCodeAt(0)-64); return n; };
+  return {r1:+m[2], c1:colIdx(m[1]), r2:+m[4], c2:colIdx(m[3])};
+}
+function renderAiDraftHtml(d) {
+  if (!d) return '';
+  const t = (d.diff || {}).totals || {};
+  const groups = (d.diff || {}).groups || [];
+  const ops = d.ops || [];
+  const issues = d.preflight_issues || [];
+  const pv = d.plan_validation || {};
+  let html = '';
+  if (d.reply) html += `<div class="ai-reply">${esc(d.reply)}</div>`;
+  html += `<div class="stat-row" style="margin-top:8px">
+    <span class="stat add">预计新增 ${t.added || 0}</span>
+    <span class="stat chg">修改 ${t.changed || 0}</span>
+    <span class="stat del">删除 ${t.removed || 0}</span>
+    <span class="stat">ops ${ops.length} 项</span>
+    <span class="stat ${pv.ok ? 'add' : 'del'}">预演校验 ${pv.ok ? '通过' : '有错误'}</span>
+    <span class="stat">模型 ${esc(d.model || '-')} · ${esc(String(d.elapsed ?? '-'))}s</span>
+    <span class="stat">上下文 ${d.context_chars || 0} 字符</span>
+  </div>`;
+  if ((d.assumptions || []).length) {
+    html += `<div style="font-size:12px;color:#475569;margin-top:6px"><b>模型假设：</b><ul class="ai-list">${d.assumptions.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+  }
+  if ((d.questions || []).length) {
+    html += `<div style="font-size:12px;color:#b45309;margin-top:6px"><b>需要你补充确认：</b><ul class="ai-list">${d.questions.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+  }
+  if (groups.length) {
+    const items = groups.map(g => `<div style="margin-top:4px"><b>${esc(DIFF_KIND_LABEL[g.kind] || g.kind)}</b>：+${g.counts.added} / ~${g.counts.changed} / -${g.counts.removed}` +
+      ((g.titles || []).length ? `<div style="font-size:12px;color:#475569;margin-top:2px">${g.titles.map(x => esc(x)).join('；')}</div>` : '') + '</div>').join('');
+    html += `<div style="font-size:12px;margin-top:8px"><b>将影响的变更（基线 → 变更后）：</b>${items}</div>`;
+  }
+  if (issues.length) {
+    html += `<div class="ai-issue">预演发现的问题（确认前请留意）：\n${issues.slice(0, 12).map(x => '· ' + x).join('\n')}</div>`;
+  } else if (ops.length) {
+    html += `<div class="ai-ok">预演校验通过：机位/端口/布线规则均满足。确认后由确定性写回引擎落表并生成新图纸。</div>`;
+  }
+  if (ops.length) {
+    html += `<details class="ai-details"><summary>查看结构化 ops JSON（${ops.length} 项，模型只出建议，写单元格由代码完成）</summary><pre class="ai-json">${esc(JSON.stringify(ops, null, 2))}</pre></details>`;
+    html += `<div class="form-row" style="margin-top:8px"><button class="primary" onclick="aiRun()">确认并生成图纸</button>
+      <span style="font-size:11px;color:#64748b">将创建变更集「${esc(state.aiName || 'AI助手')}」并自动写回模板（约 15 秒），随后打开在线编辑页</span></div>`;
+  } else if (!(d.questions || []).length) {
+    html += `<div class="empty-note">本轮模型未生成可执行变更操作。</div>`;
+  }
+  return html;
+}
+async function aiPlan() {
+  const el = document.getElementById('aiInstruction');
+  const text = ((el && el.value) || '').trim();
+  if (text.length < 2) return toast('请输入设计变更要求');
+  state.aiInstruction = text;
+  state.aiName = ((document.getElementById('aiName') || {}).value || '').trim();
+  state.aiDraft = null;
+  const st = document.getElementById('aiStatus');
+  const box = document.getElementById('aiResult');
+  if (st) st.textContent = '模型正在读取项目事实并规划变更（约 10-20 秒）…';
+  if (box) box.innerHTML = '<div class="loading" style="padding:6px 0">事实模型 → 变更规划 → 预演校验…</div>';
+  try {
+    const d = await api(`/api/projects/${state.currentId}/assistant/plan`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instruction: text }),
+    });
+    state.aiDraft = d;
+    if (st) st.textContent = `模型 ${d.model} · 规划 ${d.elapsed}s · 上下文 ${d.context_chars} 字符 · 基线 ${d.baseline_file || '无'}`;
+    if (box) box.innerHTML = renderAiDraftHtml(d);
+  } catch (e) {
+    if (st) st.textContent = '';
+    if (box) box.innerHTML = `<div style="color:#dc2626;font-size:12px">生成失败：${esc(e.message)}</div>`;
+  }
+}
+async function aiRun() {
+  const d = state.aiDraft;
+  if (!d || !(d.ops || []).length) return toast('当前没有可执行的变更操作');
+  const st = document.getElementById('aiStatus');
+  if (st) st.textContent = '正在创建变更集并写回模板生成图纸（约 15 秒）…';
+  try {
+    const r = await api(`/api/projects/${state.currentId}/assistant/run`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instruction: state.aiInstruction || 'AI 助手变更', name: state.aiName || undefined, auto_apply: true, ops: d.ops }),
+    });
+    if (!r.applied || !r.changeset) { toast(r.message || '未生成变更集'); return; }
+    toast('已生成：' + (r.changeset.output_name || '设计图纸.xlsx'));
+    await refreshProjects();
+    await refreshChangesets();
+    openUniverEditor(r.changeset.id);
+  } catch (e) {
+    toast('生成失败：' + e.message);
+  }
+}
+// ------------------------------------------------------------------ P7 右侧设计助手对话窗
+function toggleChatDock() {
+  state.chat.open = !state.chat.open;
+  localStorage.setItem('design_agent_chat_open', state.chat.open ? '1' : '0');
+  applyChatDockState();
+}
+function applyChatDockState() {
+  const d = document.getElementById('chatDock');
+  if (d) d.classList.toggle('collapsed', !state.chat.open);
+}
+function chatSug(text) {
+  const el = document.getElementById('chatInput');
+  if (!el) return;
+  el.value = text; renderChatRefs(); el.focus();
+}
+function chatMentionIds(text) {
+  const ids = [];
+  const files = state.chat.files || [];
+  for (const f of [...files].sort((a, b) => b.filename.length - a.filename.length)) {
+    const stem = f.filename.replace(/\.[a-zA-Z0-9]{2,5}$/, '');
+    if (text.includes('@' + f.filename) || (stem && text.includes('@' + stem))) {
+      if (!ids.includes(f.id)) ids.push(f.id);
+    }
+  }
+  return ids;
+}
+function renderChatRefs() {
+  const el = document.getElementById('chatRefs');
+  const inp = document.getElementById('chatInput');
+  if (!el || !inp) return;
+  const text = inp.value || '';
+  const hit = (state.chat.files || []).filter(f => text.includes('@' + f.filename));
+  el.innerHTML = hit.map(f => `<span class="chat-ref-chip" title="${esc(f.filename)}">@ ${esc(f.filename)}<button onclick="chatRemoveMention('${f.id}')" title="移除引用">×</button></span>`).join('');
+}
+function chatRemoveMention(fid) {
+  const f = (state.chat.files || []).find(x => x.id === fid);
+  const inp = document.getElementById('chatInput');
+  if (!f || !inp) return;
+  inp.value = (inp.value || '').split('@' + f.filename).join('').replace(/  +/g, ' ').trim();
+  renderChatRefs(); inp.focus();
+}
+function chatInputChanged(el) {
+  renderChatRefs();
+  const pos = el.selectionStart != null ? el.selectionStart : (el.value || '').length;
+  const before = (el.value || '').slice(0, pos);
+  const m = /@([^\s@]*)$/.exec(before);
+  const pop = document.getElementById('chatMention');
+  if (!m) { pop.style.display = 'none'; state.chat.mentionStart = null; return; }
+  const q = m[1].toLowerCase();
+  const files = (state.chat.files || []).filter(f => !q || f.filename.toLowerCase().includes(q));
+  state.chat.mentionStart = pos - m[0].length;
+  if (!files.length) { pop.innerHTML = '<div class="chat-mention-empty">没有匹配的已上传文件（可点 📎 附件上传）</div>'; pop.style.display = 'block'; return; }
+  pop.innerHTML = files.slice(0, 12).map(f => `<div class="chat-mention-item" onmousedown="event.preventDefault();chatPickMention('${f.id}')"><span class="cm-name">@${esc(f.filename)}</span><span class="cm-meta">${esc(KIND_LABEL[f.kind] || f.kind || '')} · ${esc(STATUS_LABEL[f.status] || f.status)} · ${f.fact_count || 0} 条事实</span></div>`).join('');
+  pop.style.display = 'block';
+}
+function chatPickMention(fid) {
+  const f = (state.chat.files || []).find(x => x.id === fid);
+  const el = document.getElementById('chatInput');
+  if (!f || !el) return;
+  const v = el.value || '';
+  const start = state.chat.mentionStart != null ? state.chat.mentionStart : v.length;
+  const end = el.selectionStart != null && el.selectionStart >= start ? el.selectionStart : v.length;
+  el.value = v.slice(0, start) + '@' + f.filename + ' ' + v.slice(end);
+  document.getElementById('chatMention').style.display = 'none';
+  state.chat.mentionStart = null;
+  renderChatRefs(); el.focus();
+  el.selectionStart = el.selectionEnd = el.value.length;
+}
+function chatKeyDown(ev, el) {
+  const pop = document.getElementById('chatMention');
+  if (ev.key === 'Escape') { if (pop) pop.style.display = 'none'; return; }
+  if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); chatSend(); }
+}
+function fmtChatText(text) {
+  let h = esc(text || '');
+  const names = (state.chat.files || []).map(f => f.filename).sort((a, b) => b.length - a.length);
+  for (const fn of names) {
+    h = h.split('@' + esc(fn)).join(`<span class="chat-at">@${esc(fn)}</span>`);
+  }
+  return h;
+}
+function renderChatMessage(m) {
+  if (m.role === 'user') {
+    const refs = (m.meta && m.meta.referenced_files) || [];
+    return `<div class="chat-row user"><div class="chat-bubble user">${fmtChatText(m.content)}${refs.length ? `<div class="chat-refs-inline">引用：${refs.map(r => esc(r)).join('、')}</div>` : ''}</div><div class="chat-avatar user">我</div></div>`;
+  }
+  const meta = m.meta || {};
+  const kind = meta.kind || '';
+  const avatar = '<div class="chat-avatar">助</div>';
+  if (kind === 'upload') {
+    return `<div class="chat-row assistant">${avatar}<div class="chat-bubble assistant sys"><div class="chat-sys-title">📎 附件已解析</div><div class="chat-sys-text">${esc(m.content)}</div></div></div>`;
+  }
+  if (kind === 'error') {
+    return `<div class="chat-row assistant">${avatar}<div class="chat-bubble assistant"><div style="color:#dc2626">${esc(m.content)}</div></div></div>`;
+  }
+  if (kind === 'applied') {
+    return `<div class="chat-row assistant">${avatar}<div class="chat-bubble assistant"><div class="chat-applied-card"><div>${fmtChatText(m.content)}</div>${meta.changeset_id ? `<div class="chat-card-actions"><button class="primary" onclick="openUniverEditor('${meta.changeset_id}')">打开编辑器</button><a href="/api/changesets/${meta.changeset_id}/download" target="_blank"><button>下载 xlsx</button></a></div>` : ''}</div></div></div>`;
+  }
+  const ops = meta.ops || [];
+  const t = (meta.diff || {}).totals || {};
+  const pv = meta.plan_validation || {};
+  let extra = '';
+  if ((meta.assumptions || []).length) extra += `<div class="chat-note"><b>模型假设：</b><ul>${meta.assumptions.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+  if ((meta.questions || []).length) extra += `<div class="chat-note warn"><b>需要你确认：</b><ul>${meta.questions.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+  if ((meta.referenced_files || []).length) extra += `<div class="chat-refs-inline">本轮引用：${meta.referenced_files.map(x => esc(x)).join('、')}</div>`;
+  if (ops.length) {
+    extra += `<div class="chat-stat-line"><span class="stat add">新增 ${t.added || 0}</span><span class="stat chg">修改 ${t.changed || 0}</span><span class="stat">ops ${ops.length}</span><span class="stat ${pv.ok ? 'add' : 'del'}">预演 ${pv.ok ? '通过' : '有错误'}</span></div>`;
+    if ((meta.preflight_issues || []).length) extra += `<div class="chat-issue">${esc(meta.preflight_issues.slice(0, 6).join('\n'))}</div>`;
+    extra += `<details class="chat-details"><summary>查看结构化 ops（${ops.length} 项，模型只出建议）</summary><pre class="chat-json">${esc(JSON.stringify(ops, null, 2))}</pre></details>`;
+    if (meta.applied && meta.applied_changeset_id) {
+      extra += `<div class="chat-applied-ok">已生成图纸：${esc(meta.output_name || '')}</div><div class="chat-card-actions"><button class="primary" onclick="openUniverEditor('${meta.applied_changeset_id}')">打开编辑器</button><a href="/api/changesets/${meta.applied_changeset_id}/download" target="_blank"><button>下载 xlsx</button></a></div>`;
+    } else {
+      extra += `<div class="chat-card-actions"><button class="primary" id="chatApplyBtn_${m.id}" onclick="chatApply(${m.id})">确认并生成图纸</button><span class="chat-hint">写回模板并校验（约 15 秒）</span></div>`;
+    }
+  }
+  return `<div class="chat-row assistant">${avatar}<div class="chat-bubble assistant">${fmtChatText(m.content)}${extra}</div></div>`;
+}
+function renderChatMessages() {
+  const box = document.getElementById('chatMsgs');
+  if (!box) return;
+  const msgs = state.chat.messages || [];
+  if (!msgs.length && !state.chat.sending) {
+    box.innerHTML = `<div class="chat-empty"><div class="ce-title">设计助手</div>
+      <div class="ce-desc">可直接提问或描述设计变更（如“在4-15机柜扩容一台C36E存储节点并接好管理口”），也可以用 <b>@</b> 引用已上传文件，或点 📎 上传附件让系统解析新信息。</div>
+      <div class="chat-sugs">
+        <button onclick="chatSug('这个项目有哪些机房与机柜要求？')">这个项目有哪些机房与机柜要求？</button>
+        <button onclick="chatSug('4-15机柜还有多少空闲U位？')">4-15机柜还有多少空闲U位？</button>
+        <button onclick="chatSug('在4-15机柜再扩容一台分布式存储节点服务器（华为C36E，4U，配置同存量），管理口接入千兆接入层交换机-1（管理），并补充管理网线和设备标签')">扩容一台C36E存储节点（带端口/布线/标签）</button>
+      </div></div>`;
+    return;
+  }
+  let html = msgs.map(m => renderChatMessage(m)).join('');
+  if (state.chat.sending) html += `<div class="chat-row assistant"><div class="chat-avatar">助</div><div class="chat-bubble assistant"><div class="chat-typing">思考中…（约 10-20 秒）</div></div></div>`;
+  box.innerHTML = html;
+  box.scrollTop = box.scrollHeight;
+}
+async function loadChat(showToast = false) {
+  if (!state.currentId) {
+    state.chat.messages = []; state.chat.files = [];
+    renderChatMessages();
+    const sub = document.getElementById('chatSub'); if (sub) sub.textContent = '未选择项目';
+    return;
+  }
+  try {
+    const sid = state.chat.sessionId ? `?session_id=${encodeURIComponent(state.chat.sessionId)}` : '';
+    const d = await api(`/api/projects/${state.currentId}/chat${sid}`);
+    state.chat.sessionId = d.session_id;
+    state.chat.messages = d.messages || [];
+    state.chat.files = d.files || [];
+    renderChatMessages(); renderChatRefs();
+  } catch (e) {
+    const box = document.getElementById('chatMsgs');
+    if (box) box.innerHTML = `<div class="empty-note">对话加载失败：${esc(e.message)}</div>`;
+  }
+}
+async function chatSend() {
+  if (state.chat.sending || state.chat.uploading) return;
+  if (!state.currentId) return toast('请先选择或新建项目');
+  const el = document.getElementById('chatInput');
+  const text = (el.value || '').trim();
+  if (!text) return toast('请输入内容');
+  const ids = chatMentionIds(text);
+  const pop = document.getElementById('chatMention'); if (pop) pop.style.display = 'none';
+  state.chat.sending = true;
+  el.value = ''; renderChatRefs(); renderChatMessages();
+  const btn = document.getElementById('chatSendBtn'); if (btn) btn.disabled = true;
+  const hint = document.getElementById('chatHint');
+  if (hint) hint.textContent = '设计助手思考中…';
+  try {
+    const d = await api(`/api/projects/${state.currentId}/chat/messages`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text, referenced_file_ids: ids, session_id: state.chat.sessionId }),
+    });
+    if (d.session_id) state.chat.sessionId = d.session_id;
+    if (d.error) toast('模型调用失败：' + d.error, 3600);
+  } catch (e) {
+    toast('发送失败：' + e.message, 3600);
+  } finally {
+    state.chat.sending = false;
+    if (btn) btn.disabled = false;
+    if (hint) hint.textContent = 'Enter 发送 · Shift+Enter 换行 · @ 引用文件';
+    await loadChat();
+  }
+}
+async function chatApply(mid) {
+  const btn = document.getElementById('chatApplyBtn_' + mid);
+  if (btn) { btn.disabled = true; btn.textContent = '生成中…'; }
+  try {
+    const r = await api(`/api/chat/messages/${mid}/apply`, { method: 'POST' });
+    const cs = r.changeset || {};
+    const v = cs.validation || {};
+    toast('已生成图纸：' + (cs.output_name || '') + (v.total ? `（校验 ${v.passed}/${v.total}）` : ''), 3200);
+    await loadChat();
+    try { await refreshProjects(); } catch (e) {}
+    if (state.view === 'workbench') {
+      try { state.changesets = await api(`/api/projects/${state.currentId}/changesets`); renderChangesetList(); } catch (e) {}
+    }
+  } catch (e) {
+    toast('生成失败：' + e.message, 3600);
+    if (btn) { btn.disabled = false; btn.textContent = '确认并生成图纸'; }
+  }
+}
+async function chatUploadFiles(input) {
+  const files = Array.from(input.files || []);
+  if (!files.length) return;
+  if (!state.currentId) { toast('请先选择或新建项目'); input.value = ''; return; }
+  if (state.chat.uploading || state.chat.sending) { input.value = ''; return; }
+  state.chat.uploading = true;
+  const hint = document.getElementById('chatHint');
+  if (hint) hint.textContent = `正在上传并解析 ${files.length} 个附件…`;
+  const fd = new FormData();
+  for (const f of files) fd.append('files', f);
+  try {
+    const d = await api(`/api/projects/${state.currentId}/chat/upload?session_id=${encodeURIComponent(state.chat.sessionId || '')}`, { method: 'POST', body: fd });
+    if (d.session_id) state.chat.sessionId = d.session_id;
+    const failed = (d.files || []).filter(x => x.status === 'failed' || x.status === 'unsupported');
+    toast(`已上传 ${files.length} 个附件` + (failed.length ? `，${failed.length} 个解析失败` : '，解析完成'), 2800);
+    await refreshProjects();
+    await selectProject(state.currentId, true);
+    if (state.view === 'workbench') {
+      try { state.changesets = await api(`/api/projects/${state.currentId}/changesets`); renderChangesetList(); } catch (e) {}
+    }
+  } catch (e) {
+    toast('上传失败：' + e.message, 3600);
+  } finally {
+    state.chat.uploading = false;
+    if (hint) hint.textContent = 'Enter 发送 · Shift+Enter 换行 · @ 引用文件';
+    input.value = '';
+  }
+}
+function openUniverEditor(cid) {
+  const project = state.currentId || '';
+  window.location.href = `/editor?cid=${encodeURIComponent(cid)}&project=${encodeURIComponent(project)}`;
+}
+async function openEditor(cid, sheet) {
+  state.editor = { cid, sheet: sheet || null, coord: null, data: null, cell: null, marks: {} };
+  document.getElementById('editorOverlay').classList.add('show');
+  document.getElementById('edTitle').textContent = '产出图纸在线编辑 · 加载中…';
+  document.getElementById('edSub').textContent = '';
+  document.getElementById('edDownload').href = `/api/changesets/${cid}/download`;
+  document.getElementById('edTabs').innerHTML = '';
+  document.getElementById('edGrid').innerHTML = '<div class="loading" style="padding:12px">加载图纸…</div>';
+  document.getElementById('edInspector').innerHTML = '<div class="empty-note">图纸加载中…</div>';
+  try {
+    const cs = await api(`/api/changesets/${cid}`);
+    document.getElementById('edTitle').textContent = cs.output_name || '产出图纸在线编辑';
+    document.getElementById('edSub').textContent = `${cs.name} · 点击单元格查看溯源并编辑 · 已在线编辑 ${cs.edits_count||0} 次`;
+    await loadEditorSheet(sheet || '设备清单');
+  } catch(e) {
+    document.getElementById('edGrid').innerHTML = `<div style="color:#dc2626;padding:12px">加载失败：${esc(e.message)}</div>`;
+  }
+}
+async function loadEditorSheet(sheet, selectCoord=null) {
+  const ed = state.editor;
+  if (!ed.cid) return;
+  const data = await api(`/api/changesets/${ed.cid}/workbook?max_rows=150&max_cols=26&sheet=${encodeURIComponent(sheet)}`);
+  ed.sheet = data.sheet; ed.data = data; ed.marks = data.marks || {};
+  document.getElementById('edSheetInfo').textContent = `原表 ${data.max_row} 行 × ${data.max_col} 列${data.truncated?'（预览前 150×26）':''} · 本表在线编辑 ${data.edits_count||0} 次`;
+  document.getElementById('edTabs').innerHTML = data.sheets.map(s =>
+    `<button class="${s.name===data.sheet?'active':''}" onclick="loadEditorSheet('${esc(s.name)}')">${esc(s.name)}${s.state==='hidden'?'(隐)':''}</button>`).join('');
+  renderEditorGrid(data);
+  if (selectCoord) { await selectEditorCell(selectCoord); }
+  else {
+    ed.coord = null; ed.cell = null;
+    document.getElementById('edInspector').innerHTML = `<div class="empty-note">已切换至「${esc(data.sheet)}」。<br/>点击左侧任意单元格：查看该格的写回溯源（来自哪个输入/哪条变更依据）、编辑历史与当前值，并在下方在线修改。</div>`;
+  }
+}
+function renderEditorGrid(data) {
+  const merges = {}; const covered = new Set();
+  for (const rng of data.merges || []) {
+    const p = parseRange(rng); if (!p) continue;
+    merges[p.r1 + ',' + p.c1] = {rs: p.r2-p.r1+1, cs: p.c2-p.c1+1};
+    for (let r=p.r1; r<=p.r2; r++) for (let c=p.c1; c<=p.c2; c++) if (!(r===p.r1 && c===p.c1)) covered.add(r + ',' + c);
+  }
+  const marks = data.marks || {};
+  let html = '<table class="wb editable"><tbody>';
+  for (let r=0; r<data.grid.length; r++) {
+    html += `<tr><td class="rowhdr">${r+1}</td>`;
+    for (let c=0; c<data.grid[r].length; c++) {
+      const key = (r+1) + ',' + (c+1);
+      if (covered.has(key)) continue;
+      const item = data.grid[r][c] || {};
+      const coord = colLetter(c+1) + (r+1);
+      const span = merges[key];
+      const attrs = span ? ` rowspan="${span.rs}" colspan="${span.cs}"` : '';
+      const mark = marks[coord];
+      const cls = [];
+      if (item.bold) cls.push('bold');
+      if (mark) cls.push('chg');
+      let txt = '';
+      if (item.f) { txt = item.f; cls.push('f'); }
+      else if (item.v !== undefined && item.v !== null) txt = String(item.v);
+      const style = item.fill && item.fill !== 'pattern' ? ` style="background:#${esc(item.fill)}"` : '';
+      const mstatus = mark ? ` data-mstatus="${esc(mark.status)}" title="${esc(mark.status + (mark.citation?' · '+mark.citation:''))}"` : '';
+      html += `<td data-coord="${coord}"${attrs}${mstatus} class="${cls.join(' ')}"${style}>${esc(txt)}</td>`;
+    }
+    html += '</tr>';
+  }
+  html += '</tbody></table>';
+  const wrap = document.getElementById('edGrid');
+  wrap.innerHTML = html;
+  wrap.scrollTop = 0; wrap.scrollLeft = 0;
+  wrap.onclick = (ev) => {
+    const td = ev.target.closest('td[data-coord]');
+    if (!td) return;
+    selectEditorCell(td.dataset.coord);
+  };
+}
+function colLetter(n) {
+  let s = '';
+  while (n > 0) { let m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
+function highlightSelectedCell(coord) {
+  document.querySelectorAll('#edGrid td.selected').forEach(x => x.classList.remove('selected'));
+  if (!coord) return;
+  const td = document.querySelector(`#edGrid td[data-coord="${coord}"]`);
+  if (td) td.classList.add('selected');
+}
+function fmtStateStr(st) {
+  if (!st) return '(空)';
+  if (st.formula) return st.formula;
+  if (st.value === null || st.value === undefined || st.value === '') return '(空)';
+  return typeof st.value === 'string' ? st.value : JSON.stringify(st.value);
+}
+function markBadge(st) {
+  if (!st) return '';
+  return statusBadge(st);
+}
+async function selectEditorCell(coord) {
+  const ed = state.editor;
+  if (!ed.cid || !ed.sheet) return;
+  ed.coord = coord;
+  highlightSelectedCell(coord);
+  document.getElementById('edInspector').innerHTML = `<div class="loading">读取 ${esc(ed.sheet)}!${esc(coord)} …</div>`;
+  try {
+    const cell = await api(`/api/changesets/${ed.cid}/cell?sheet=${encodeURIComponent(ed.sheet)}&coord=${encodeURIComponent(coord)}`);
+    ed.cell = cell;
+    renderInspector(cell);
+  } catch(e) {
+    document.getElementById('edInspector').innerHTML = `<div style="color:#dc2626">读取失败：${esc(e.message)}</div>`;
+  }
+}
+function renderInspector(cell) {
+  const isF = !!cell.is_formula;
+  const currentText = isF ? (cell.formula || '') : (cell.value === null || cell.value === undefined ? '' : String(cell.value));
+  const provHtml = (cell.provenance || []).length ? cell.provenance.map(p => `
+    <div class="prov-item">
+      <div class="p-key">${markBadge(p.status)} ${esc(p.key || '')}</div>
+      <div class="p-cite">依据：${esc(p.citation || '（无）')} · ${esc(p.kind || '')}${p.row_start!==p.row_end?` · 行 ${p.row_start}-${p.row_end}`:` · 行 ${p.row_start}`}</div>
+      ${p.remark ? `<div class="p-remark">${esc(p.remark)}</div>` : ''}
+    </div>`).join('') : '<div class="empty-note">该单元格未命中数据行溯源（可能为表头 / 空白区 / 模板区域）。</div>';
+  const ed = state.editor;
+  const editsHtml = (cell.edits || []).map(e => `
+    <div class="hist-item">
+      <div class="h-top"><b>#${e.id}</b> ${markBadge('已编辑')}
+        <span>${esc(e.editor || 'user')} · ${esc(fmtTime(e.created_at))}</span>
+        <span style="flex:1"></span>
+        <button class="ghost" onclick="revertCellEdit(${e.id})">撤销此编辑</button>
+      </div>
+      <div class="h-diff">原：${esc(fmtStateStr(e.old_state))}\n新：${esc(fmtStateStr(e.new_state))}</div>
+      <div class="h-meta">${esc(e.note || '在线编辑')}${e.revision_file ? ' · 备份 '+esc(e.revision_file) : ''}</div>
+    </div>`).join('');
+  const mergedWarn = (cell.merged && cell.merged.merged && !cell.merged.is_top_left)
+    ? `<div class="formula-lock">此格属于合并区 ${esc(cell.merged.range)}，请改选左上角 ${esc(cell.merged.top_left)}。</div>` : '';
+  const formulaHint = isF ? `<div class="formula-lock">公式单元格默认只读保护（${cell.is_array?'数组公式':'公式'}）。如确需覆盖，请勾选下方「解锁公式编辑」。</div>` : '';
+  const allowRow = isF ? `<label class="chk"><input type="checkbox" id="allowFormula" onchange="toggleAllowFormula()" /> 解锁公式编辑（覆盖现有公式，谨慎操作）</label>` : '';
+  document.getElementById('edInspector').innerHTML = `
+    <div class="insp-head">
+      <b>${esc(cell.sheet)}!${esc(cell.coord)}</b>
+      ${cell.mark ? markBadge(cell.mark.status) : ''}
+      ${isF ? `<span class="badge">${cell.is_array?'数组公式':'公式'}</span>` : `<span class="badge st-base">普通值</span>`}
+      ${cell.fill ? `<span class="mini-chip">底色 #${esc(cell.fill)}</span>` : ''}
+    </div>
+    ${cell.merged && cell.merged.merged ? `<div class="mini-chip">合并区 ${esc(cell.merged.range)}（左上角 ${esc(cell.merged.top_left)}）</div>` : ''}
+    <div>
+      <div class="insp-label">当前内容</div>
+      <div class="insp-current">${esc(currentText) || '<span style="color:#94a3b8">(空)</span>'}</div>
+    </div>
+    <div class="insp-section">
+      <div class="insp-label">写回溯源（这一格从哪来 / 依据什么变更）</div>
+      ${provHtml}
+    </div>
+    <div class="insp-section">
+      <div class="insp-label">在线编辑</div>
+      ${mergedWarn}${formulaHint}
+      <textarea id="cellText" class="insp-textarea" ${isF?'disabled':''} spellcheck="false">${esc(currentText)}</textarea>
+      <label class="chk"><input type="checkbox" id="cellFormula" ${isF?'checked':''} /> 按公式保存（以 = 开头）</label>
+      ${allowRow}
+      <input type="text" id="editNote" class="insp-note" placeholder="修改备注（可选，会写入编辑历史与依据）" />
+      <div class="row-btns">
+        <button class="primary" id="btnSaveCell" onclick="saveCellEdit()" ${isF?'disabled':''}>保存单元格并校验</button>
+        <button onclick="clearCellEdit()" ${isF?'disabled':''}>清空内容</button>
+        <button onclick="selectEditorCell('${esc(cell.coord)}')">重置</button>
+      </div>
+      <div style="font-size:11px;color:#94a3b8;margin-top:6px;line-height:1.55">保存后立即落盘并生成 revisions 备份；公式由 Excel/WPS 打开时重算（本机无 LibreOffice）。</div>
+    </div>
+    <div class="insp-section">
+      <div class="insp-label">本单元格修改记录（${(cell.edits||[]).length}）</div>
+      ${editsHtml || '<div class="empty-note">暂无在线编辑记录</div>'}
+    </div>`;
+}
+function toggleAllowFormula() {
+  const allow = document.getElementById('allowFormula') && document.getElementById('allowFormula').checked;
+  const ta = document.getElementById('cellText');
+  const btn = document.getElementById('btnSaveCell');
+  if (ta) ta.disabled = !allow;
+  if (btn) btn.disabled = !allow;
+  if (allow) ta.focus();
+}
+async function saveCellEdit(forceClear=false) {
+  const ed = state.editor, cell = ed.cell;
+  if (!cell) return toast('请先选择单元格');
+  if (cell.is_formula) {
+    const allow = document.getElementById('allowFormula') && document.getElementById('allowFormula').checked;
+    if (!allow) return toast('公式单元格已保护，请先勾选「解锁公式编辑」');
+  }
+  if (cell.merged && cell.merged.merged && !cell.merged.is_top_left) return toast('合并区请编辑左上角 ' + cell.merged.top_left);
+  const ta = document.getElementById('cellText');
+  const asFormula = document.getElementById('cellFormula').checked;
+  const note = (document.getElementById('editNote').value || '').trim();
+  const text = forceClear ? '' : ta.value;
+  const payload = {sheet: cell.sheet, coord: cell.coord, note: note || (forceClear ? '在线清空单元格' : '在线编辑'), editor: 'user'};
+  if (forceClear || text === '') {
+    payload.clear = true;
+    if (cell.is_formula) payload.allow_formula = true;
+  } else if (asFormula) {
+    payload.formula = text;
+    payload.allow_formula = !!cell.is_formula;
+  } else {
+    payload.value = text;
+    if (cell.is_formula) payload.allow_formula = true;
+  }
+  toast('保存并校验…', 3000);
+  try {
+    const r = await api(`/api/changesets/${ed.cid}/cells`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
+    const ok = r.validation && r.validation.ok;
+    toast(ok ? `已保存 ${cell.sheet}!${cell.coord}，校验通过` : `已保存，但校验有 ${r.validation ? r.validation.summary.errors : '?'} 项错误`, 3000);
+    await loadEditorSheet(cell.sheet, cell.coord);
+    // 更新顶部编辑计数
+    try {
+      const cs = await api(`/api/changesets/${ed.cid}`);
+      document.getElementById('edSub').textContent = `${cs.name} · 点击单元格查看溯源并编辑 · 已在线编辑 ${cs.edits_count||0} 次`;
+    } catch(_) {}
+    await refreshChangesets();
+  } catch(e) { toast('保存失败：'+e.message, 4200); }
+}
+function clearCellEdit() {
+  if (state.editor.cell && state.editor.cell.is_formula) {
+    const allow = document.getElementById('allowFormula') && document.getElementById('allowFormula').checked;
+    if (!allow) return toast('公式单元格已保护，请先勾选「解锁公式编辑」');
+  }
+  if (!confirm('确认清空该单元格内容？')) return;
+  saveCellEdit(true);
+}
+async function revertCellEdit(editId) {
+  if (!confirm(`确认撤销编辑 #${editId}？将恢复修改前的内容并保留新的撤销记录。`)) return;
+  const ed = state.editor, cell = ed.cell;
+  toast('撤销编辑…', 3000);
+  try {
+    const r = await api(`/api/changesets/${ed.cid}/edits/${editId}/revert`, {method:'POST'});
+    toast(`已撤销 #${editId}`);
+    await loadEditorSheet(cell.sheet, cell.coord);
+    try {
+      const cs = await api(`/api/changesets/${ed.cid}`);
+      document.getElementById('edSub').textContent = `${cs.name} · 点击单元格查看溯源并编辑 · 已在线编辑 ${cs.edits_count||0} 次`;
+    } catch(_) {}
+    await refreshChangesets();
+  } catch(e) { toast('撤销失败：'+e.message, 4200); }
+}
+function editorShowDiff() { if (state.editor.cid) showDiff(state.editor.cid); }
+function editorShowValidation() { if (state.editor.cid) showValidation(state.editor.cid); }
+function editorShowProvenance() { if (state.editor.cid) showProvenanceOverview(state.editor.cid); }
+async function editorRecalc() {
+  const cid = state.editor.cid;
+  if (!cid) return;
+  openPanel('LibreOffice headless 重算校验', '<div class="loading">调用 LibreOffice 重算公式（约 10-20 秒）…</div>');
+  try {
+    const r = await api(`/api/changesets/${cid}/recalc`, {method:'POST'});
+    if (!r.ok) {
+      document.getElementById('panelBody').innerHTML = `<div class="check-item"><span class="status fail">失败</span><div class="c-main"><div class="c-title">LibreOffice 重算未完成</div><div class="c-msg">${esc(r.error || '未知错误')}</div></div></div>`;
+      return;
+    }
+    const s = r.summary || {};
+    const rows = (s.samples || []).map(x => `<tr><td>${esc(x.sheet)}!${esc(x.coord)}</td><td style="font-family:Consolas,monospace;font-size:11px">${esc(x.formula || '')}</td><td>${esc(String(x.value ?? '(空)'))}</td></tr>`).join('');
+    const sheetRows = Object.entries(s.by_sheet || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.formulas}</td><td>${v.computed}</td><td>${v.empty}</td></tr>`).join('');
+    document.getElementById('panelBody').innerHTML = `
+      <div class="stat-row">
+        <span class="stat add">重算成功</span>
+        <span class="stat">耗时 ${esc(String(r.elapsed_seconds))} 秒</span>
+        <span class="stat">扫描公式 ${s.formula_cells_scanned || 0}</span>
+        <span class="stat add">已算出值 ${s.computed_nonempty || 0}</span>
+        <span class="stat chg">空值 ${s.computed_empty || 0}</span>
+        <span class="stat">副本 ${Math.round((r.output_size||0)/1024)} KB</span>
+      </div>
+      <div class="fact"><div class="ev">原始产出图纸不被修改；重算副本含 LibreOffice 计算后的缓存值，可直接在 Excel/WPS 中查看结果。<br/>引擎：${esc(r.soffice || '')}</div></div>
+      <div><p class="section-title">关键单元格重算结果样例</p>
+        <table class="prov-table"><thead><tr><th>单元格</th><th>公式</th><th>重算值</th></tr></thead><tbody>${rows || '<tr><td colspan="3">无样例</td></tr>'}</tbody></table></div>
+      <div><p class="section-title">各表公式/重算统计</p>
+        <table class="prov-table"><thead><tr><th>工作表</th><th>公式数</th><th>已算出值</th><th>空值</th></tr></thead><tbody>${sheetRows}</tbody></table></div>
+      <div class="row-btns"><a href="${r.download_url}" target="_blank" style="text-decoration:none"><button class="primary">下载重算副本 xlsx</button></a></div>`;
+  } catch(e) {
+    document.getElementById('panelBody').innerHTML = `<div style="color:#dc2626">重算失败：${esc(e.message)}</div>`;
+  }
+}
+async function closeEditor() {
+  document.getElementById('editorOverlay').classList.remove('show');
+  state.editor = { cid: null, sheet: null, coord: null, data: null, cell: null, marks: {} };
+  try { await refreshProjects(); await selectProject(state.currentId, true); } catch(e) {}
+}
+function editorBackToFiles() {
+  document.getElementById('editorOverlay').classList.remove('show');
+  state.editor = { cid: null, sheet: null, coord: null, data: null, cell: null, marks: {} };
+  state.view = 'files';
+  const p = state.projects.find(x => x.id === state.currentId);
+  if (p) renderMain(p);
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest || !e.target.closest('.chat-compose')) {
+    const pop = document.getElementById('chatMention'); if (pop) pop.style.display = 'none';
+  }
+});
+applyChatDockState();
+renderChatMessages();
+(async function init(){
+  await refreshProjects();
+  const params = new URLSearchParams(window.location.search);
+  const pid = params.get('project');
+  const view = params.get('view');
+  if (pid && state.projects.some(x => x.id === pid)) {
+    state.view = view === 'workbench' ? 'workbench' : 'files';
+    await selectProject(pid, true);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+updated_at: '2026-12-25'
+h3c:
+  delivery: H3C型号命名与模板归并交付_v0.2_2026-12-25
+  hosts_total: 136
+  modeled_hosts: 85
+  pending_hosts: 51
+  shared_templates: 55
+  naming_rules: 15
+  imported_into_spec_library: 84
+  duplicates_skipped:
+  - S6825-54HF
+  boards_metadata: 237
+  modules_metadata: 135
+ruijie:
+  delivery: 锐捷交换机硬件建模交付_v0.2_2026-12-25
+  hosts_total: 56
+  fixed_hosts_imported: 30
+  modular_hosts_not_in_static_lib: 22
+  host_board_edges: 151
+  boards_total: 59
+  boards_in_board_library: 59
+  modules_metadata: 55
+  duplicates_skipped: []
+  source_manuals: 34

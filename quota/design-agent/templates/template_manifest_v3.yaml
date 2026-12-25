@@ -1,0 +1,764 @@
+version: 1
+generated_at: '2026-12-24T13:00:00'
+source_workbook: source_20261202.xlsx
+template_file: design_template_clean_v3.xlsx
+global:
+  sheet_count: 21
+  defined_names_removed: 512
+  formula_cells_kept: 1368
+  formula_cells_removed: 0
+  merges_removed: 20
+  images_removed: 3
+  highlight_fills_cleared: 603
+  conditional_formatting_rules_removed: 58
+  broken_formulas_repaired: 186
+  project_data_policy: 项目实例数据（设备名/型号/机房/机架/数量/链路/日期等）全部清除；表头、表头样式、公式逻辑与通用目录保留；除机柜正视图设备跨
+    U 合并外的原始合并结构全部保留；正文高亮底色与条件格式清除
+  address_policy: 模板不保留项目数据；行级内容由 ChangeSet applier 按表头锚点与列语义写入；机柜正视图仅设备跨 U 时由 applier
+    按需合并并补边框
+sheets:
+- name: 修改情况
+  role: change_log
+  state: hidden
+  header_rows: []
+  body_start_row: 1
+  body_end_row: 11
+  columns: []
+  formula_columns: {}
+  policy: clear_all
+  note: hidden 历史修改记录表；正文全部清空，由系统写入变更日志
+  clean_stats:
+    cleared_cells: 10
+    kept_cells: 0
+    kept_formulas: 0
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 0
+    removed_merges: 0
+    removed_images: 0
+- name: 组网
+  role: topology
+  state: visible
+  header_rows: []
+  body_start_row: 1
+  body_end_row: 110
+  columns: []
+  formula_columns: {}
+  policy: clear_all
+  note: 原内嵌 EMF 组网图与 OLE 对象已移除，留作组网/拓扑引用页
+  clean_stats:
+    cleared_cells: 0
+    kept_cells: 0
+    kept_formulas: 0
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 0
+    removed_merges: 0
+    removed_images: 0
+- name: 平面图
+  role: floorplan
+  state: visible
+  header_rows: []
+  body_start_row: 1
+  body_end_row: 1
+  columns: []
+  formula_columns: {}
+  policy: clear_all
+  note: 原内嵌 EMF 平面图与 OLE 对象已移除，留作平面布置引用页
+  clean_stats:
+    cleared_cells: 0
+    kept_cells: 0
+    kept_formulas: 0
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 0
+    removed_merges: 0
+    removed_images: 0
+- name: 设备规格
+  role: device_spec
+  state: visible
+  header_rows:
+  - 1
+  body_start_row: 2
+  body_end_row: 6
+  columns:
+  - col: A
+    label: 序号
+  - col: B
+    label: 设备名称
+  - col: C
+    label: 型号
+  - col: D
+    label: 单位
+  - col: E
+    label: 数量
+  - col: F
+    label: 供电类型
+  - col: G
+    label: 单台插座要求
+  - col: H
+    label: 插座类型（国标/欧标）
+  - col: I
+    label: 设备尺寸（宽*深*高mm）
+  - col: J
+    label: 设备大小(U)
+  - col: K
+    label: 设备实配重量(KG)
+  - col: L
+    label: 设备满配重量(KG)
+  - col: M
+    label: 设备实配运行功耗（W）
+  - col: N
+    label: 设备满配运行功耗（W）
+  - col: O
+    label: 设备送风方式
+  - col: P
+    label: 设备安装方式
+  - col: Q
+    label: 是否有单独的管理口、管理口的类型（GE电/GE多模光/GE单模光）、数量（1/2）
+  - col: R
+    label: 设备机壳是否需要单独接地
+  - col: S
+    label: 弱电线缆规格数量要求
+  - col: T
+    label: 设备背板照片
+  - col: U
+    label: 安装其他要求备注
+  formula_columns: {}
+  policy: clear_body
+  note: 保留表头与空白样式行；设备规格逐行填入
+  clean_stats:
+    cleared_cells: 90
+    kept_cells: 21
+    kept_formulas: 0
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 0
+    removed_merges: 0
+    removed_images: 0
+- name: 设备清单
+  role: device_list
+  state: visible
+  header_rows:
+  - 1
+  - 2
+  body_start_row: 3
+  body_end_row: 9
+  columns:
+  - col: A
+    label: 序号
+  - col: B
+    label: 设备名称
+  - col: C
+    label: 厂家
+  - col: D
+    label: 型号
+  - col: E
+    label: 单位
+  - col: F
+    label: 总数量
+  - col: G
+    label: 配置要求
+  - col: H
+    label: 厂家反馈
+  - col: I
+    label: 配件总数
+  - col: N
+    label: 备注
+  formula_columns: {}
+  policy: clear_body
+  note: 两行表头（第1/2行合并）；保留类别分组样式与设备行的空白样式；分类灰底保留
+  clean_stats:
+    cleared_cells: 49
+    kept_cells: 10
+    kept_formulas: 0
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 2
+    removed_merges: 0
+    removed_images: 0
+- name: 功耗表
+  role: power_list
+  state: visible
+  header_rows:
+  - 2
+  - 3
+  body_start_row: 4
+  body_end_row: 29
+  columns:
+  - col: A
+    label: 机柜编号
+  - col: B
+    label: 设备
+  - col: C
+    label: 厂家型号
+  - col: D
+    label: 数量
+  - col: E
+    label: 单位
+  - col: F
+    label: 单台高度 / （U）
+  - col: G
+    label: 备注
+  formula_columns: {}
+  policy: clear_body_keep_keycol
+  note: 第1行机房标题清空；按机柜分块的空白样式行保留；正文黄底高亮清除
+  clean_stats:
+    cleared_cells: 161
+    kept_cells: 8
+    kept_formulas: 0
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 108
+    removed_merges: 0
+    removed_images: 0
+- name: 引用表
+  role: device_index
+  state: visible
+  header_rows:
+  - 2
+  body_start_row: 3
+  body_end_row: 28
+  columns:
+  - col: A
+    label: 机架号
+  - col: B
+    label: 设备名称
+  - col: C
+    label: 厂家
+  - col: D
+    label: 设备型号
+  formula_columns:
+    E: =CONCATENATE(B3,CHAR(10),F3)
+    F: =CONCATENATE(C3," ",D3)
+  policy: keep_formulas
+  note: 设备-机架索引；E/F 两列拼装公式（54 条）全部保留，其余输入列清空；正文黄底高亮清除
+  clean_stats:
+    cleared_cells: 104
+    kept_cells: 58
+    kept_formulas: 54
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 18
+    removed_merges: 0
+    removed_images: 0
+- name: 机柜正视图
+  role: rack_elevation
+  state: visible
+  header_rows: []
+  body_start_row: 2
+  body_end_row: 66
+  columns: []
+  formula_columns:
+    C: =IF($E6="","",IFERROR(INDEX(_xlfn._xlws.FILTER(引用表!$E:$E,引用表!$G:$G=C$2),E6),""))
+    G: =IF($I6="","",IFERROR(INDEX(_xlfn._xlws.FILTER(引用表!$E:$E,引用表!$G:$G=G$2),I6),""))
+    K: =IF($M25="","",IFERROR(INDEX(_xlfn._xlws.FILTER(引用表!$E:$E,引用表!$G:$G=K$2),M25),""))
+    O: =IF($Q25="","",IFERROR(INDEX(_xlfn._xlws.FILTER(引用表!$E:$E,引用表!$G:$G=O$2),Q25),""))
+  policy: rack_grid
+  note: 保留 47U-1U 网格、图例与 26 条 INDEX(FILTER(...)) 公式（包成空白安全）；机房标题/机架编号/设备/高度/填色清空；正文不预合并，按
+    U 数需要时再合并
+  rack_grid:
+    u_label_cols:
+    - B
+    - D
+    - F
+    - H
+    - J
+    - L
+    - N
+    - P
+    u_label_rows: 3-49 (47U..1U)
+    legend_cells:
+    - U36
+    - W38
+    - W40
+    - W43
+    - W47
+    - W49
+    rack_no_cells:
+      block1: C2
+      block2: G2
+      block3: K2
+      block4: O2
+    name_cols:
+    - C
+    - G
+    - K
+    - O
+    index_cols:
+    - E
+    - I
+    - M
+    - Q
+    height_cols:
+    - E
+    - I
+    - M
+    - Q
+    note: 4 列机架块布局；设备名列公式=IF(${index}='','',IFERROR(INDEX(FILTER(引用表!$E:$E,引用表!$G:$G=机架号),index),''))，index
+      列为设备在引用表中的序号；设备 U 数>1 时由 applier 合并设备名单元格并按需补边框；不预合并
+  clean_stats:
+    cleared_cells: 35
+    kept_cells: 408
+    kept_formulas: 26
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 18
+    removed_merges: 20
+    removed_images: 0
+- name: 带内管理交换机端口表
+  role: inband_port_table
+  state: visible
+  header_rows: &id001
+  - 1
+  - 2
+  body_start_row: 3
+  body_end_row: 76
+  columns: &id002
+  - col: A
+    label: '#交换机端口表 / 本端设备'
+  - col: C
+    label: 本端设备端口
+  - col: D
+    label: 对端设备机架号
+  - col: E
+    label: 对端设备
+  - col: F
+    label: 对端设备端口
+  - col: G
+    label: 光模块
+  - col: H
+    label: 平面
+  - col: I
+    label: vlan
+  - col: J
+    label: 备注
+  formula_columns: &id003 {}
+  policy: clear_body
+  note: 带内管理交换机端口表（按设备类型分表，共 6 张端口表；2026-12-24 改名并扩展）
+  clean_stats: &id004
+    cleared_cells: 349
+    kept_cells: 10
+    kept_formulas: 0
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 193
+    removed_merges: 0
+    removed_images: 0
+- name: 出口交换机端口表
+  role: inband_port_table
+  state: visible
+  header_rows: *id001
+  body_start_row: 3
+  body_end_row: 76
+  columns: *id002
+  formula_columns: *id003
+  policy: clear_body
+  note: 出口交换机端口表（分类型端口表，预置空表）
+  clean_stats: *id004
+- name: 防火墙端口表
+  role: inband_port_table
+  state: visible
+  header_rows: *id001
+  body_start_row: 3
+  body_end_row: 76
+  columns: *id002
+  formula_columns: *id003
+  policy: clear_body
+  note: 防火墙端口表（分类型端口表，预置空表）
+  clean_stats: *id004
+- name: 业务交换机端口表
+  role: inband_port_table
+  state: visible
+  header_rows: *id001
+  body_start_row: 3
+  body_end_row: 76
+  columns: *id002
+  formula_columns: *id003
+  policy: clear_body
+  note: 业务交换机端口表（分类型端口表，预置空表）
+  clean_stats: *id004
+- name: 存储交换机端口表
+  role: inband_port_table
+  state: visible
+  header_rows: *id001
+  body_start_row: 3
+  body_end_row: 76
+  columns: *id002
+  formula_columns: *id003
+  policy: clear_body
+  note: 存储交换机端口表（分类型端口表，预置空表）
+  clean_stats: *id004
+- name: 带外管理交换机端口表
+  role: inband_port_table
+  state: visible
+  header_rows: *id001
+  body_start_row: 3
+  body_end_row: 76
+  columns: *id002
+  formula_columns: *id003
+  policy: clear_body
+  note: 带外管理交换机端口表（分类型端口表，预置空表）
+  clean_stats: *id004
+- name: 布线表
+  role: cabling
+  state: visible
+  header_rows:
+  - 3
+  - 4
+  body_start_row: 5
+  body_end_row: 29
+  columns:
+  - col: A
+    label: 编号
+  - col: B
+    label: 线缆名称
+  - col: C
+    label: 线缆 规格
+  - col: D
+    label: 数量 (条)
+  - col: E
+    label: 距离 (m)
+  - col: F
+    label: 是否同机柜
+  - col: G
+    label: 自 / 机架编号
+  - col: H
+    label: 自 / 设备
+  - col: I
+    label: 至 / 机架编号
+  - col: J
+    label: 至 / 设备
+  - col: K
+    label: 提供方
+  - col: L
+    label: 实施方
+  - col: M
+    label: 备注1
+  - col: P
+    label: 列1(自)
+  - col: Q
+    label: 列2(至)
+  - col: R
+    label: 行1(自)
+  - col: S
+    label: 行2(至)
+  - col: T
+    label: 列差
+  - col: U
+    label: 行差
+  - col: V
+    label: 纵向(m)
+  - col: W
+    label: 高度(m)
+  - col: X
+    label: 横向(m)
+  - col: Y
+    label: 合计(m)
+  - col: Z
+    label: 5m档
+  formula_columns:
+    P: =IF($G5="","",IFERROR(VALUE(LEFT($G5,FIND("-",$G5)-1)),""))
+    Q: =IF($I5="","",IFERROR(VALUE(LEFT($I5,FIND("-",$I5)-1)),""))
+    R: =IF($G5="","",IFERROR(VALUE(MID($G5,FIND("-",$G5)+1,9)),""))
+    S: =IF($I5="","",IFERROR(VALUE(MID($I5,FIND("-",$I5)+1,9)),""))
+    T: =IF(OR($P5="",$Q5=""),"",ABS($P5-$Q5))
+    U: =IF(OR($R5="",$S5=""),"",ABS($R5-$S5))
+    V: =IF($U5="","",IF($T5=0,($U5+1)*0.6,($R5+$S5)*0.6))
+    X: =IF($T5="","",$T5*2.3)
+    Y: =IF($V5="","",$V5+$W5+$X5)
+    Z: =IF($Y5="","",IF($Y5>55,"",CEILING($Y5,5)))
+    A: =SUBTOTAL(103,$B$4:B6)
+    B: =IF(OR(C6="LC-LC,2芯,黄色",C6="LC-SC,2芯,黄色",C6="8芯单模MPO/APC跳线，G657A2，Type B极性",C6="LC-FC,2芯,黄色"),"单模光纤",IF(OR(C6="六类网线，灰色"),"管理网线",IF(OR(C6="MPO：多模MPO、12芯、PC/UPC、母头、交叉型（Type
+      B）、OM4",C6="MPO16：MPO16/ APC Female-2*MPO12/APC Femal，母头、OM4",C6="MPO16：多模MPO、16芯、APC、母头、交叉型（Type
+      B）、OM4",C6="MPO12：多模MPO、12芯、APC、母头、交叉型（Type B）、OM4、EMB6000Hz*km",C6="16芯MPO-16/APC(F)-2*8芯MPO-12/PC(F)-1分2（OM4）",C6="MPO16/APC-MPO16/APC-多模-16芯-GJFH-16A1a.3(OM4)-3.5mm-0mm-LSZH-弯曲不敏感",C6="LC-LC,OM4,2芯,天蓝色",C6="LC-LC,OM3,2芯,天蓝色",C6="多模-8芯-MPO/PC-MPO/PC"),"多模光纤","未知")))
+    E: =CEILING(Y6,5)
+    F: =IF(G6=I6,"同机柜","上走线")
+    G: =_xlfn.XLOOKUP(H6,引用表!$B:$B,引用表!$G:$G)
+    I: =_xlfn.XLOOKUP(J6,引用表!$B:$B,引用表!$G:$G)
+  policy: cabling
+  note: 第2行标题清空；公式列（编号/线缆名称/距离/同机柜/XLOOKUP/几何列，394 条）保留；输入列清空；K/L 保留默认单位名；辅助列 P:Z
+    整列分色保留
+  clean_stats:
+    cleared_cells: 123
+    kept_cells: 468
+    kept_formulas: 394
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 0
+    removed_merges: 0
+    removed_images: 0
+- name: 耗材表
+  role: material
+  state: visible
+  header_rows:
+  - 2
+  body_start_row: 3
+  body_end_row: 148
+  columns:
+  - col: A
+    label: 序号
+  - col: B
+    label: 类型
+  - col: C
+    label: 规格
+  - col: D
+    label: 单位
+  - col: E
+    label: 数量
+  - col: F
+    label: 备注1
+  formula_columns:
+    A: =SUBTOTAL(103,$B3:B$3)
+    C: =I3&","&H3&"m"
+    E: =SUMIFS(布线表!$D$5:$D$16,布线表!$B$5:$B$16,耗材表!B3,布线表!$E$5:$E$16,耗材表!H3,布线表!$C$5:$C$16,耗材表!I3)
+    F: =E3*H3
+  policy: material
+  note: 第1行标题清空；保留耗材规格目录（B/C/D/H/I）与公式列（565 条）；数量公式随布线表归零
+  clean_stats:
+    cleared_cells: 28
+    kept_cells: 1144
+    kept_formulas: 565
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 0
+    removed_merges: 0
+    removed_images: 0
+- name: 面板、端口、规格
+  role: panel_reference
+  state: visible
+  header_rows: []
+  body_start_row: 1
+  body_end_row: 2
+  columns: []
+  formula_columns: {}
+  policy: clear_all
+  note: 设备面板参考页；项目设备标签与 3 张内嵌图片已移除
+  clean_stats:
+    cleared_cells: 2
+    kept_cells: 0
+    kept_formulas: 0
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 0
+    removed_merges: 0
+    removed_images: 3
+- name: 风冷舱功耗表
+  role: power_calc
+  state: hidden
+  header_rows:
+  - 1
+  - 2
+  body_start_row: 3
+  body_end_row: 132
+  columns:
+  - col: A
+    label: 机柜编号
+  - col: B
+    label: 设备
+  - col: C
+    label: 厂家型号
+  - col: D
+    label: 数量
+  - col: E
+    label: 单位
+  - col: F
+    label: 单台功耗 / （W）
+  - col: G
+    label: 功耗小计 / （W）
+  - col: H
+    label: 机柜总功耗 / （W）
+  - col: I
+    label: 单台高度 / （U）
+  - col: J
+    label: 供电类型
+  - col: K
+    label: 单台插座要求
+  - col: L
+    label: 插座总要求
+  - col: M
+    label: PDU
+  - col: N
+    label: 设备深度
+  - col: O
+    label: 现机柜深度
+  formula_columns:
+    G: =D3*F3
+    H: =SUM(G3:G8)
+  policy: keep_formulas
+  note: hidden 功耗计算底表；表头保留，G/H 两列 143 条计算与分块合计公式保留，输入列清空；黄/绿高亮底色清除
+  clean_stats:
+    cleared_cells: 1222
+    kept_cells: 162
+    kept_formulas: 143
+    removed_formulas: 0
+    repaired_formulas: 0
+    cleared_fills: 264
+    removed_merges: 0
+    removed_images: 0
+- name: IPS
+  role: port_interconnect_ips
+  state: hidden
+  header_rows:
+  - 3
+  body_start_row: 4
+  body_end_row: 28
+  columns:
+  - col: B
+    label: 槽位
+  - col: C
+    label: 板卡名称
+  - col: D
+    label: 端口号
+  - col: E
+    label: 端口模块类型
+  - col: F
+    label: 连接方向
+  - col: G
+    label: 对端设备
+  - col: H
+    label: 对端设备位置
+  - col: I
+    label: 对端设备端口号
+  - col: J
+    label: 备注
+  - col: L
+    label: 槽位
+  - col: M
+    label: 板卡名称
+  - col: N
+    label: 端口号
+  - col: O
+    label: 端口模块类型
+  - col: P
+    label: 连接方向
+  - col: Q
+    label: 对端设备
+  - col: R
+    label: 对端设备位置
+  - col: S
+    label: 对端设备端口号
+  - col: T
+    label: 备注
+  formula_columns:
+    H: =IFERROR(VLOOKUP(G4,引用表!$B:$G,6,FALSE),"")
+    R: =IFERROR(VLOOKUP(Q4,引用表!$B:$G,6,FALSE),"")
+  policy: port_block
+  note: 'hidden IPS 端口互联表；第2行设备标题/机架号清空，第3行双栏表头保留，原 30 条 #REF! 公式已清除'
+  clean_stats:
+    cleared_cells: 206
+    kept_cells: 48
+    kept_formulas: 30
+    removed_formulas: 0
+    repaired_formulas: 30
+    cleared_fills: 0
+    removed_merges: 0
+    removed_images: 0
+- name: EU
+  role: port_interconnect_eu
+  state: hidden
+  header_rows:
+  - 3
+  body_start_row: 4
+  body_end_row: 84
+  columns:
+  - col: B
+    label: 槽位
+  - col: C
+    label: 板卡名称
+  - col: D
+    label: 端口号
+  - col: E
+    label: 端口模块类型
+  - col: F
+    label: 连接方向
+  - col: G
+    label: 对端设备
+  - col: H
+    label: 对端设备位置
+  - col: I
+    label: 对端设备端口号
+  - col: J
+    label: 备注
+  formula_columns:
+    H: =IFERROR(VLOOKUP(G4,引用表!$B:$G,6,FALSE),"")
+  policy: port_block
+  note: 'hidden EU 端口互联表；第2行设备标题/机架号清空，第3行表头保留，原 56 条 #REF! 公式已清除'
+  clean_stats:
+    cleared_cells: 396
+    kept_cells: 65
+    kept_formulas: 56
+    removed_formulas: 0
+    repaired_formulas: 56
+    cleared_fills: 0
+    removed_merges: 0
+    removed_images: 0
+- name: 抗D
+  role: port_interconnect_antid
+  state: hidden
+  header_rows:
+  - 3
+  body_start_row: 4
+  body_end_row: 62
+  columns:
+  - col: B
+    label: 槽位
+  - col: C
+    label: 板卡名称
+  - col: D
+    label: 端口号
+  - col: E
+    label: 端口模块类型
+  - col: F
+    label: 连接方向
+  - col: G
+    label: 对端设备
+  - col: H
+    label: 对端设备位置
+  - col: I
+    label: 对端设备端口号
+  - col: J
+    label: 备注
+  - col: L
+    label: 槽位
+  - col: M
+    label: 板卡名称
+  - col: N
+    label: 端口号
+  - col: O
+    label: 端口模块类型
+  - col: P
+    label: 连接方向
+  - col: Q
+    label: 对端设备
+  - col: R
+    label: 对端设备位置
+  - col: S
+    label: 对端设备端口号
+  - col: T
+    label: 备注
+  formula_columns:
+    H: =IFERROR(VLOOKUP(G4,引用表!$B:$G,6,FALSE),"")
+    R: =IFERROR(VLOOKUP(Q4,引用表!$B:$G,6,FALSE),"")
+  policy: port_block
+  note: 'hidden 抗D 端口互联表；第2行设备标题/机架号清空，第3行双栏表头保留，原 100 条 #REF! 公式已清除'
+  clean_stats:
+    cleared_cells: 578
+    kept_cells: 118
+    kept_formulas: 100
+    removed_formulas: 0
+    repaired_formulas: 100
+    cleared_fills: 0
+    removed_merges: 0
+    removed_images: 0
+port_sheets:
+  racks_per_row: 4
+  sheets:
+  - 出口交换机端口表
+  - 防火墙端口表
+  - 业务交换机端口表
+  - 存储交换机端口表
+  - 带内管理交换机端口表
+  - 带外管理交换机端口表
+  aliases:
+    带内管理端口表: 带内管理交换机端口表

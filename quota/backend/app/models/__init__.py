@@ -265,6 +265,12 @@ class BudgetEntry(Base):
     instrument_cost = Column(Float, default=0)  # 仪表费
     total_cost = Column(Float, default=0)  # 合计
     budget_type = Column(String(16), default="construction")  # construction / instrument
+    # 表三甲按机房分段用：这一行属于哪个机房（空=未指定）。
+    # 平表合并时只能把机房塞进 calc_note，临时机房那段就看不出来（2026-11-13 反馈）。
+    room = Column(String(128), default="")
+    # 部署阶段：formal（正式部署）/ temporary（临时部署）。
+    # 表三甲暂时只按这两类分段（2026-11-13 用户要求），具体机房写在 calc_note。
+    deploy_phase = Column(String(16), default="")
     # 表三丙明细字段（每行对应一台仪表）
     machine_name = Column(String(256), default="")       # 仪表名称
     machine_unit_price = Column(Float, default=0)         # 单价(元)
@@ -280,6 +286,9 @@ class BudgetEntry(Base):
     # (agent_session_id, budget_type, sort_order, id)，单列索引帮不上），
     # 而「删光重插」会反复维护它。
     sort_order = Column(Integer, default=0, server_default=text("0"), nullable=False)
+    # 计算说明（表三甲 K 列）：跨机房合并后，写清这一行的数量由哪些机房构成，
+    # 例如「四层综合机房06 10 + 二层综合机房02 1」。用户可在预览里改，改完照样落库。
+    calc_note = Column(String(512), default="", server_default=text("''"))
     item_match_id = Column(Integer, ForeignKey("item_matches.id"), nullable=True)
 
     project = relationship("Project", back_populates="budget_entries")

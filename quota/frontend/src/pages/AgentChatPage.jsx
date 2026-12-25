@@ -1,8 +1,8 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Card, Button, Input, InputNumber, Upload, message, Spin, Modal,
-  Typography, Space, Alert, Tag, Table, Select, Collapse, Tooltip,
+  Typography, Space, Alert, Tag, Table, Select, Collapse, Tooltip, Checkbox,
 } from 'antd';
 import {
   UploadOutlined, SendOutlined, RobotOutlined, UserOutlined,
@@ -14,8 +14,19 @@ import {
 import * as XLSX from 'xlsx';
 import api, { streamChat } from '../api';
 import { useSession } from '../context/SessionContext';
+import { attachToolEvents, filterAnalysisMsg } from '../utils/toolEvents';
 
 const { Text, Title, Paragraph } = Typography;
+
+// 模型（MiniMax-M3）会把推理过程内联进 content：有时带  thinking 标签，有时是裸英文/JSON。
+// 「结论是否已出」必须按剥离推理后的可见文本来判，否则表格会在结论出来前就解锁。
+// 本项目提示词与产出都是中文，因此只把含中日韩字符的段落当作结论。
+const CJK_RE = /[\u4e00-\u9fff]/;
+const stripReasoning = (text) => {
+  const raw = String(text || '').replace(/<think(?:ing)?[^>]*>[\s\S]*?(<\/think(?:ing)?>|$)/gi, '');
+  const kept = raw.split(/\n\s*\n/).map(s => s.trim()).filter(s => s && CJK_RE.test(s));
+  return kept.join('\n\n').trim();
+};
 
 const GRADE_OPTIONS = [
   { value: 'high', label: '高端' },
@@ -46,6 +57,26 @@ const COMMISSIONING_METHOD_OPTIONS = [
   { value: '工程队调测', label: '工程队调测' },
   { value: '厂家调测', label: '厂家调测' },
 ];
+
+// 只有「高级服务器」（GPU / 智算服务器）强制走厂家调测并锁死下拉；
+// 中低端服务器、交换机、路由器等都可以自选 —— 之前按 equipment_type === 'server'
+// 一刀切，把一批被判成服务器的交换机/光模块也锁住了。
+// 名称兜底：历史会话里可能还存着旧分类器误判的 server/high（910C光模块、
+// 25G交换机（裸金属）…），只要名字明显是网络设备/光器件/板卡就不锁。
+// 但「384光互连超节点（48台服务器+灵衢交换机）」名字里也带交换机，
+// 它确实是 GPU 设备，所以 GPU 强信号优先，不能被上面的词误伤。
+const _GPU_STRONG_RE = /超节点|GPU|NPU|智算|昇腾|Ascend|Atlas|算力服务器|加速卡|大模型|训练卡|推理卡/i;
+const _NETWORK_BODY_RE = /光模块|光收发|QSFP|SFP|交换机|路由器|板卡|分光器|分路器|光保护器|ODF|配线架|机柜|机架|PDU|电源分配|理线器|集线器/i;
+const _NON_HARDWARE_RE = /软件|软集|授权|许可|License|运维运营|服务费|订阅|维保/i;
+const needsVendorCommissioning = (eqType, grade, name = '') => {
+  if (eqType !== 'server' || grade !== 'high') return false;
+  const n = name || '';
+  // 软件/授权/运维服务计设备费但没有工程量，不能锁调测方式
+  if (_NON_HARDWARE_RE.test(n)) return false;
+  // 名字是网络设备本体、又没有 GPU 强信号 → 类型多半是旧分类器误判，不锁
+  if (_NETWORK_BODY_RE.test(n) && !_GPU_STRONG_RE.test(n)) return false;
+  return true;
+};
 
 /**
  * 流式消息 hook：把每次 token / 事件先写到 ref，rAF 节流后才 setMessages，
@@ -85,11 +116,31 @@ function useStreamingMessage(setMessages) {
       ));
     }
   };
+  // 后端检测到流式中断要重跑本轮时，把已经打出来的半截正文清掉
+  // （工具卡片是真实发生过的，保留）
+  const reset = (id) => {
+    if (!bufferRef.current[id]) init(id);
+    bufferRef.current[id].content = '';
+    write(id);
+  };
   const cleanup = (id) => {
     delete bufferRef.current[id];
   };
-  return { init, appendContent, pushEvent, flushNow, cleanup };
+  return { init, appendContent, pushEvent, flushNow, cleanup, reset };
 }
+
+// 上传后的解析流程提示词：上传与「继续解析」共用，避免两处措辞漂移
+const ANALYSIS_PROMPT = [
+  '严格按照步骤执行：',
+  '1. 调用 quota_parse_diagram 解析设计图纸',
+  '2. 分析采购状态：查看设备 raw_spec 中的采购标识。**重要：如果 relocation_devices 中包含某设备名称（表示该设备是搬迁设备），'
+    + '则其 purchase_status 必须设为 relocation，不得设为 existing（利旧）。其他设备按 raw_spec 中的标识设为 new/existing。**',
+  '3. 调用 quota_infer_rooms 推断机房',
+  '4. 调用 quota_count_boards 统计接口板',
+  '5. 调用 quota_check_odf 识别接 ODF 的光纤',
+  '6. 调用 quota_get_session_state 确认',
+  '不要问用户是否同意，直接执行。每一步用一句话说明进展。',
+].join('\n');
 
 const AgentChatPage = () => {
   const navigate = useNavigate();
@@ -119,6 +170,13 @@ const AgentChatPage = () => {
   // 右侧设备表/耗材表展开控制（分析完成后自动展开）
   const [equipOpen, setEquipOpen] = useState(false);
   const [materialsOpen, setMaterialsOpen] = useState(false);
+  // 耗材表选择：同一图纸常有「总表 / 各机房分表 / 一分二表」，需用户勾选计入预算的那几张
+  const [materialSheets, setMaterialSheets] = useState([]);        // 候选清单
+  const [materialSheetChoice, setMaterialSheetChoice] = useState([]); // 已生效
+  const [sheetModalOpen, setSheetModalOpen] = useState(false);
+  const [sheetPicked, setSheetPicked] = useState([]);              // 弹窗内勾选
+  const [sheetApplying, setSheetApplying] = useState(false);
+  const sheetPromptedRef = useRef('');   // 已弹过窗的会话（避免轮询反复弹）
   const [budgetData, setBudgetData] = useState(null); // parsed xlsx data
   const dragRef = useRef(null);
   // 拖拽调整宽度
@@ -138,10 +196,6 @@ const AgentChatPage = () => {
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
   };
-  const ANALYSIS_KEYWORDS = ['quota_parse_diagram', 'quota_infer_rooms', 'quota_count_boards'];
-  const filterAnalysisMsg = (msg) =>
-    !(msg.role === 'user' && ANALYSIS_KEYWORDS.some(kw => msg.content?.includes(kw))) &&
-    msg.role !== 'tool';  // 隐藏 tool 角色消息（前后端调用细节已嵌在 assistant 消息的 events 里）
   const [pollingSessionId, setPollingSessionId] = useState(null);
   const pollRef = useRef(null);
   const lastMsgCount = useRef(0);
@@ -154,7 +208,7 @@ const AgentChatPage = () => {
     pollRef.current = setInterval(async () => {
       try {
         const msgRes = await api.get(`/agent/sessions/${sid}/messages`);
-        const allMsgs = (msgRes.data || []).filter(filterAnalysisMsg);
+        const allMsgs = attachToolEvents(msgRes.data || []).filter(filterAnalysisMsg);
         console.log('[poll] msgs:', msgRes.data?.length, 'filtered:', allMsgs.length, 'lastCount:', lastMsgCount.current);
         if (allMsgs.length > lastMsgCount.current) {
           setMessages(prev => [...prev, ...allMsgs.slice(lastMsgCount.current)]);
@@ -184,6 +238,34 @@ const AgentChatPage = () => {
   const loadedSessionRef = useRef(null);
   // SSE 流式期间为 true，禁止 useEffect 全量重拉 messages（避免把累积的流式内容擦掉）
   const streamingRef = useRef(false);
+
+  // 把「当前会话」在页面上彻底复位，回到「新建会话」空态。
+  // 页面内「退出」按钮、以及侧边栏点「Agent 预算助手」都会走到这里。
+  const resetLocalState = useCallback(() => {
+    setMessages([]);
+    setEquipment([]);
+    setEditableData({});
+    setSessionStatus('');
+    setBudgetReady(false);
+    setBudgetUrl('');
+    setTableEditable(true);
+    setInput('');
+    setInstallMethodsVisible(false);
+    setInstallMethodData({});
+    setInstallMethodsSubmitted(false);
+    setEquipOpen(false);
+    setMaterialsOpen(false);
+    // 清掉 ref 守卫，否则下次再点同一个历史会话时，
+    // 顶部 useEffect 会被 `id === loadedSessionRef.current` 拦截，不会重新拉数据
+    loadedSessionRef.current = null;
+  }, []);
+
+  // activeSession 被清空（侧边栏点「Agent 预算助手」）时复位本地状态，
+  // 保证入口每次都停在「上传设计图纸」的空态，而不是上次那个项目。
+  useEffect(() => {
+    if (activeSession) return;
+    resetLocalState();
+  }, [activeSession, resetLocalState]);
   useEffect(() => {
     if (!activeSession || activeSession.id === loadedSessionRef.current) return;
     loadedSessionRef.current = activeSession.id;
@@ -199,7 +281,7 @@ const AgentChatPage = () => {
           api.get(`/agent/sessions/${activeSession.id}`),
           api.get(`/agent/sessions/${activeSession.id}/messages`),
         ]);
-        setMessages(msgRes.data.filter(filterAnalysisMsg));
+        setMessages(attachToolEvents(msgRes.data).filter(filterAnalysisMsg));
         if (sessionRes.data.status === 'done') {
           setBudgetReady(true);
           setBudgetUrl(`/api/agent/sessions/${activeSession.id}/download`);
@@ -214,6 +296,7 @@ const AgentChatPage = () => {
           sessionRes.data.materials_raw || [],
           sessionRes.data.materials_confirmed || {},
         );
+        syncMaterialSheets(sessionRes.data);
         initInstallMethodData(sessionRes.data.equipment_confirmed || []);
         setEquipOpen((sessionRes.data.equipment_raw || []).length > 0);
         setMaterialsOpen((sessionRes.data.materials_raw || []).length > 0);
@@ -235,9 +318,9 @@ const AgentChatPage = () => {
     if (raw.length === 0 || confirmed.length > 0) return;
     if (activeSession.status === 'done') return;
 
-    // 锁住表格，显示正在分析
+    // 只锁表格；不要置 analyzing —— 那会把输入框一起锁死，
+    // 而刷新页面导致的"解析已中断"恰恰需要用户点「继续解析」来恢复
     setTableEditable(false);
-    setAnalyzing(true);
     setMessages(prev => {
       if (prev.find(m => m.id === "loading-analyze")) return prev;
       return [...prev, { id: "loading-analyze", role: "assistant", content: "⏳ 正在分析设备采购状态..." }];
@@ -256,14 +339,14 @@ const AgentChatPage = () => {
           setSessionStatus(res.data.status);
           setEquipment(res.data.equipment_raw || []);
           setTableEditable(false);
-          setAnalyzing(false);
           setEquipOpen(true);
           setMaterialsOpen(true);
           // 去掉 loading 消息，加载真实消息
           const msgRes = await api.get(`/agent/sessions/${sid}/messages`);
-          setMessages(msgRes.data.filter(filterAnalysisMsg));
+          setMessages(attachToolEvents(msgRes.data).filter(filterAnalysisMsg));
           initEditableData(res.data.equipment_raw || [], c);
           initMaterialsData(res.data.materials_raw || [], res.data.materials_confirmed || {});
+          syncMaterialSheets(res.data);
           initInstallMethodData(c);
         }
       } catch (_) {}
@@ -292,11 +375,57 @@ const AgentChatPage = () => {
     const odf = {};
     (raw || []).forEach((item, idx) => {
       const c = (confirmed && confirmed[idx]) || {};
-      odf[idx] = c.odf !== undefined ? c.odf : false;
+      // 用户确认值 > 解析阶段从布线表算出的客观值 > 否。
+      // 以前只认 confirmed，模型漏调 quota_check_odf 时整列都是「否」。
+      odf[idx] = c.odf !== undefined ? c.odf
+        : (item.odf !== undefined ? item.odf : false);
     });
     setMaterialsOdf(odf);
     const hasConfirmed = confirmed && typeof confirmed === 'object' && Object.keys(confirmed).length > 0;
     setMaterialsConfirmed(hasConfirmed);
+  };
+
+  // 默认勾选：有「总表」就只勾总表（总表本身是各分表的汇总），没有总表就全勾
+  const defaultPickedSheets = (cands) => {
+    const totals = (cands || []).filter(c => c.kind === 'total').map(c => c.sheet);
+    return totals.length > 0 ? totals : (cands || []).map(c => c.sheet);
+  };
+
+  // 同步「耗材表候选/已选」；多张表且用户还没选过时，弹窗让用户确认计入预算的 sheet
+  const syncMaterialSheets = (data) => {
+    if (!data) return;
+    const cands = data.material_sheets || [];
+    const choice = data.material_sheet_choice || [];
+    setMaterialSheets(cands);
+    setMaterialSheetChoice(choice);
+    const sid = String(data.id || '');
+    if (cands.length > 1 && choice.length === 0 && sheetPromptedRef.current !== sid) {
+      sheetPromptedRef.current = sid;
+      setSheetPicked(defaultPickedSheets(cands));
+      setSheetModalOpen(true);
+    }
+  };
+
+  // 提交选择：后端按所选 sheet 重新汇总耗材，返回新的 materials_raw
+  const applyMaterialSheets = async (sheets) => {
+    if (!activeSession) return;
+    setSheetApplying(true);
+    try {
+      const res = await api.post(`/agent/sessions/${activeSession.id}/material-sheets`, { sheets });
+      setMaterialSheets(res.data.material_sheets || []);
+      setMaterialSheetChoice(res.data.material_sheet_choice || []);
+      initMaterialsData(res.data.materials_raw || [], res.data.materials_confirmed || {});
+      setActiveSession(prev => (prev && prev.id === res.data.id ? { ...prev, ...res.data } : prev));
+      setMaterialsOpen(true);
+      setSheetModalOpen(false);
+      // 记下本会话已弹过：即使某次拿到的是旧快照（choice 仍为空）也不再打扰
+      sheetPromptedRef.current = String(activeSession.id);
+      message.success(`已按所选耗材表汇总 ${res.data.count} 项耗材`);
+    } catch (e) {
+      message.error(e.response?.data?.detail || '耗材表切换失败');
+    } finally {
+      setSheetApplying(false);
+    }
   };
 
   const loadSession = async (id) => {
@@ -308,7 +437,7 @@ const AgentChatPage = () => {
         api.get(`/agent/sessions/${id}/messages`),
       ]);
       setActiveSession(sessionRes.data);
-      setMessages(msgRes.data.filter(filterAnalysisMsg));
+      setMessages(attachToolEvents(msgRes.data).filter(filterAnalysisMsg));
       setEquipment(sessionRes.data.equipment_raw || []);
       setSessionStatus(sessionRes.data.status);
       if (sessionRes.data.status === 'done') {
@@ -316,7 +445,13 @@ const AgentChatPage = () => {
         setBudgetUrl(`/api/agent/sessions/${id}/download`);
       }
       const alreadyConfirmed = sessionRes.data.equipment_confirmed?.length > 0;
-      setTableEditable(!alreadyConfirmed);
+      // 解析没跑完（status 还是 parsing）时，即便 confirmed 有值也不能放开编辑 ——
+      // 中途刷新/切走再回来正落在这个口子上（右表能改、左边还在解析）
+      const stillParsing = sessionRes.data.status === 'parsing';
+      // 再补一条：聊天里得有可见结论（剥掉内联推理后非空），否则同样锁着
+      const lastAssistant = [...(msgRes.data || [])].reverse().find(m => m.role === 'assistant');
+      const hasConclusion = stripReasoning(lastAssistant?.content || '').length > 0;
+      setTableEditable(!alreadyConfirmed && !stillParsing && hasConclusion);
       initEditableData(
         sessionRes.data.equipment_raw || [],
         sessionRes.data.equipment_confirmed || [],
@@ -326,8 +461,9 @@ const AgentChatPage = () => {
         sessionRes.data.materials_confirmed || {},
       );
       initInstallMethodData(sessionRes.data.equipment_confirmed || []);
-      setEquipOpen((sessionRes.data.equipment_raw || []).length > 0);
-      setMaterialsOpen((sessionRes.data.materials_raw || []).length > 0);
+      // 解析中不自动展开：展开就等于告诉用户"可以确认了"
+      setEquipOpen(!stillParsing && (sessionRes.data.equipment_raw || []).length > 0);
+      setMaterialsOpen(!stillParsing && (sessionRes.data.materials_raw || []).length > 0);
     } catch (e) {
       message.error('加载会话失败');
     } finally {
@@ -375,7 +511,7 @@ const AgentChatPage = () => {
       lastMsgCount.current = 0;
 
       // 启动分析并等待完成（走 SSE 流式）
-      const analysisPrompt = "严格按照步骤执行：\n1. 调用 quota_parse_diagram 解析设计图纸\n2. 分析采购状态：查看设备 raw_spec 中的采购标识。**重要：如果 relocation_devices 中包含某设备名称（表示该设备是搬迁设备），则其 purchase_status 必须设为 relocation，不得设为 existing（利旧）。其他设备按 raw_spec 中的标识设为 new/existing。**\n3. 调用 quota_infer_rooms 推断机房\n4. 调用 quota_count_boards 统计接口板\n5. 调用 quota_check_odf 识别接 ODF 的光纤\n6. 调用 quota_get_session_state 确认\n不要问用户是否同意，直接执行。每一步用一句话说明进展。";
+      const analysisPrompt = ANALYSIS_PROMPT;
 
       // 真流式 assistant 气泡（streamingRef 已在 setActiveSession 前打开）
       const assistantId = 'a-auto-' + Date.now();
@@ -399,14 +535,28 @@ const AgentChatPage = () => {
               break;
             case 'tool_result':
               stream.pushEvent(assistantId, { type: 'tool_result', ...data });
+              // 解析一完成就取一次候选耗材表：让用户在后续步骤还在跑的时候
+              // 先把「计列哪几张耗材表」定下来，不用等整轮跑完
+              if (data.name === 'quota_parse_diagram' && data.ok) {
+                (async () => {
+                  try {
+                    const sRes = await api.get(`/agent/sessions/${res.data.id}`);
+                    syncMaterialSheets(sRes.data);
+                  } catch (_) {}
+                })();
+              }
               break;
             case 'final':
               // 完整快照（与 assistant_delta 累计结果一致）
               break;
             case 'meta':
+              if (data.session_status) setSessionStatus(data.session_status);
               if (Array.isArray(data.equipment_list) && data.equipment_list.length > 0) {
                 setEquipment(data.equipment_list);
               }
+              break;
+            case 'assistant_reset':
+              stream.reset(assistantId);
               break;
             case 'error':
               message.error(data.message || '自动分析流式错误');
@@ -416,11 +566,10 @@ const AgentChatPage = () => {
               stream.flushNow(assistantId);
               stream.cleanup(assistantId);
               sseSuccess = true;
-              // SSE 结束：进入表格确认状态（不再 reload）
+              // SSE 连接结束 ≠ 解析完成。以前在这里无条件解锁/展开，
+              // 模型跑满迭代被掐断时前端照样「表格能改了但结论没出」。
+              // 解锁交给下面拉到的最终 session.status 决定。
               setAnalyzing(false);
-              setTableEditable(true);
-              setEquipOpen(true);
-              setMaterialsOpen(true);
               localStorage.setItem('quota_last_session', String(res.data.id));
               // 只把临时 assistantId 替换成 DB 数字 id（保留 content/events），
               // 不全量 setMessages，避免与 activeSession effect 竞争
@@ -428,7 +577,7 @@ const AgentChatPage = () => {
                 try {
                   const finalRes = await api.get(`/agent/sessions/${res.data.id}/messages`);
                   const dbAssistant = (finalRes.data || []).find(m => m.role === 'assistant');
-                  const dbMsgsCount = (finalRes.data || []).filter(filterAnalysisMsg).length;
+                  const dbMsgsCount = attachToolEvents(finalRes.data || []).filter(filterAnalysisMsg).length;
                   if (dbAssistant) {
                     const dbId = dbAssistant.id;
                     setMessages(prev => prev.map(m =>
@@ -444,6 +593,27 @@ const AgentChatPage = () => {
                 try {
                   const sessionRes = await api.get(`/agent/sessions/${res.data.id}`);
                   setActiveSession(sessionRes.data);
+                  const finalStatus = sessionRes.data.status;
+                  const stillParsing = finalStatus === 'parsing';
+                  // 双保险解锁条件（2026-12-14）：
+                  //   ① 后端 status 必须是「解析完」
+                  //   ② 聊天里最后一条 assistant 剥掉内联推理后必须有可见结论
+                  // 只靠 ① 出现过「右侧表格已解锁编辑、左边还在输出思考过程」。
+                  let hasConclusion = false;
+                  try {
+                    const mRes = await api.get(`/agent/sessions/${sessionRes.data.id}/messages`);
+                    const lastAssistant = [...(mRes.data || [])].reverse()
+                      .find(m => m.role === 'assistant');
+                    hasConclusion = stripReasoning(lastAssistant?.content || '').length > 0;
+                  } catch (_) {
+                    hasConclusion = false;      // 拿不到消息就当没结论，宁可锁着
+                  }
+                  const locked = stillParsing || !hasConclusion;
+                  setSessionStatus(locked ? 'parsing' : finalStatus);
+                  // 结论没落地之前，表格一律只读、不展开 —— 解锁与结论同一时刻发生
+                  setTableEditable(!locked);
+                  setEquipOpen(!locked);
+                  setMaterialsOpen(!locked);
                   const raw = sessionRes.data.equipment_raw || [];
                   const confirmed = sessionRes.data.equipment_confirmed || [];
                   setEquipment(raw);
@@ -452,6 +622,7 @@ const AgentChatPage = () => {
                     sessionRes.data.materials_raw || [],
                     sessionRes.data.materials_confirmed || {},
                   );
+                  syncMaterialSheets(sessionRes.data);
                   initInstallMethodData(confirmed);
                   // 同步更新左侧栏会话列表的 total_items / status（避免重新进入才看到）
                   setSessions(prev => prev.map(s =>
@@ -459,7 +630,10 @@ const AgentChatPage = () => {
                       ? { ...s, total_items: sessionRes.data.total_items, status: sessionRes.data.status }
                       : s
                   ));
-                } catch (_) {}
+                } catch (_) {
+                  // 拿不到最终状态就别擅自解锁：保持解析中，用户可用「继续解析」恢复
+                  setSessionStatus('parsing');
+                }
 
                 streamingRef.current = false;       // ← 守卫关闭，effect 可继续拉取后续状态
               })();
@@ -475,6 +649,9 @@ const AgentChatPage = () => {
         // 启动兑底轮询，继续从 DB 拉取后续 commit 的消息
         setPollingSessionId(res.data.id);
         setAnalyzing(false);
+        // SSE 断流时解析多半没走完，锁住表格等用户点「继续解析」，
+        // 不能因为 analyzing 松开就让用户改到半成品数据
+        setSessionStatus('parsing');
         streamingRef.current = false;         // ← SSE 异常也要释放守卫
       }
     } catch (e) {
@@ -499,10 +676,11 @@ const AgentChatPage = () => {
     try { await api.post(`/agent/sessions/${activeSession.id}/sync-editable`, { items }); } catch (_) {}
   };
 
-  const handleSend = async () => {
-    if (!input.trim() || !activeSession || sending) return;
+  const handleSend = async (textOverride) => {
+    const text = (typeof textOverride === 'string' ? textOverride : input).trim();
+    if (!text || !activeSession || sending) return;
 
-    const userMsg = { id: 'u-' + Date.now(), role: 'user', content: input };
+    const userMsg = { id: 'u-' + Date.now(), role: 'user', content: text };
     setMessages(prev => [...prev, userMsg]);
     setInput('');
     setSending(true);
@@ -518,7 +696,7 @@ const AgentChatPage = () => {
     let budgetFetched = false;
     try {
       await streamChat(activeSession.id, {
-        message: userMsg.content,
+        message: text,
         install_methods: Object.entries(installMethodData).map(([idx, d]) => ({
           index: parseInt(idx),
           install_method: d.install_method,
@@ -534,6 +712,14 @@ const AgentChatPage = () => {
             break;
           case 'tool_result':
             stream.pushEvent(assistantId, { type: 'tool_result', ...data });
+            if (data.name === 'quota_parse_diagram' && data.ok) {
+              (async () => {
+                try {
+                  const sRes = await api.get(`/agent/sessions/${activeSession.id}`);
+                  syncMaterialSheets(sRes.data);
+                } catch (_) {}
+              })();
+            }
             break;
           case 'final':
             // 最终内容快照（与 assistant_delta 累计结果一致，无需额外处理）
@@ -551,6 +737,9 @@ const AgentChatPage = () => {
             }
             break;
           }
+          case 'assistant_reset':
+            stream.reset(assistantId);
+            break;
           case 'error':
             message.error(data.message || '流式错误');
             stream.pushEvent(assistantId, { type: 'error', message: data.message });
@@ -564,6 +753,7 @@ const AgentChatPage = () => {
               try {
                 const sessionRes = await api.get(`/agent/sessions/${activeSession.id}`);
                 setActiveSession(sessionRes.data);
+                setSessionStatus(sessionRes.data.status);
                 const raw = sessionRes.data.equipment_raw || [];
                 const confirmed = sessionRes.data.equipment_confirmed || [];
                 setEquipment(raw);
@@ -572,6 +762,7 @@ const AgentChatPage = () => {
                   sessionRes.data.materials_raw || [],
                   sessionRes.data.materials_confirmed || {},
                 );
+                syncMaterialSheets(sessionRes.data);
                 initInstallMethodData(confirmed);
                 setSessions(prev => prev.map(s =>
                   s.id === sessionRes.data.id
@@ -690,7 +881,11 @@ const AgentChatPage = () => {
     (confirmed || []).forEach((item, idx) => {
       data[idx] = {
         install_method: item.install_method || '工程队安装',
-        commissioning_method: item.commissioning_method || '工程队调测',
+        // 高级服务器（GPU）锁定厂家调测 —— 这里必须真的写进 state，
+        // 不能只在 UI 上显示「厂家调测」，否则提交的还是工程队调测
+        commissioning_method: needsVendorCommissioning(item.equipment_type, item.grade, item.name)
+          ? '厂家调测'
+          : (item.commissioning_method || '工程队调测'),
       };
     });
     setInstallMethodData(data);
@@ -793,22 +988,7 @@ const AgentChatPage = () => {
 
   const handleNewSession = () => {
     setActiveSession(null);
-    setMessages([]);
-    setEquipment([]);
-    setEditableData({});
-    setSessionStatus('');
-    setBudgetReady(false);
-    setBudgetUrl('');
-    setTableEditable(true);
-    setInput('');
-    setInstallMethodsVisible(false);
-    setInstallMethodData({});
-    setInstallMethodsSubmitted(false);
-    setEquipOpen(false);
-    setMaterialsOpen(false);
-    // 清掉 ref 守卫，否则下次再点同一个历史会话时，
-    // 顶部 useEffect 会被 `id === loadedSessionRef.current` 拦截，不会重新拉数据
-    loadedSessionRef.current = null;
+    resetLocalState();
     loadSessions();
   };
 
@@ -914,7 +1094,7 @@ const AgentChatPage = () => {
             />
           )}
           <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
-            {(msg.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim()}
+            {(msg.content || '').replace(/<think[^>]*>[\s\S]*?(<\/think>|$)/gi, '').trim()}
           </div>
           {msg.budget_url && (
             <div style={{ marginTop: 10, textAlign: 'right' }}>
@@ -960,7 +1140,7 @@ const AgentChatPage = () => {
             { value: 'pdu', label: '电源分配' },
             { value: 'cable_mgmt', label: '理线器/集线器' },
           ]}
-          disabled={!tableEditable}
+          disabled={!tableEditable || tableLocked}
           style={{ width: 95 }}
         />
       ),
@@ -980,7 +1160,7 @@ const AgentChatPage = () => {
           <InputNumber size="small" min={0} style={{ width: 80 }}
             value={editableData[idx]?.board_total}
             onChange={v => handleFieldChange(idx, 'board_total', v)}
-            disabled={!tableEditable}
+            disabled={!tableEditable || tableLocked}
           />
         );
       },
@@ -993,7 +1173,7 @@ const AgentChatPage = () => {
           value={editableData[idx]?.room ?? ''}
           onChange={e => handleFieldChange(idx, 'room', e.target.value)}
           placeholder="请输入机房"
-          disabled={!tableEditable}
+          disabled={!tableEditable || tableLocked}
           status={tableEditable && !editableData[idx]?.room?.trim() ? 'error' : undefined}
         />
       ),
@@ -1006,7 +1186,7 @@ const AgentChatPage = () => {
           value={editableData[idx]?.grade ?? 'mid'}
           onChange={v => handleFieldChange(idx, 'grade', v)}
           options={getGradeOptions(editableData[idx]?.equipment_type)}
-          disabled={!tableEditable}
+          disabled={!tableEditable || tableLocked}
           style={{ width: 100 }}
         />
       ),
@@ -1019,7 +1199,7 @@ const AgentChatPage = () => {
           value={editableData[idx]?.purchase_status ?? 'new'}
           onChange={v => handleFieldChange(idx, 'purchase_status', v)}
           options={PURCHASE_OPTIONS}
-          disabled={!tableEditable}
+          disabled={!tableEditable || tableLocked}
           style={{ width: 80 }}
         />
       ),
@@ -1032,7 +1212,7 @@ const AgentChatPage = () => {
           value={editableData[idx]?.include_in_budget ?? true}
           onChange={v => handleFieldChange(idx, 'include_in_budget', v)}
           options={[{ value: true, label: '是' }, { value: false, label: '否' }]}
-          disabled={!tableEditable}
+          disabled={!tableEditable || tableLocked}
           style={{ width: 65 }}
         />
       ),
@@ -1048,7 +1228,7 @@ const AgentChatPage = () => {
           size="small"
           value={materialsData[idx]?.type || ''}
           onChange={e => handleMaterialsFieldChange(idx, 'type', e.target.value)}
-          disabled={materialsConfirmed || analyzing}
+          disabled={materialsConfirmed || tableLocked}
         />
       ),
     },
@@ -1059,7 +1239,7 @@ const AgentChatPage = () => {
           size="small"
           value={materialsData[idx]?.spec || ''}
           onChange={e => handleMaterialsFieldChange(idx, 'spec', e.target.value)}
-          disabled={materialsConfirmed || analyzing}
+          disabled={materialsConfirmed || tableLocked}
         />
       ),
     },
@@ -1071,7 +1251,7 @@ const AgentChatPage = () => {
           type="number"
           value={materialsData[idx]?.quantity ?? 1}
           onChange={e => handleMaterialsFieldChange(idx, 'quantity', parseFloat(e.target.value) || 0)}
-          disabled={materialsConfirmed || analyzing}
+          disabled={materialsConfirmed || tableLocked}
           style={{ width: 60 }}
         />
       ),
@@ -1083,7 +1263,7 @@ const AgentChatPage = () => {
           size="small"
           value={materialsData[idx]?.unit || ''}
           onChange={e => handleMaterialsFieldChange(idx, 'unit', e.target.value)}
-          disabled={materialsConfirmed || analyzing}
+          disabled={materialsConfirmed || tableLocked}
           style={{ width: 60 }}
         />
       ),
@@ -1099,12 +1279,20 @@ const AgentChatPage = () => {
             { value: true, label: '是' },
             { value: false, label: '否' },
           ]}
-          disabled={materialsConfirmed || analyzing}
+          disabled={materialsConfirmed || tableLocked}
           style={{ width: 65 }}
         />
       ),
     },
   ];
+
+  // 解析流程没走完前，右侧表格一律只读：
+  //   · analyzing —— 上传后的解析轮正在跑
+  //   · sending   —— 后续对话里 agent 还在调工具
+  //   · parsing   —— 会话状态仍停在解析中（典型场景：解析中途刷新/切走再回来）
+  // 只有整体解析结束（status 不再是 parsing）才解锁，避免"耗材先解析完就能改"的半成品状态。
+  const parsingNow = sessionStatus === 'parsing';
+  const tableLocked = sending || analyzing || parsingNow;
 
   if (loading && !activeSession) {
     return (
@@ -1152,8 +1340,9 @@ const AgentChatPage = () => {
                 <RobotOutlined />
                 <span>预算助手</span>
                 {sessionStatus === 'done' && <Tag color="green">已完成</Tag>}
+                {parsingNow && <Tag color="processing">解析中</Tag>}
                 {sessionStatus === 'generating' && !tableEditable && <Tag color="processing">待生成</Tag>}
-                {tableEditable && <Tag color="orange">编辑中</Tag>}
+                {tableEditable && !tableLocked && <Tag color="orange">编辑中</Tag>}
               </Space>
             }
             extra={
@@ -1279,9 +1468,31 @@ const AgentChatPage = () => {
           styles={{ body: { flex: 1, overflow: 'auto', padding: 12 } }}
         >
             <>
+              {/* 解析没走完就把表格锁死：宁可等，也不要让用户改到一半数据又变了 */}
+              {tableLocked && (
+                <Alert
+                  type="info"
+                  showIcon
+                  style={{ marginBottom: 8 }}
+                  message={parsingNow ? '图纸解析进行中，表格暂不可编辑' : '助手正在处理，表格暂不可编辑'}
+                  description={
+                    parsingNow
+                      ? '设备、耗材、机房、接口板、ODF 全部解析完成后自动解锁。解析中途刷新页面会导致中断，可点右侧「继续解析」。'
+                      : undefined
+                  }
+                  action={
+                    parsingNow && !analyzing && !sending ? (
+                      <Button size="small" onClick={() => handleSend(ANALYSIS_PROMPT)}>
+                        继续解析
+                      </Button>
+                    ) : null
+                  }
+                />
+              )}
               <Collapse
                 activeKey={equipOpen ? ['equipment'] : []}
                 onChange={(keys) => setEquipOpen(keys.includes('equipment'))}
+                collapsible={parsingNow ? 'disabled' : 'header'}
                 items={[
                   {
                     key: 'equipment',
@@ -1309,16 +1520,17 @@ const AgentChatPage = () => {
                                 icon={<CheckOutlined />}
                                 onClick={handleConfirmEquipment}
                                 loading={submitting}
+                                disabled={tableLocked}
                               >
                                                                 确认全部设备信息
                               </Button>
                             </>
                           ) : !analyzing ? (
                             <Space>
-                              <Button icon={<EditOutlined />} onClick={handleReEdit}>
+                              <Button icon={<EditOutlined />} onClick={handleReEdit} disabled={tableLocked}>
                                 重新编辑
                               </Button>
-                              <Button onClick={() => setInstallMethodsVisible(true)}>
+                              <Button onClick={() => setInstallMethodsVisible(true)} disabled={tableLocked}>
                                 设置安装/调测方式
                               </Button>
                             </Space>
@@ -1334,13 +1546,39 @@ const AgentChatPage = () => {
                   style={{ marginTop: 8 }}
                   activeKey={materialsOpen ? ['materials'] : []}
                   onChange={(keys) => setMaterialsOpen(keys.includes('materials'))}
+                  collapsible={parsingNow ? 'disabled' : 'header'}
                   items={[
                     {
                       key: 'materials',
                       label: (
-                        <Text strong>
-                          耗材信息表
-                        </Text>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <Space size={8}>
+                            <Text strong>耗材信息表</Text>
+                            <Text type="secondary" style={{ fontSize: 12 }}>
+                              {materialSheetChoice.length > 0
+                                ? `来源 ${materialSheetChoice.length}/${materialSheets.length || materialSheetChoice.length} 张耗材表`
+                                : '尚未选择耗材表'}
+                            </Text>
+                          </Space>
+                          {materialSheets.length > 1 && (
+                            <Button
+                              size="small"
+                              icon={<EditOutlined />}
+                              disabled={tableLocked}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSheetPicked(
+                                  materialSheetChoice.length > 0
+                                    ? materialSheetChoice
+                                    : defaultPickedSheets(materialSheets)
+                                );
+                                setSheetModalOpen(true);
+                              }}
+                            >
+                              重选耗材表
+                            </Button>
+                          )}
+                        </div>
                       ),
                       children: (
                         <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -1355,9 +1593,9 @@ const AgentChatPage = () => {
                           </div>
                           <div style={{ marginTop: 8, textAlign: 'right', flexShrink: 0 }}>
                             {materialsConfirmed ? (
-                              <Button icon={<EditOutlined />} onClick={handleMaterialsReEdit}>重新编辑</Button>
+                              <Button icon={<EditOutlined />} onClick={handleMaterialsReEdit} disabled={tableLocked}>重新编辑</Button>
                             ) : (
-                              <Button type="primary" onClick={handleConfirmMaterials} loading={submitting}>
+                              <Button type="primary" onClick={handleConfirmMaterials} loading={submitting} disabled={tableLocked}>
                                 确认耗材信息
                               </Button>
                             )}
@@ -1369,6 +1607,92 @@ const AgentChatPage = () => {
                 />
               )}
             </>
+
+          {/* 耗材表选择弹窗：多张耗材表（总表/分机房表/一分二表）时让用户决定计列哪些 */}
+          <Modal
+            title="选择计入预算的耗材表"
+            open={sheetModalOpen}
+            onCancel={() => {
+              setSheetModalOpen(false);
+              // 取消 = 沿用后端已按默认规则汇总的结果，本次会话不再打扰
+              sheetPromptedRef.current = String(activeSession?.id || 'dismissed');
+            }}
+            footer={[
+              <Button key="cancel" onClick={() => {
+                setSheetModalOpen(false);
+                sheetPromptedRef.current = String(activeSession?.id || 'dismissed');
+              }}>取消</Button>,
+              <Button
+                key="apply"
+                type="primary"
+                loading={sheetApplying}
+                disabled={sheetPicked.length === 0}
+                onClick={() => applyMaterialSheets(sheetPicked)}
+              >
+                按所选 {sheetPicked.length} 张表汇总
+              </Button>,
+            ]}
+            width={780}
+            destroyOnHidden
+            getContainer={() => document.body}
+          >
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 12 }}
+              message="这份图纸里识别到多张耗材表，勾选哪几张就只汇总哪几张。"
+              description="「总表」本身是各机房分表的汇总，跨机房的部分按机楼（如 A3栋 / A1栋）归集；「一分二」表是 ODF 一分二部分单独成表。同时勾选总表与分表会重复计列；不选时默认只计总表，没有总表才汇总全部耗材表。要精确到机房，请勾分机房表。"
+            />
+            <Space style={{ marginBottom: 10 }} wrap>
+              <Button size="small" onClick={() => setSheetPicked(defaultPickedSheets(materialSheets))}>
+                按默认（总表优先）
+              </Button>
+              <Button size="small" onClick={() => setSheetPicked(materialSheets.map(c => c.sheet))}>
+                全选
+              </Button>
+              <Button size="small" onClick={() => setSheetPicked([])}>清空</Button>
+              {materialSheetChoice.length > 0 && (
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  当前生效：{materialSheetChoice.join('、')}
+                </Text>
+              )}
+            </Space>
+            <Checkbox.Group value={sheetPicked} onChange={(v) => setSheetPicked(v)} style={{ display: 'block' }}>
+              <Space direction="vertical" size={6} style={{ width: '100%' }}>
+                {materialSheets.map((c) => (
+                  <Checkbox key={c.sheet} value={c.sheet} style={{ width: '100%' }}>
+                    <Space size={6} wrap>
+                      <Text>{c.sheet}</Text>
+                      <Tag color={c.kind === 'total' ? 'blue' : c.kind === 'room' ? 'green' : 'default'}>
+                        {c.kind === 'total'
+                          ? '总表'
+                          : c.kind === 'room'
+                            ? (c.room ? `分机房·${c.room}` : '分机房')
+                            : '其他'}
+                      </Tag>
+                      {c.odf && <Tag color="purple">一分二/ODF</Tag>}
+                      {c.kind === 'total' && (c.rooms || []).length > 0 && (
+                        <Tag color="cyan">按机楼：{c.rooms.join(' + ')}</Tag>
+                      )}
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {c.rows} 行 · 合计 {c.quantity}
+                        {c.skipped > 0 && ` · ${c.skipped} 行数量为空（未计入）`}
+                      </Text>
+                    </Space>
+                  </Checkbox>
+                ))}
+              </Space>
+            </Checkbox.Group>
+            {sheetPicked.some(k => materialSheets.find(c => c.sheet === k)?.kind === 'total') &&
+              sheetPicked.some(k => materialSheets.find(c => c.sheet === k)?.kind === 'room') && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  style={{ marginTop: 12 }}
+                  message="已同时勾选总表与分机房表，可能重复计列，请确认这是有意为之。"
+                />
+              )}
+          </Modal>
 
           <Modal
             title="设置安装方式与调测方式"
@@ -1410,14 +1734,21 @@ const AgentChatPage = () => {
                 {
                   title: '调测方式', key: 'commission', width: 130,
                   render: (_, record) => {
-                    const isServer = record.equipment_type === 'server';
+                    // 设备类型/等级以表格里正在编辑的值为准（用户可能刚改过等级）
+                    const edited = editableData[record.key] || {};
+                    const eqType = edited.equipment_type ?? record.equipment_type;
+                    const grade = edited.grade ?? record.grade;
+                    const locked = needsVendorCommissioning(eqType, grade, record.name);
                     return (
                       <Select
                         size="small"
-                        value={isServer ? '厂家调测' : (installMethodData[record.key]?.commissioning_method || '工程队调测')}
+                        value={locked
+                          ? '厂家调测'
+                          : (installMethodData[record.key]?.commissioning_method || '工程队调测')}
                         onChange={v => setInstallMethodData(prev => ({ ...prev, [record.key]: { ...prev[record.key], commissioning_method: v } }))}
                         options={COMMISSIONING_METHOD_OPTIONS}
-                        disabled={isServer}
+                        disabled={locked}
+                        title={locked ? '高级服务器（GPU/智算）统一按厂家调测' : ''}
                         style={{ width: 115 }}
                         getPopupContainer={() => document.body}
                       />

@@ -1,0 +1,993 @@
+# 通信工程设计辅助工具 —— 模板字段级映射、业务规则与配置入口契约
+# 版本 v3.0 | 2026-11-17 | 配套文档：通信工程设计辅助工具_项目开发方案与计划_v3.0.md 附录 C/D/E
+#            | 配套金标准：golden_standard_spec.yaml
+#
+# 重要口径：模板仅供样式与结构参考，内置示例数据不存在数量与项目依赖关系。
+# 本配置只描述结构元数据；示例数值不得作为业务事实、规则反推依据。
+# 业务方在补充说明中明确给出的规则（端口编号、光模块预留、材料表公式、取整、
+# 电源线口径）为权威规则，直接落地，优先级高于真表内数值。
+# v2.1：完整设计表.xlsx 经业务方确认 = 真实四表 = 唯一权威版式源与派生结果回归基线。
+# v2.2：真表材料表数量已修正，与权威公式完全闭合；组网.txt 已提供，仅局内链路。
+# v2.3：电源线口径定稿（清单优先 + 缺省 2 模块 + 待核实提醒），真表最新版 32/451/711（P=62）；
+#       同类型互联语义定稿（堆叠/M-LAG/HA 两两互联、两端同数量同端口），Q18/Q19 关闭。
+# v2.4：「上联」= 上联到一对互联交换机、每台 1*速率链路（2*25GE -> -1/-2 各 1 条）；
+#       「互联」仅限网络设备（交换机/路由器/防火墙等），不含服务器等终端设备。
+# v2.5：I3-b1 端口占用顺序基线到位（5 条权威规则：容量硬约束 / 速率链 / 封装匹配 /
+#        功能端口降级 / 业务端口顺序）；核心规则内置生效，项目级定制仍 Demo 后补。
+# v2.6：I3-b2 线缆选型基线到位（连接器与两端模块匹配 / 光连接器分类与搭配 / 单多模且多模
+#        默认 OM3 / 长度 5m 分档且上限由介质等级决定 / 光模块技术参数字典驱动）；
+#        新增 光模块技术参数.xlsx 技术字典与线缆选型规则可视化配置页（附录 E.5）。I3-b 全部闭环。
+# v2.7：「暂不考虑 MPO」澄清为 MPO 固定线缆 = MPO-MPO，不支持 MPO-LC 等混搭；
+#        MPO-MPO 由 deferred 改为 active，MPO 系列字典型号参与判定，混搭组合阻断级禁用；
+#        cable_matrix_version 由 0.1-core-baseline-v2.6 升级为 0.2-core-baseline-v2.7。
+# v3.6：C2 增补「MPO 两端芯数必须一致」——不一致阻断该行；字典未声明芯数写待确认、不臆造。
+#       规则实质变更，cable_matrix_version 升为 0.3-core-baseline-v3.6，v2.7 签字结论在该基线作废。
+# v3.8：光模块字典按华为官方手册扩充 30 → 153 条（新增 GE系列 / CFP2 / 25GE 单模 / MPO-24），
+#       按 dict_change_policy 重新基线化，cable_matrix_version 升为 0.4-core-baseline-v3.8；规则正文 C1–C5 未变。
+# v2.8：端口表模板库到位。型号相同 ≠ 端口表相同——出口/业务/存储交换机同为 S6825-54HF，
+#        但清单「配置」列分别声明 14*10GE+4*25GE+6*100GE 与 48*25GE+6*100GE，
+#        物理形态与端口数不同，端口表必须按配置调整。匹配规则：型号模板优先 → 默认模板，
+#        模板只给样式骨架，端口数量与速率按配置改写；框式板卡数 ≤ 业务槽位数。
+#        服务器等终端设备对端端口号统一标「待确认」（不再作为待办告警）。
+# v2.9：端口表行与板卡口径收敛——①备注列留空备用，不写状态词；②一行一个端口，
+#        端口行数 = 实配业务端口 + 功能口，不保留无端口号的空行、不补足物理卡容量、
+#        模板多余块按设备数收敛；③板卡名中的数量必须等于该板卡覆盖的端口行数
+#        （端口号 1-24 → 24*速率），槽位/板卡列按连续段重新合并；
+#        ④盒式 0 槽位下按速率分虚拟业务板卡（不可插拔，一组低速一组高速），
+#        Console/MGMT 各自独立板卡；框式按业务槽位物理板卡。
+# v3.0：物理端口与实配模块分离——物理端口 = 交换机端口（固定 / 由业务板卡决定）+ 端口模块（选配）。
+#       实配为空不等于交换机没有端口：端口表行数 = 物理端口总数，无模块的端口照样占一行、
+#       模块列写「空」。新增设备型号规格库（device_spec_library.yaml）登记型号级物理端口结构；
+#       盒式端口固定仅模块可选配，框式业务端口由板卡与模块共同决定；功能口为固化电口无需模块。
+#       port_template_lib_version 升为 0.3-template-lib-v3.0（行模型移交型号规格库），新增 spec_library_version。
+
+version: "3.0"
+template_set: "comm_design_v2"
+source_dir: "D:/AI/engineering/AI设计-模板"
+primary_workbook: "完整设计表.xlsx"
+legacy_reference_workbooks:            # 早期单表，仅作样式参考与回归对照
+  - "设备清单.xlsx"
+  - "机柜面板.xlsx"
+  - "端口表.xlsx"
+  - "布线表.xlsx"
+  - "耗材表.xlsx"
+principle: "templates_are_style_reference_only"
+
+common:
+  engine: openpyxl
+  export:
+    clear_sample_data: true            # 写入前清空数据区，保留表头/合并/样式/公式
+    write_mode: "values_only"
+    preserve: [merged_cells, styles, formulas, column_widths, row_heights, borders, data_validations]
+    target: "copy_of_primary_workbook"  # 复制完整设计表后写入，保留 11 Sheet 版式
+  project_level_inputs:
+    - room_name
+    - room_code
+    - project_batch                   # 局内/出局链路判定
+    - supplier
+    - contractor
+    - device_instance_naming_rule
+    - power_cords_per_unit_default    # v2.3 业务方定稿：缺省 2 模块，见 business_rules.material_formulas
+
+# ---------------------------------------------------------------- 11 个 Sheet
+sheets:
+
+  device_list:
+    sheet_name: "设备清单"
+    role: input
+    header: { rows: [1, 2], merged_vertically: true, columns: "A:K" }
+    data_start_row: 3
+    columns:
+      A: seq_no
+      B: procurement_method
+      C: device_name
+      D: vendor
+      E: model
+      F: unit
+      G: total_count
+      H: configuration_text
+      I: addon_parts
+      J: power_estimate_formula
+      K: remark
+    group_rows: ["服务器", "网络设备"]   # A 列为分类名且 C 列为空
+    skip_rows: [group_row, subtotal_row, note_row]
+    special_rules:
+      - id: expand_instances
+        desc: "按 G 列总数展开为设备实例，命名与机架正视中的设备名称对齐"
+      - id: preserve_formula_column
+        desc: "J 列为公式，导出时不覆盖"
+      - id: parse_configuration_text
+        desc: "H 列抽取端口组、实配光模块、网卡、电源配置"
+    configuration_parser:
+      priority: deterministic_first
+      llm_fallback: true
+      require_human_confirmation: true
+      output_objects: [port_group, module_quota, nic_config, power_config]
+      extract_fields:
+        - port_type            # 电口 / 光口 / SFP+ / QSFP+ / RJ45 / COMBO
+        - port_speed           # GE / 10GE / 25GE / 100GE，与 port_type 分开存储
+        - port_count
+        - line_card
+        - module_speed
+        - module_medium        # 单模 / 多模
+        - module_distance      # 如 10km
+        - module_count
+        - nic_count
+        - nic_port_count
+        - power_module_count
+      deterministic_patterns:
+        - "N个<速率><介质>端口"
+        - "N*<速率> <端口类型>端口"
+        - "实配光模块：N*<速率>（<介质><距离>）"
+        - "N块双口<速率>网卡"
+        - "N个<速率>双端口网卡"
+        - "N个<材质>电源模块"
+        - "冗余电源（N路）"
+    device_categories:
+      server:
+        form_factor_u: [2, 4, 8, 10]
+        common: [2, 4]
+        focus: [device_name, model, total_count, nic_config, power_config]
+      network_device:
+        subtypes: [交换机, 路由器, 安全设备]
+        focus: [device_name, model, total_count, line_card, port_config, module_config]
+        require: "区分 port_type 与 port_speed"
+    normalizers: [vendor_alias, model_alias, remove_spaces, name_to_panel_mapping]
+
+  rack_front_view:
+    sheet_name: "机架正视 "            # 注意 Sheet 名含尾部空格
+    role: input
+    layout: graphical_rack_view
+    rack_number_row: 2
+    u_scale:
+      first_data_row: 3
+      top_u: 47
+      direction: descending
+      row_to_u_formula: "u = 50 - row"
+      auto_derive_from_marker_columns: true
+    column_band_detection:
+      method: [column_width, double_border, u_marker_pair]
+      u_marker_col_width_approx: 3.8
+      device_col_width_approx: 22.6
+      expected_pattern: [u_marker_left, device_area, u_marker_right, spacer]
+      # 实测值仅作回归基线；运行时以自动识别为准（不同项目机柜数与排列顺序会变）
+      observed_device_columns: [C, G, K, O]
+      observed_u_marker_left: [B, F, J, N]
+      observed_u_marker_right: [D, H, L, P]
+      observed_spacers: [E, I, M]
+    device_cell:
+      value_format: 'device_name\nvendor_model'
+      separator: '\n'
+      merge_means_span_u: true
+      merged_range_start_is_top_u: true
+    device_code_cell:
+      position: "one_row_below_device_merged_range_same_column"
+      observed_suffix: ".EC"
+    output_fields: [rack_no, u_start, u_end, device_name, vendor_model, device_code]
+    notes:
+      - "面板不含机房名称，由项目级 room_name 补齐"
+      - "本期只读不回写"
+      - "U 位占用以合并区范围为准，编号行不计入占用"
+
+  port_tables:
+    role: output
+    sheet_naming_rule: "<device_name>端口表"
+    granularity: "one_sheet_per_device_name"     # 按设备名称分 Sheet
+    block_granularity: "one_instance_per_block"  # 同名不同编号在同一 Sheet 内纵向分块
+    block_layout:
+      structure: [device_info_row, header_row, port_data_rows, blank_rows_between_blocks]
+      device_info_row: 1
+      header_row: 2
+      blank_rows_between_blocks: 2
+      # 实测块起始行仅作回归基线；实际按端口数动态生成
+      observed_block_starts:
+        出口交换机端口表: [1, 61]
+        业务交换机端口表: [1, 62]
+        存储交换机端口表: [1, 63]
+        带内管理交换机端口表: [1, 61]
+        带外管理交换机端口表: [1]
+        防火墙端口表: [1, 33, 93]
+    library_ref: "template_library"
+    clear_sample_data_before_write: true
+
+  cabling_table:
+    sheet_name: "布线表 "              # 注意 Sheet 名含尾部空格
+    role: output
+    header:
+      rows: [1, 2]
+      two_level: true
+      horizontal_groups: { "F1:H1": 从, "I1:K1": 到 }
+      vertical_merged_headers: [A, B, C, D, E, L, M, N, O]
+    field_aliases:
+      "线缆名称": cable_type           # 完整设计表用"线缆名称"，早期单表用"线缆类型"
+      "线缆类型": cable_type
+    columns:
+      A: seq_no
+      B: cable_type
+      C: cable_spec
+      D: length_m
+      E: qty
+      F: from_room
+      G: from_rack
+      H: from_device
+      I: to_room
+      J: to_rack
+      K: to_device
+      L: supplier
+      M: contractor
+      N: routing_method
+      O: remark
+    data_start_row: 3
+    merge_key: [from_room, from_rack, from_device, to_room, to_rack, to_device, cable_type, cable_spec]
+    symmetric_endpoint_normalization: "configurable"
+    phase1_leave_blank: [length_m]
+    project_constants: [from_room, to_room, supplier, contractor]
+    out_of_scope_marker: { column: O, value: "出局链路" }
+    clear_sample_data_before_write: true
+
+  material_table:
+    sheet_name: "材料表"
+    role: output
+    title_row: { row: 1, merged: "A1:F1", value: "机房材料表" }
+    header_row: 2
+    columns: { A: seq_no, B: type, C: spec, D: unit, E: qty, F: remark }
+    data_start_row: 3
+    has_length_column: false           # 长度并入规格字符串末尾
+    cable_spec_format: "<规格>，<长度>m"
+    categories:
+      cable:
+        group_by: [type, spec_including_length]
+        source: cabling_table
+        depends_on: length_m
+      construction_consumable:
+        source_ref: "business_rules.material_formulas"
+    excludes: [optical_module]
+    clear_sample_data_before_write: true
+
+  rack_calculation:
+    sheet_name: "机柜测算 "
+    role: ignore
+    state: hidden
+    note: "功耗与机柜数量测算辅助表，不纳入本工具生成范围"
+
+# ---------------------------------------------------------------- 端口表模板库
+template_library:
+  purpose: "统一管理端口表模板，按设备型号或设备类型匹配并调用"
+  matching_priority: [model_exact, device_type, generic_fallback]
+  registry_version: "0.1"
+  entry_schema:
+    - template_id
+    - file
+    - sheet
+    - applicable_models
+    - applicable_device_types
+    - device_form                # box_fixed / chassis_modular
+    - column_mapping
+    - block_layout
+    - special_columns
+    - version
+  entries:
+    - template_id: box_switch
+      file: "完整设计表.xlsx"
+      sheets: [出口交换机端口表, 业务交换机端口表, 存储交换机端口表, 带内管理交换机端口表, 带外管理交换机端口表]
+      applicable_device_types: [交换机]
+      device_form: box_fixed
+      column_mapping:
+        A: slot
+        B: line_card_name
+        C: port_no
+        D: port_module_type
+        E: peer_device
+        F: peer_location
+        G: peer_model
+        H: peer_port_no
+        I: remark
+      special_columns: [console_row, mgmt_row]
+      header_anomalies:
+        带外管理交换机端口表: "G 列表头缺失但数据列有值，按列位映射"
+      strategy: "fill_fixed_skeleton"
+    - template_id: chassis_security
+      file: "完整设计表.xlsx"
+      sheets: [防火墙端口表]
+      applicable_device_types: [安全设备, 防火墙]
+      device_form: chassis_modular
+      column_mapping:
+        B: slot
+        C: line_card_name
+        D: port_no
+        E: port_module_type
+        F: connection_method      # 直连 / Console
+        G: peer_device
+        H: peer_location
+        I: peer_model
+        J: peer_port_no
+        K: remark
+      extra_columns: [connection_method]
+      block_variants:
+        - note: "同一 Sheet 内存在列结构不同的第三块（另一厂商型号），按块单独描述列映射"
+          column_mapping: { C: slot, D: line_card_name, E: port_no, F: port_module_type, G: connection_method, H: peer_device, J: peer_location, K: peer_port_no, L: remark }
+      strategy: "generate_dynamic_port_segments"
+  on_missing_template: "fallback_to_generic_with_warning_and_human_confirmation"
+  content_status: framework_only       # 入口先行，内容 Demo 后补
+  deferred_to: "post_demo"             # 业务方 v2.1 确认：Demo 成型后补充完善
+  demo_builtin_layout:
+    source: "完整设计表.xlsx 的 6 个端口表 Sheet（仅结构元数据）"
+    clear_all_sample_rows_before_export: true
+    is_business_template: false        # 仅作内置参考版式，不当作已确认业务模板
+  on_content_added: "import_template_plus_metadata -> versioned_publish -> incremental_recompute; no_code_change"
+
+# ---------------------------------------------------------------- 端口占用规则配置模块
+port_allocation_rules:
+  purpose: "可维护的端口占用规则；支持自然语言输入自动解析为系统规则"
+  representation: "restricted_declarative_dsl"   # 声明式 DSL，非可执行代码
+  dsl_version: "0.1"
+  rules_source: "runtime_rule_registry"         # 运行时从版本化规则库加载
+  rule_kinds:                                    # 2026-12-18 业务方口径（S6）：划分两类
+    common: "通用规则——跨项目复用、内置版本化（核心基线 R1–R5 + 端口占用 DSL 通用规则），对所有项目生效"
+    project_specific: "项目专用规则——按具体项目定制的端口占用规则（池划分/设备类顺序/板卡策略等），须经压缩编译+人工确认后发布，仅对本项目生效"
+  classification_note: "通用规则为基石（不可关闭的核心基线 + 可启停的通用 DSL 规则）；项目专用规则优先级低于通用规则，冲突时以通用规则为准"
+  compile_pipeline:
+    - schema_validation
+    - semantic_normalization
+    - conflict_detection
+    - dry_run_impact_preview
+    - human_confirmation
+    - versioned_publish
+  action_enum: [ordering, grouping, exclude, reserve, spread, module_quota]
+  constraints:
+    - "禁止生成可执行代码 / 任意表达式 / 文件网络系统调用"
+    - "draft 规则绝不生效"
+    - "模型输出规则永不自动发布"
+    - "每次生成记录规则集版本，支持禁用与回滚"
+  content_status: core_baseline_confirmed_v2_5   # 5 条核心规则内置；项目级定制仍 Demo 后补
+  core_baseline_ref: business_rules.port_allocation_baseline
+  core_baseline_cannot_be_disabled: true          # 不可被 DSL / 项目级规则关闭
+  deferred_to: "post_demo_customization_only"
+  deferred_scope: [pool_partition_definition, device_class_order, line_card_strategy]
+  empty_ruleset_fallback:
+    strategy: "ascending_port_no_within_pool__core_invariants_still_enforced"
+    source_tag: "default_fallback"
+    invariants_still_enforced: [unique_occupancy, bidirectional_pair, module_count_closure, capacity_check, rate_chain, package_match, functional_port_fallback, contiguous_device_class_blocks, chassis_cross_card_same_port_no]
+    fallback_scope: "仅设备类型分配顺序 / 分区定义 / 板卡策略等参数；5 条核心规则照常强制执行"
+    review_note: "端口分配定制参数未配置"
+  seed_rules:                                   # 仅示意 DSL 形态，非已确认业务规则
+    - id: R001
+      version: 1
+      scope: { port_speed: any, link_class: intra_office }
+      action: { type: ordering, target: port_no, direction: ascending, group_by: port_speed }
+      priority: 100
+      conflict_group: port_ordering
+      source_text: "同速率端口优先从小号到大号占用"
+      confidence: 0.96
+      status: draft
+      enabled: false                            # 示例规则恒禁用，绝不生效
+  pending: "业务方提供端口占用规则清单（I2），时点：Demo 成型后，非开工前置"
+
+# ---------------------------------------------------------------- 已确定业务规则
+business_rules:
+
+  link_classification:
+    intra_office:
+      rule: "对端设备在项目设备清单/机柜面板范围内，且机房与项目批次一致"
+      phase1: "自动填充对端设备名称、位置、型号、对端端口号"
+    out_of_office:
+      rule: "对端设备不在项目范围，或机房/批次不同"
+      phase1: "端口表对端单元格留空；备注标'出局链路'；标记人工补充"
+      local_port_still_occupied: true          # 设计假设，待确认 Q4
+      auto_detect_status: "not_this_phase"     # 2026-12-18 业务方口径（S7）：暂不考虑出局链路自动识别
+    low_confidence: "转人工判定"
+
+  port_numbering:
+    chassis_modular:
+      local_columns: [slot, line_card, port_no]
+      peer_port_format: "<slot>/<line_card>/<port>"
+      example: "1/0/2"
+    box_fixed:
+      local_columns: { slot: 0, line_card: 0, port_no: actual }
+      peer_port_format: "0/0/<port>"
+      example: "0/0/49"
+    server_side:
+      rule: "网卡命名不受三段式约束，按厂商字典 + 配置列网卡信息生成"
+      examples: ["slot1-1", "PCIe0-1（浪潮）", "灵活IO卡1-1", "IPMI"]
+      dictionary_status: "pending_future_server_modeling"   # 2026-12-18 业务方口径（S5）：保持待定，后续服务器建模板块补充
+      pending_note: "服务器网卡厂商命名字典未提供：服务器对端端口号统一「待确认」，后续补服务器建模板块时再填字典"
+    normalize_vendor_suffix: true             # 剥离 '（F新华三）' 等注释
+    unparseable: "保留原文并标记人工确认"
+    port_no_start: "1 开始编号（v3.6 口径：盒式/框式端口号均 X/X/X 且从 1 起，跨速率连号；12-18 的 S4『从 0 起』已作废）"
+    exact_port_match_requirement:            # 2026-12-18 业务方口径（S8）：需要逐口一致
+      status: "confirmed_needs_project"      # 需要 → 需立项，本期不改分配顺序
+      note: "业务方确认要端口分配顺序与真表逐口一致（当前按数量口径可比 comparable_by_quantity_only）；需单独立项，变更分配顺序规则并重跑双版基线"
+
+  optical_module_allocation:
+    pools_by: [module_speed, module_medium, module_distance]
+    priority:
+      - "本期已占用端口（含出局链路本端）"
+      - "多余模块分配到未占用端口，对端设备列填'预留'"
+      - "无模块端口，端口模块类型列填'空'"
+    closure_check: "occupied + reserved == configured_module_count"
+    violation_level: blocking
+    fill_columns: { reserved: peer_device, empty: port_module_type }   # 2026-12-18 业务方确认（S3）：预留写对端设备列
+    reserved_write_rule: "业务端口（光口/电口）未接线 → 对端设备列写「预留」；功能口（Console/MGMT/COMBO）不写"
+
+  material_formulas:
+    status: confirmed_by_business
+    redundancy_factor: 1.1                  # 可配置，不硬编码
+    formulas:
+      device_label: "device_total * redundancy_factor"
+      cable_label: "(power_cord_total + fiber_total * 2 + copper_total * 2) * redundancy_factor"
+      tie_wrap: "(power_cord_total * 2 + fiber_total * 3 + copper_total * 3) * redundancy_factor"
+    inputs:
+      device_total: "sum(device_list.total_count)"
+      power_cord_total: "sum(device_qty * power_cords_per_unit)"
+      fiber_total: "sum(cabling_table.qty where cable_class = fiber)"
+      copper_total: "sum(cabling_table.qty where cable_class = copper)"
+      # 业务方 v2.1 确认、v2.3 定稿：电源线数量 = 电源模块数量
+      power_cords_per_unit: "= configuration_parser.power_module_count; if absent -> power_module_default (2) + needs_verification_reminder"
+      power_module_patterns:
+        - "冗余电源（N路） -> N"
+        - "N个<材质>电源模块 -> N"
+      # ---------- v2.3 口径定稿（Q18 闭环）----------
+      power_module_default: 2                       # 配置列未写电源信息时，每台按 2 个模块计
+      unspecified_power_policy:
+        branches:
+          - { when: "config_column_has_power_module_count", action: "use_declared_value", source_tag: input }
+          - { when: "config_column_missing_power_info", action: "use_default_2_modules", source_tag: default_assumption_needs_verification }
+        reminder_text: "电源模块数量待核实"
+        reminder_scope: per_device_class        # 按设备类去重，不按实例重复提醒
+        reminder_outputs: [review_checklist, cell_source_tag]
+        source_tag: default_assumption_needs_verification
+        on_human_verified: "write_back_actual_module_count -> incremental_recompute_material_table -> clear_reminder"
+        do_not_guess_beyond_default: true
+    units: { device_label: 个, cable_label: 个, tie_wrap: 条 }
+    # 业务方 v2.1 确认：冗余后向上取整，不先取整、不四舍五入
+    rounding: "ceil_after_redundancy"
+    rounding_formula: "qty = ceil(base * redundancy_factor)"
+    rounding_implementation: "(base * 11 + 9) // 10   # factor=1.1 时的整数实现，避免浮点误差"
+    rounding_applies_to: [device_label, cable_label, tie_wrap]
+    tie_wrap_unit: "条"                     # 2026-12-18 业务方确认：条（S2）
+    # 2026-11-16 10:42 最新版真表基准值（业务方二次修订，以最新版为准）
+    golden_baseline_current:
+      device_label: 32
+      cable_label: 451
+      tie_wrap: 711
+      device_total: 29
+      fiber_total: 115
+      copper_total: 59
+      power_cord_total: 62               # 使三项同时闭合的唯一整数解
+      power_cord_breakdown: { declared_in_config: 44, default_2_modules_for_9_switches: 18 }
+      verification: "ceil(29*1.1)=32; ceil((62+230+118)*1.1)=451; ceil((124+345+177)*1.1)=711"
+      uniqueness: "P in [30,90] 内仅 62 使三项同时闭合；P=44 -> 432/671，P=58 -> 447/702 均不闭合"
+    power_cord_basis_confirmed:           # Q18 已闭环，不再是待确认项
+      status: confirmed_by_business_v2_3
+      rule: "清单写明按清单；未写明默认 2 模块 + 待核实提醒"
+      needs_verification_reminder:
+        items:
+          - { device_class: 业务交换机, instances: 2, default_cords: 4 }
+          - { device_class: 存储交换机, instances: 4, default_cords: 8 }
+          - { device_class: 带内管理交换机, instances: 2, default_cords: 4 }
+          - { device_class: 带外管理交换机, instances: 1, default_cords: 2 }
+        total_instances: 9
+        total_default_cords: 18
+
+  # ---------- v2.3 互联语义定稿（Q19 闭环）----------
+  interconnect_instantiation:
+    status: confirmed_by_business_v2_3
+    scope_status: confirmed_by_business_v2_4
+    definition: "同类型网络设备之间的堆叠 / M-LAG / HA 等高可用互联"
+    device_class_scope: network_devices_only   # v2.4：互联仅限网络设备
+    eligible_device_classes: [交换机, 路由器, 防火墙, 安全设备]
+    excluded_device_classes: [服务器, 终端设备]
+    scope_note: "服务器等终端设备不产生互联关系；其多端口只用于上联（见 uplink_instantiation）。语义层若解析出终端设备互联，标人工确认并阻断落表"
+    topology: pairwise                       # 两两互联；非环状、非全互联 mesh
+    symmetry: "配对的两台设备占用相同数量的相同端口（端口编号、速率、模块形态一一对应）"
+    grouping: "按设备类型分组，组内按实例编号相邻两两配对（1<->2、3<->4 ...）"
+    odd_instance_behavior: "余出单台标人工确认，不自动并入其他对、不自动成环"
+    port_count_source: "组网说明中 N*速率 + M*速率 的端口数之和，两端各占同编号端口"
+    mixed_rate: "按速率组合分别分池占用，不做跨速率替代；编号由端口占用规则决定"
+    bidirectional_pair: true
+    counts_as_occupied: true                 # 参与光模块三级分配与闭合校验
+    config_carrier: port_allocation_rules   # 分组口径变更只改配置不改代码
+    golden_consistency_check:
+      scope: verification_only              # 仅核验权威规则，不反推规则
+      observed:
+        - { pair: "业务交换机-1 <-> -2", peer_link: ["0/0/25", "0/0/26"], keepalive: ["0/0/1"], count_each: 3 }
+        - { pair: "存储交换机-1 <-> -2", peer_link: ["0/0/25", "0/0/26"], keepalive: ["0/0/1"], count_each: 3 }
+        - { pair: "存储交换机-3 <-> -4", peer_link: ["0/0/25", "0/0/26"], keepalive: ["0/0/1"], count_each: 3, note: "系统按规则实例化第 2 对" }
+        - { pair: "出口交换机-1 <-> -2", peer_link: ["0/0/25", "0/0/26"], keepalive: ["0/0/1"], count_each: 3 }
+        - { pair: "带内管理交换机-1 <-> -2", peer_link: ["0/0/49", "0/0/50"], keepalive: ["0/0/1"], count_each: 3 }
+        - { pair: "防火墙-1 <-> -2", interconnect: ["1/0/1"], count_each: 1, note: "仅 10GE 单模 1/0/1 一条（v3.8 口径）" }
+        - { pair: "带外管理交换机", count_each: 0, note: "仅 1 台，说明中无互联" }
+      note: "存储交换机清单 4 台，真表仅 -1<->-2 出现互联行；系统按规则实例化第 2 对，是否参与以组网说明与人工确认为准，不按真表行数裁剪"
+
+    # ---------- v3.8 互联用途口径（PL-1..PL-6，业务方 2026-12-21 确认）----------
+    interconnect_purpose:
+      status: confirmed_by_business_2026_12_21
+      doc: "通信工程设计辅助工具_组网连接与端口分配规则_v1.0.md"
+      purposes:
+        peer_link: "对等链路（M-LAG/vPC/堆叠的数据+协议备份通道），取设备**最高速率**业务口组（PL-1）"
+        keepalive: "保活链路（peer-link 故障时双主检测），取设备**最低速率**业务口组（PL-2），MGMT 口保留给带外不参与"
+      rules:
+        PL-1: "peer-link 池 = 该设备业务口组中速率最高的一组（48×10GE+6×100GE→100GE 组；48×GE+4×10GE→10GE 组）"
+        PL-2: "keepalive 池 = 该设备业务口组中速率最低的一组（48×10GE+6×100GE→10GE 组；48×GE+4×10GE→GE 组）；MGMT 口不参与"
+        PL-3: "peer-link 用途子池独立，但该速率下全部用途合计占用 ≤ 该速率物理端口总数（R1 容量硬约束不变，不因独立池多出端口）"
+        PL-4: "单速率设备（如纯 48×GE）peer-link 与 keepalive 共用同一组，但不得占用同一端口（peer-link 先取、keepalive 再取）"
+        PL-5: "数量默认 2+2（peer_link_count / keepalive_count，随项目配置可调）；组网说明显式写了数量的以文本为准"
+        PL-6: "分配次序 peer_link → keepalive → 上联 → 服务器接入；互联先于上联实例化预扣端口，keepalive 占用从「服务器接入可用口」扣除"
+      purpose_labels:
+        uplink: [peer_link, keepalive, ""]   # 互联链路可选用途；空 = 单条普通互联（如防火墙 1*10GE 互联）
+      text_precedence: "组网说明显式写 peer-link / keepalive 字样按就近归属判定；未写按速率高低自动判定（最高→peer_link、最低→keepalive）；单速率不拆分"
+
+  # ---------- v1.0 交换机高可用组网技术模型（HA-1 / HA-2，2026-12-22 编制，待业务方签字）----------
+  ha_technology_library:
+    status: pending_business_signoff_2026_12_22
+    library_version: "0.1-ha-lib-v1.0"
+    file: "high_availability_library.yaml"
+    doc: "通信工程设计辅助工具_组网连接与端口分配规则_v1.0.md"
+    description: >
+      高可用组网技术「结构档案」：把堆叠 / IRF / iStack / CSS / VSS / VSU / M-LAG / DRNI / vPC / VRRP
+      这些叫法归一成一台设备间互联的技术模型。**只登记结构事实**（控制面、成员上下限、链路称呼、
+      keepalive 是否必需、双主检测方式与缺省模式、是否额外占口），**不决定链路数量**——
+      数量仍由 PL-5（缺省 2+2 可配）与组网说明文本判定（文本优先）。
+    scope:
+      in_scope: "设备间存在物理互连链路的高可用技术（堆叠族 + 跨设备链路聚合族）"
+      out_of_scope: "只做三层网关冗余、不新增设备间物理链路的协议（VRRP / HSRP）——登记为 excluded，不参与链路实例化"
+      instantiation_rule: "本期实例化只做双机成对（Q19）；成员上限仅是容量事实，超出双机即告警、不自动成环/成链"
+      link_rule: "链路数量与用途沿用 PL-1…PL-6：高速 = peer_link、低速 = keepalive、文本显式给数优先；技术只决定标签与约束"
+      port_rule: "peer_link 取最高速率业务口组（PL-1）、keepalive 取最低速率业务口组（PL-2）；型号档案未登记专用堆叠口时一律按业务口预扣（PL-6）"
+    families:
+      unified: "控制面统一（堆叠族：stack / irf / istack / css / vss / vsu）——多台合一，主用链路称呼随厂商不同（IRF-port / CSS 集群链路 / VSL / VSL 等）"
+      independent: "控制面独立（跨设备链路聚合族：mlag / drni / vpc）——两台各自独立，peer-link 为数据+协议通道，keepalive 必需（独立三层直连）"
+      gateway: "网关冗余（vrrp / hsrp）——只做三层网关备份，不产生设备间物理链路"
+    rules:
+      HA-1: "项目配置项 ha_tech_default 可指定缺省高可用技术（留空 = 只按组网说明识别）；文本写了技术名的以文本为准；缺省技术只补到「有互联且未声明技术」的条目上，纯上联条目不被打标签"
+      HA-2: "技术约束校验与留痕：成员声明数 > 该技术上限定 → HA_MEMBER_LIMIT_EXCEEDED（blocking）；> 2 台 → HA_MULTI_MEMBER_UNSUPPORTED（warning，不自动成链）；网关类 → HA_TECH_NO_LINKS（info，不实例化）；正常应用 → HA_TECH_APPLIED（info）；RunResult.ha_tech 记录命中技术、控制面、涉及设备类型与链路数"
+      HA-3: "keepalive 收口：keepalive_mode = required（M-LAG / DRNI / vPC）按 PL-5 照补；optional（堆叠族）只写「互联」时不凭空补保活（文本显式写了保活条数的仍以文本为准）；excluded（VRRP）不产生链路"
+      HA-4: "未取得权威规格的字段写 null + pending（如 VSU 成员上限），不臆造数字；技术别名识别按整词边界、多命中取别名最长者（具体技术压过泛称「堆叠」）"
+    runtime_mapping:
+      library: "high_availability_library.yaml"
+      loader: "cad/ha_lib.py（HaModel / load_ha_library / match_ha_tech / detect_ha_members）"
+      parser: "cad/parsers/topology.py（ConnectionRule.ha_tech / ha_members；parse_topology_text 接受 ha_lib 与 ha_tech_default）"
+      pipeline: "cad/pipeline.py（_resolve_interconnect_specs 按 keepalive_mode 收口；_check_ha_rule 约束校验；PhysicalLink / LinkIntent 透传 ha_tech）"
+      config: "cad/config.py（HA_LIB_YAML、ProjectInput.ha_tech_default）"
+      api: "cad/api.py（CONFIG_FIELDS 增 ha_tech_default；GET /api/ha 只读视图；/api/intents 输出 ha_tech）"
+      tests: "tests/test_ha_tech.py"
+
+  # ---------- v2.4 上联语义定稿（业务方第三轮澄清）----------
+  uplink_instantiation:
+    status: confirmed_by_business_v2_4
+    definition: "每台设备 2*25GE 分别上联 2 台业务交换机 = 上联到一对互联的业务交换机，每台用 1*25GE 链路连接"
+    peer_binding: "对端锁定为按 interconnect_instantiation 两两互联配对的同一对同类型网络设备（-1<->-2）；不取任意 2 台、不跨配对组"
+    link_cardinality: "1 个本端端口 = 1 条链路 = 1 个对端端口；速率与模块形态一致"
+    port_distribution: "本端 N 个同速率端口在互联对的两台设备间均分：N=2 -> 每台 1 条；N=4 -> 每台 2 条；不能整除标人工确认"
+    confirmed_case: { text: "2*25GE 分别上联 2 台业务交换机", links: 2, per_peer: 1 }
+    generalized_cases: "其余 N*速率 -> 2 台按同一口径推广，须逐条人工确认，不得据此反推端口占用顺序 / 线缆选型 / 真表数值"
+    single_peer_case: "1*GE 上联带外管理交换机等对端仅 1 台的说明：直连 1 条，不套用互联对概念"
+    relation_distinction: "上联允许跨设备类型（服务器->交换机、交换机->防火墙）；互联仅同类型网络设备之间，两类对端集合与端口池互不混用"
+    terminal_devices: "服务器等终端设备只作上联本端，不参与互联；不作为端口表主体设备，仅在网络设备端口表作对端出现"
+    bidirectional_pair: true
+    counts_as_occupied: true
+    config_carrier: port_allocation_rules
+    empty_config_fallback: "对端按实例编号升序、端口按号升序，source=default_fallback"
+
+  # ---------- v2.8 端口表模板库（型号模板优先 → 默认模板按配置调整）----------
+  # ---------- v3.0 设备型号规格库（物理端口结构 = 硬件事实）----------
+  device_spec_library:
+    status: signed_off
+    library_version: "0.5-spec-lib-v3.6"
+    file: "device_spec_library.yaml"
+    description: >
+      登记型号级的**物理端口结构**。物理端口 = 交换机端口（固定 / 由业务板卡决定）+ 端口模块（选配），
+      实配为空不等于交换机没有端口。端口表行数由物理端口总数决定，与实配模块数无关。
+    relation_to_template_lib: >
+      型号规格库给「多少口、什么形态、板卡怎么分、功能口是否入表」；
+      模板库给「列映射、块布局、表头、列宽」。型号级端口表模板若存在则两者合一，
+      当前尚无型号级模板，故结构取自本库、样式取自默认模板库。
+    resolution:
+      order: [model_spec, template, config_only]
+      key: "厂家 + 型号（去空格、去 H3C/HUAWEI 前缀）"
+      on_miss: "warning SPEC_MODEL_UNMATCHED：端口数按模板/配置推断，须补登型号规格后复核端口表行数"
+    port_model:
+      physical_vs_module: "物理端口固定（盒式按型号、框式按业务板卡），端口模块选配"
+      cassette: "端口固定，仅模块可选配；如 48*10GE+6*100GE 盒式机，物理 54 口，实配 24 个光模块则 30 口为「空」"
+      chassis: "业务端口不固定，由业务板卡数量/速率与模块配置共同决定；板卡数 ≤ 业务槽位数"
+      functional_ports: "Console / MGMT 等功能口为固化电口，无需单独配置光模块"
+      row_rule: "端口表行数 = 物理端口总数；无模块的端口照样占一行，模块列写「空」"
+      numbering:
+        global: "v3.6：盒式固定端口整机视为 1 个业务槽位（0），端口号从 1 起、跨速率连号 → 0/0/1..N"
+        per_card: "v3.6：框式 / 盒式插卡 / 框式多槽位每个业务槽位一组，从 1 起、跨板卡不连号 → {slot}/0/1..n"
+      functional_in_table:
+        "true": "v3.6：功能口按型号实际登记（functional_ports）并列入端口表，无端口号、排业务口之后；S6825-54HF = Console + 管理口（56 口）、S5554S-EI-D 仅 Console（55 口）、F5000-M = MGMT + 3 COMBO + Console（21 口）"
+        "false": "历史 v3.0 口径已作废：交换机不再按真表缺行降为 false"
+    module_attachment:
+      order: "按清单声明顺序填（先 10GE 段、再 25GE 段、最后 100GE 段），段内按端口号升序"
+      compatibility: "同速率；或同封装族且模块速率更低（10GE 模块可插 25GE 端口）"
+      families: "SFP 系列（SFP/SFP+/SFP28）与 QSFP 系列（QSFP+/QSFP28）物理不互通，不允许跨族降速"
+      no_module: "模块列写「空」；端口保留行，但不可接链路"
+      undeclared: "清单未写实配模块数时端口按可接线处理（module_declared=false），接线后按链路回填模块并告警"
+      fixed_port: "电口写「电口」，功能口写「Console / MGMT / COMBO」，均无需光模块"
+    link_speed: "链路速率 = 光模块速率 ≤ 端口速率；无实配模块的光口不进入端口池"
+    enums:
+      module_column: [模块描述, 空, 电口, Console, MGMT, COMBO]
+
+  # ---------- v3.6 设备形态库（端口构造骨架：怎么排；型号档案只登记排多少）----------
+  device_form_library:
+    status: signed_off
+    library_version: "0.1-form-lib-v3.6"
+    file: "device_form_library.yaml"
+    golden_truth_file: "golden/rules/device_form_library.yaml"
+    description: >
+      定义一类设备的端口**构造规则**：编号法、槽位法、功能口位置、端口组如何展开。
+      v3.6：端口号统一 X/X/X 三段式、从 1 起；形态不再预设功能口标配（functional_ports 为空，
+      功能口按型号实际登记）；新增 cassette_slot 与 chassis_multi_slot 两种形态（共 4 形态）。
+      与型号档案（排多少）、模板库（表格长什么样）、端口画像（运行后统计）职责严格分离。
+    resolution:
+      order: "型号 form → 形态骨架补全 → 型号同名键覆盖 → 卡片展开"
+      fallback: "形态未登记时退回 defaults.form 并告警，不阻断端口展开"
+      functional_ports_override: "型号显式 functional_ports（含 []）优先；形态缺省为空列表（不预设功能口）"
+    forms:
+      cassette_fixed: "整机 1 个业务槽位（0）、端口号 0/0/1..N 跨速率连号；功能口按型号实际排业务口之后、无端口号（S6825-54HF 56 口 / S5554S-EI-D 55 口）"
+      cassette_slot: "盒式插卡：无固定业务端口，每业务槽位一组 {slot}/0/1..n、跨板卡不连号（华为 5 型号）"
+      chassis_card: "框式板卡：每业务槽位一组 {slot}/0/1..n + 主控功能口在前（F5000-M 21 口：MGMT 0/0/1、COMBO 0/0/2-4、Console 无号）"
+      chassis_multi_slot: "框式多槽位：机箱/机框无固定端口，业务槽位（LPU）一组 {slot}/0/1..n（华为 20 型号）"
+    blocking_invariants:
+      - "端口号统一 X/X/X 三段式、从 1 起（盒式固定端口跨速率连号；框式/插卡每槽位一组跨板卡不连号）"
+      - "功能口按型号实际登记，形态不预设「恒 2 个」；S5554S-EI-D 仅 Console，不补 MGMT"
+      - "业务板卡块数（各组 repeat 之和）≤ slot_capacity（超限告警，框式阻断）"
+      - "端口表行数 == 形态展开的物理端口总数，与实配模块数无关"
+    equivalence_baseline: "tests/fixtures_port_baseline.json（v3.6 逐端口快照：S6825-54HF 56 / S5554S-EI-D 55 / F5000-M 21）"
+
+  port_table_template_library:
+    status: confirmed_by_business_v3_0
+    library_version: "0.3-template-lib-v3.0"
+    default_template_file: "D:/AI/engineering/AI设计-模板/网络设备默认模板表格.xlsx"
+    description: >
+      端口表模板分两级匹配：模板库有对应型号模板时优先使用型号模板；没有时按设备配置匹配
+      「网络设备默认模板」。模板只提供样式骨架（槽位划分、板卡顺序、端口号编排、功能口位置、
+      列结构），端口数量与速率一律按清单「配置」列改写。同型号不同配置必须复用同一套模板，
+      差异只体现在端口数量与速率上（出口/业务/存储交换机同为 S6825-54HF 即属此种情形）。
+    matching:
+      order: [model_template, default_template, config_only]
+      model_key: "厂家 + 型号（去空格、去 H3C/HUAWEI 前缀）"
+      signature: "低速池(GE/10GE/25GE) + 高速池(40GE/100GE/200GE) 的数量与速率分布"
+      score: "|配置低速口数 - 模板低速口数| / 模板低速口数 + |配置高速口数 - 模板高速口数| / 模板高速口数"
+      port_type_gate: "低速形态完全不符（电口 vs 光口）额外 +2.0，劣后"
+      tie_break: template_name
+      no_match: "退回配置直接展开，source=default_fallback，须人工确认板卡口径"
+    adjustment:
+      count: "模板 8*100GE → 配置 6*100GE，只保留 6 行；配置多于模板则按板卡容量续接"
+      speed: "模板 10GE → 配置 25GE；封装随速率重算（SFP+ → SFP28）"
+      electrical_suffix: "电口板卡的 10/100/1000BASE-T 描述保留，不随速率改写"
+      functional_ports: "功能口是否入表由型号规格库决定（functional_in_table）：入表则独立成段（主控板），不入表则管理链路走业务口"
+      row_model: >
+        v3.0：一行一个物理端口。端口行数 = 型号物理端口总数（v2.9 的「实配业务端口 + 功能口」
+        已被 v3.0 取代——实配为空不等于没有端口）；模板占位行按实际物理端口收敛，
+        模板多余块按设备数收敛不输出。
+      card_naming: >
+        v2.9：板卡名中的数量必须等于该板卡覆盖的端口行数（端口号列 1-24 → 板卡列 24*速率）；
+        槽位列与板卡列按连续段重新合并，合并区长度与端口区间严格一致。
+      block_gap: 2
+      note_column: "留空备用，不写「上联 / 互联 / 预留 / 空端口 / 功能端口」等状态词"
+    card_composition:
+      cassette: >
+        盒式固定端口设备：槽位 0 下按速率分组成虚拟业务板卡（不可插拔，区别于框式物理板卡），
+        常规为「一组低速 + 一组高速」（如 48*10GE + 6*100GE）；低速混配多速率时按速率再拆为多块。
+        Console、MGMT 各自独立板卡，不并入业务板卡。
+      chassis: >
+        框式设备：按业务槽位划分物理板卡（可插拔），板卡序号即槽位号且 ≤ 业务槽位数；
+        每块板卡的数量与速率由实配决定，不同板卡可不同；主控板 Console/MGMT 单列一套。
+    chassis:
+      slot_capacity_from: "模板 Sheet 名「N槽」或最大业务槽位号"
+      boards_limit: "实配业务板卡数 ≤ 业务槽位数，超出为阻断级"
+      per_board: "每块板卡端口数量、速率可不同；单块上限 48 口，超出续接多块"
+      control_board: "主控板 Console/MGMT 双主控各一套，端口表只列一套并注明"
+    enums:
+      match_level: [model_template, default_template, none]
+      functional_roles: [console, mgmt]
+
+  # ---------- v2.5 端口占用顺序基线（I3-b1 到位，业务方第四轮）----------
+  port_allocation_baseline:
+    status: confirmed_by_business_v2_5
+    scope: "真表编制所依据的端口占用与校验核心规则；确定性硬规则，不经 DSL 编译、不可被项目级规则关闭"
+    golden_truth_file: "golden/rules/port_allocation_baseline.yaml"
+    rules:
+      R1_capacity:
+        check: "per_network_device_per_pool: remaining_ports >= required_ports_this_phase"
+        required_side: "本期 LinkIntent 落到该设备该池的链路数（按 9.3.1 / 9.3.2 展开）"
+        supply_side: "型号规格库端口池扣除已占用（互联 / 上联 / 出局占位）"
+        on_violation: "blocking_alarm_no_fallback_no_cross_pool_borrow"
+        example: "50 台服务器需 50*10GE，交换机 48*10GE + 6*100GE（100GE 不可下联）-> 不通过"
+      R1a_pool_partition:
+        allowed_use_by_pool: "型号规格库 / 配置承载；通算盒式高速池（40GE/100GE）仅上联互联、不可下联"
+        partition_forms: [speed_group, port_range_group, line_card_group]
+        examples:
+          - "通算盒式：48 低速下联 + 4/6/8 高速上联互联"
+          - "智算盒式 128*200GE：1-64 上联核心、65-128 下联 GPU"
+          - "框式：按板卡 + 下联设备类型升序"
+      R2_rate_chain:
+        formula: "link_rate == module_rate <= port_rate"
+        fields_are_independent: true
+        on_violation: "blocking_no_auto_downshift_no_auto_module_swap"
+        example_ok: "10GE 链路 + 10G 模块 + 10GE 端口"
+        example_bad: "25GE 链路但模块或端口仅 10GE"
+      R3_package_match:
+        formula: "module_package == port_package"
+        orthogonal_to: R2_rate_chain
+        example: "48*SFP+ 端口配 SFP+ 光模块"
+      R4_functional_ports:
+        mapping: { out_of_band_management: [mgmt, ipmi], serial: [console] }
+        fallback_when_no_dedicated_port: "last_GE_port"
+        source_tag: default_fallback
+        review_list_required: true
+      R5_business_port_order:
+        steps: [partition_by_use, ascending_port_no_within_pool, contiguous_blocks_by_device_class, chassis_cross_card_same_port_no]
+        device_class_interleaving: forbidden
+        device_class_order_source: "port_allocation_rules 配置；空集降级按组网说明出现顺序"
+        chassis_ha: "同一对端的多个端口分布在不同板卡且端口号相同"
+        typo_tolerance: "原文『11-10 口接存储服务器』起点大于终点，按『从第 11 口起继续分配下一类设备』理解，须人工确认"
+    relation_to_uplink_rule: "框式示例每台对端 2 个端口对应 9.3.2 的 N=4 -> 每台 2 条均分推广；本规则补充跨板卡同端口号分布约束"
+    example_numbers_are_not_project_facts: true
+    config_carrier: port_allocation_rules
+
+
+  # ---------- v2.6 线缆选型基线（I3-b2 到位）/ v2.7 MPO 搭配口径 / v3.6 芯数一致性 ----------
+  cable_selection_baseline:
+    status: confirmed_by_business_v2_6
+    scope: "真表编制所依据的线缆选型规则；默认启用的可配置基线，允许逐条启停（须干跑 + 确认 + 版本发布）"
+    nature: configurable_baseline             # 与 port_allocation_baseline 的 hard_core 性质不同
+    golden_truth_file: "golden/rules/cable_selection_baseline.yaml"
+    default_all_enabled: true
+    rules:
+      C1_connector_module_match:
+        rule: "线缆连接器类型必须与链路两端设备端口模块类型互相匹配"
+        connector_classes: [optical, electrical]
+        electrical_connector: "RJ45"
+        electrical_use: "电口互联 -> 网线类线缆"
+        on_mismatch: "blocking_no_guess_no_auto_conversion"
+        derived_check: "两端介质一致性（单模/多模不得混接）由 C1 派生，须人工确认"
+      C2_optical_connectors:
+        enumeration: [LC, MPO, FC, SC, ST]
+        device_side: [LC, MPO]               # 服务器-交换机、交换机-交换机等设备接口
+        odf_side: [FC, SC, ST]               # 交换机-光纤配线架 ODF
+        pairing: "非 MPO 连接器之间按两端接口类型自由搭配，规格串格式 <local>-<peer>"
+        mpo_pairing_rule: "MPO 类型固定线缆为 MPO-MPO 同质配对；不支持 MPO-LC 等 MPO 与非 MPO 混搭（业务方 v2.7 澄清）"
+        active_combinations: [LC-LC, LC-FC, LC-SC, MPO-MPO]   # v2.7：MPO-MPO 由 deferred 改为生效
+        forbidden_combinations: [MPO-LC, MPO-FC, MPO-SC, MPO-ST, LC-MPO, FC-MPO, SC-MPO, ST-MPO]
+        forbidden_note: "MPO 扇出 / breakout 型混搭本期不支持，命中即阻断该行选型并输出差异清单，不猜测不自动降级"
+        mpo_form_variants: [MPO, MPO-12, MPO-16]   # 型号级芯数形态，组合仍归 MPO-MPO
+        mpo_form_note: "芯数由字典型号字段与规格串芯数字段承载，不改变连接器组合归类"
+        mpo_core_count_rule: "MPO-MPO 两端芯数必须一致（MPO-12↔MPO-12、MPO-16↔MPO-16）；不一致阻断该行选型（C2_MPO_CORE_COUNT_MISMATCH）"
+        mpo_core_count_unresolved: "字典连接器字段未声明芯数（裸 MPO）时不得默认 12 芯；规格串写「芯数待确认」并告警（C2_MPO_CORE_COUNT_UNRESOLVED）"
+        core_count_source: "光模块技术参数.xlsx -> 连接器类型字段（字典原文，不反推、不兜底）"
+        deferred_note: "MPO 与非 MPO 混搭组合本期禁用；后续如需扇出线缆再评估，登记 deferred 而非 active"
+      C3_fiber_medium:
+        media: [single_mode, multi_mode]
+        multi_mode_default_grade: "OM3"
+        deferred_grades: [OM4, OM5]          # 暂不考虑，后续补充
+        spec_string_fields: [connector_pair, fiber_grade, core_count, color]
+        on_both_ends_mismatch: "blocking"
+      C4_length_tier_and_limit:
+        tier_step_m: 5
+        tier_formula: "L_tier = ceil(L / 5) * 5"
+        limit_rule: "长度上限由光纤介质与介质等级决定"
+        limit_formula: "L_max = min(local_module.max_distance, peer_module.max_distance) # 按 C3 的介质+等级从字典取值"
+        on_exceed: "blocking_alarm_no_silent_clamp; suggest change_module / change_medium / reroute"
+        phase_note: "一期长度人工补填、二期平面图自动测算；本规则只定义分档与上限校验，不改变长度来源"
+        derived_note: "取两端较小值为由规则 4 派生的实现口径，须人工确认；功率预算不参与本期损耗核算"
+      C5_dictionary_driven:
+        source_file: "D:/AI/engineering/AI设计-模板/光模块技术参数.xlsx"
+        role: "唯一技术参数字典；业务方明确给出的技术参数，非模板样例、非评测基线"
+        drives: [C1_connector, C3_medium, C4_max_distance]
+        on_model_not_found: "blank_spec_marked_manual_confirm_no_guess_no_block_other_fields"
+    relation_to_port_baseline: "5.3.1 R2/R3 管端口-光模块匹配；C1-C3 管光模块-线缆匹配；R1 管端口容量；C4 管线缆档位合法性；四者串联互不替代"
+    determination_chain: [get_both_end_modules, lookup_dictionary, check_R2_R3, electrical_or_optical_branch, medium_consistency, mpo_homogeneity_check, connector_pair, mpo_core_count_check, fiber_grade, length_tier_and_limit, emit_cable_type_and_spec]
+    validation_failure: "C1/C2/C3/C5 阻断该行选型并输出逐链路差异清单，线缆类型/规格留空标待人工确认，其余布线表字段照常生成；C4 超限阻断+提醒"
+    deferred_items: [MPO_mixed_connector_pairs, OM4, OM5, power_budget_loss_calc, copper_category_enum]  # v2.7：MPO-MPO 已生效，延后项改为混搭组合
+    example_numbers_are_not_project_facts: true
+    visual_config_page_ref: "附录 E.5"
+
+  # ---------- v2.6 光模块技术参数字典 ----------
+  optical_module_parameter_dictionary:
+    file: "D:/AI/engineering/AI设计-模板/光模块技术参数.xlsx"
+    status: provided_by_business_v2_6
+    sheets: [800G系列, 400G系列, 200G系列, 100G系列, 40G系列, 25G系列, 10G系列, GE系列]
+    layout: "横向参数表：首列参数名，其后每列一个型号；单 sheet 可含多子表块（100G 四块：<2KM / >=2KM / 手册补充 / CFP2；GE 两块：eSFP / SFP），由「表 N｜…」小标题行分隔"
+    count: 153
+    by_speed: {800GE: 12, 400GE: 29, 200GE: 3, 100GE: 43, 40GE: 19, 25GE: 5, 10GE: 23, GE: 19}
+    fields:
+      selection_relevant: [封装, 型号, 连接器类型, 光纤类型, 传输速率, 最大传输距离]
+      display_only: [波长, 功率预算, 调制（电口）, 调制（光口）, 发射器类型, 接收器类型, 封装技术, 技术协议]
+    connector_values_in_file: [LC, "LC/DLC", MPO, MPO-12, MPO-16, MPO-24, RJ45]
+    medium_values_in_file: [单模, 多模]
+    distance_grades_in_file: [OM1, OM2, OM3, OM4, OM5]
+    active_grade: "OM3"                     # 本期多模默认，其余等级保留展示
+    mpo_modules_status: "MPO / MPO-12 / MPO-16 / MPO-24 型号参与本期判定（v2.7 起），仅用于 MPO-MPO 组合；混搭组合禁用；v3.6 起芯数须两端一致"
+    version_binding: "记录文件哈希 + cable_matrix_version，字典变更须重新基线化"
+    not_used_for: [rule_derivation_from_template_examples, golden_evaluation_baseline]
+    other_files_in_same_dir_not_in_scope: true
+    model_level_enable_disable: true        # 前端按型号启停
+
+  cable_selection_matrix:
+    status: baseline_confirmed_v2_6           # v2.6：内容到位，不再是空集
+    config_entry_required: true
+    baseline_ref: business_rules.cable_selection_baseline
+    dictionary_ref: business_rules.optical_module_parameter_dictionary
+    customizable_post_demo: [connector_pair_extensions, fiber_grade_extensions, copper_category_enum, project_spec_preference]
+    inputs: [local_module_model, peer_module_model, connector_pair, fiber_medium_grade, length_tier, project_spec_preference]
+    outputs: [cable_type, cable_spec, length_tier, distance_limit]
+    empty_matrix_fallback:
+      scope: "仅未启用的项目级定制项（延后组合 / 扩展介质等级 / 网线类别）；基线 5 条规则与技术字典不参与空集降级"
+      blank_marker: "待人工确认"
+      other_columns_still_generated: true
+      material_cable_rows: "preview_only_marked_length_pending"
+      do_not_guess_or_block: true
+    note: "不得从模板示例数值反推；字典数值为业务方明确给出的技术参数"
+
+  allowance_and_rounding:
+    status: confirmed_by_business_v2026_12_18   # 老板确认（S1）
+    scope: "余量/冗余系数仅用于「扎带、线缆标签、设备标签」等耗材类材料（material_formulas 三项）"
+    cable_actual_no_allowance: "线缆（光缆/网线）按实际链路数量计算，不乘余量系数（布线表/材料表线缆行均不取 redundancy_factor）"
+    redundancy_factor: 1.1
+    rounding: "ceil_after_redundancy"
+
+# ---------------------------------------------------------------- 枚举词表
+enums:
+  # 仅取自模板字段与取值样例，作为格式参考与归一字典候选；最终枚举待业务方确认
+  cable_class_candidates: [fiber, copper]
+  cable_type_candidates: ["单模光纤", "多模光纤", "管理网线"]
+  optical_connector_candidates: [LC, MPO, FC, SC, ST]
+  electrical_connector_candidates: [RJ45]
+  connector_pair_active: ["LC-LC", "LC-FC", "LC-SC", "MPO-MPO"]   # v2.7；v3.6 增加两端芯数一致性前置校验
+  connector_pair_forbidden: ["MPO-LC", "MPO-FC", "MPO-SC", "MPO-ST", "LC-MPO", "FC-MPO", "SC-MPO", "ST-MPO"]
+  connector_pair_deferred: []                                    # v2.7：MPO-MPO 已生效；混搭组合登记 forbidden
+  mpo_homogeneous_pair_only: true
+  fiber_medium_candidates: [单模, 多模]
+  fiber_grade_default: "OM3"
+  fiber_grade_deferred: [OM4, OM5]
+  length_tier_step_m: 5
+  cable_spec_format_examples:
+    - "LC-LC,2芯,黄色"
+    - "LC-LC,OM3,2芯,天蓝色"
+    - "LC-FC,2芯,黄色"
+    - "六类网线，灰色"
+  routing_method_candidates: ["上走线", "机架内"]
+  port_type_candidates: ["电口", "光口", "SFP+", "QSFP+", "RJ45", "COMBO"]
+  port_speed_candidates: ["GE", "10GE", "25GE", "100GE"]
+  port_status_candidates: ["预留", "空", "Console", "MGMT", "互联"]
+  link_class_candidates: ["局内链路", "出局链路"]
+  device_form_candidates: [box_fixed, chassis_modular]
+  supplier_contractor_candidates: ["建设单位", "施工单位"]
+  device_code_format: "GD-...-XXX-NN.EC"
+
+# ---------------------------------------------------------------- 配置入口总契约（v2.1）
+configuration_entries:
+  common:
+    ui_pages: [port_allocation_rules, template_library, cable_selection_matrix]
+    operations: [list, create, edit, enable_disable, version_history, rollback, import_export_yaml_json, dry_run]
+    versioned: true
+    source_tags: [rule_config, template_config, matrix_config, default_fallback]
+    examples_are_disabled_by_default: true
+    empty_config_is_not_an_error: true
+    core_baseline_builtin: true                  # v2.5：5 条核心规则内置
+    cable_baseline_builtin: true                 # v2.6：5 条选型基线默认启用
+    cable_baseline_toggleable: true              # 业务方要求逐条启用/关闭
+    visual_config_page_required: true           # v2.6：附录 E.5
+    visual_config_modules: [connector_match, optical_connectors, fiber_medium, length_tier, module_dictionary, rule_overview]
+    toggle_requires: [dry_run_impact_preview, human_confirmation, versioned_publish, review_checklist_note]
+    disabled_rule_source_tag: disabled_by_user
+    physical_consistency_warnings_always_on: [optical_electrical_mismatch, single_multi_mode_mismatch, length_over_limit]
+    core_baseline_cannot_be_disabled: true
+    no_code_change_when_content_added: true
+  deferred_content:
+    port_allocation_rules: "customization_post_demo"   # 核心基线已内置
+    template_library: "post_demo"
+    cable_selection_matrix: "baseline_revised_v2_7__customization_post_demo"
+  demo_acceptance:
+    - "三个入口均可增删改查、启停、导入导出、版本查看与回滚"
+    - "项目级定制项为空集时离线规则模式可跑通 S1-S9 产出三表，无异常、无猜测值；核心基线与选型基线照常生效"
+    - "线缆选型配置页完整展示 5 条规则、参数字典与组合矩阵并支持逐条启停，关闭后受影响行显式标注且进复核清单"
+    - "降级单元格来源标记正确，复核清单列出全部未配置项"
+    - "示例规则/模板/矩阵恒禁用，任何一次生成都不受其影响"
+    - "录入一条规则或模板后干跑可见差异，发布后增量重算正确，回滚可恢复"
+    - "线缆选型配置页完整展示 5 条规则、参数字典与组合矩阵，逐字段编辑生效、逐条启停可见干跑差异与受影响行数"
+    - "关闭任一选型规则后受影响行显式标注来源并进复核清单，无猜测值与静默空值；重新启用/回滚后结果可复原"
+
+# ---------------------------------------------------------------- 金标准绑定（v2.1）
+golden_standard:
+  spec_file: "golden_standard_spec.yaml"
+  primary_source: "完整设计表.xlsx"
+  authority: "业务方确认：即本项目真实四表"
+  roles: [sole_authoritative_layout_source, derived_output_regression_baseline]
+  legacy_single_sheet_workbooks_as_golden: false
+  example_cell_values_as_business_fact: false
+  rule_version_binding:                       # v3.0：由字段名清单改为字段名 → 版本值（规则源自描述）
+    - ruleset_version
+    - template_set_version
+    - cable_matrix_version
+    - formula_version
+    - mapping_version
+  rule_version_values:                        # 与 golden_standard_spec.yaml -> version_binding 必须一致
+    ruleset_version: "0.2-core-baseline-v3.3"
+    template_set_version: "0.1-demo-layout"
+    port_template_lib_version: "0.3-template-lib-v3.0"
+    spec_library_version: "0.5-spec-lib-v3.6"
+    form_library_version: "0.1-form-lib-v3.6"
+    cable_matrix_version: "0.4-core-baseline-v3.8"
+    formula_version: "1.0-ceil-after-redundancy"
+    mapping_version: "3.0"
+    optical_module_lib_version: "0.1-optical-lib-v3.8"
+    cable_media_lib_version: "0.1-media-lib-v3.7"
+  layers: [structure, parse, derived, e2e]
+  e2e_blocked_by: []                          # 2026-11-18：五份基线 signed_off 已放行；签字人 / 日期在 golden/manifest.yaml 待补录
+  network_description:
+    file: "D:/AI/engineering/AI设计-模板/组网.txt"
+    format: utf-8-sig
+    entries: 8
+    scope: intra_office_only                 # 业务方确认：不涉及出局链路
+    description_style: rule_based_per_device_type   # 非逐链路清单，需实例化展开
+    semantic_output: ConnectionRule
+    deterministic_output: LinkIntent
+    alias_normalization:
+      "裸金属服务器": "裸金属网关服务器"
+      "带外交管理交换机": "带外管理交换机"    # 原文 2 处笔误
+    e2e_exclusions:
+      - "真表端口表 I 列 / 布线表 O 列标「出局链路」的行整体排除"
+      - "不得按「对端应为空」判定出局链路行；真表该处为人工补填后的有值目标态"
+  known_divergences:
+    entries: []                              # 保持清空
+    resolved_note: "2026-11-16 最新版真表 32/451/711，P=62 时三项闭合；KD001-KD003 维持撤销"
+  fixture_boundary:
+    offline_links_from_output: "regression_only"
+    must_not_be_used_for: [training, rule_derivation, llm_semantic_evaluation]
+    business_truth_source: "组网.txt 实例化展开 + 业务方签字（links/link_intent.json）"
+  business_signoff_required: true
+
+validation:
+  sample_data_must_be_cleared: true
+  example_cell_values_as_golden_baseline: false
+  golden_structure_and_derived_output: true
+  module_count_closure: blocking
+  draft_rules_must_not_be_applied: blocking
+  examples_must_stay_disabled: blocking
+  out_of_office_must_be_marked: blocking
+  rounding_must_be_ceil_after_redundancy: blocking
+  network_description_scope_must_be_intra_office_only: blocking
+  e2e_must_exclude_out_of_office_rows: blocking
+  power_module_default_must_be_2_with_reminder: blocking
+  interconnect_must_be_pairwise_symmetric: blocking
+  interconnect_endpoints_must_be_network_devices: blocking   # v2.4
+  terminal_devices_must_not_generate_interconnect: blocking  # v2.4
+  uplink_peers_must_be_same_interconnect_pair: blocking      # v2.4
+  port_capacity_must_be_sufficient: blocking                  # v2.5 R1
+  downlink_must_not_use_uplink_only_pool: blocking            # v2.5 R1-a
+  link_rate_must_equal_module_rate_and_le_port_rate: blocking  # v2.5 R2
+  module_package_must_match_port_package: blocking           # v2.5 R3
+  functional_port_fallback_must_be_last_ge: blocking         # v2.5 R4
+  device_class_blocks_must_not_interleave: blocking          # v2.5 R5
+  chassis_peer_ports_must_span_cards_same_no: blocking       # v2.5 R5
+  connector_must_match_module_on_both_ends: blocking         # v2.6 C1
+  copper_link_must_use_rj45: blocking                        # v2.6 C1
+  optical_electrical_mixed_link_must_be_rejected: blocking   # v2.6 C1
+  fiber_medium_must_match_on_both_ends: blocking             # v2.6 C1/C3
+  connector_pair_must_be_active: blocking                    # v2.6 C2
+  mpo_pair_must_be_mpo_to_mpo: blocking                       # v2.7 C2
+  mpo_mixed_connector_pair_must_be_rejected: blocking         # v2.7 C2
+  mpo_core_count_must_match_on_both_ends: blocking            # v3.6 C2
+  mpo_core_count_unresolved_marked_pending: warning           # v3.6 C2：不臆造芯数
+  deferred_connectors_grades_must_not_be_auto_selected: blocking  # v2.6 C2/C3
+  multi_mode_default_must_be_om3: blocking                   # v2.6 C3
+  length_must_ceil_to_5m_step: blocking                      # v2.6 C4
+  length_must_not_exceed_module_distance_limit: blocking     # v2.6 C4
+  dictionary_model_must_be_resolved_or_marked: blocking      # v2.6 C5
+  port_template_must_match_or_fallback: blocking             # v2.8 模板匹配
+  same_model_must_reuse_one_template: warning                # v2.8 同型号统一模板
+  chassis_boards_must_not_exceed_slots: blocking             # v2.8 框式槽位
+  template_port_count_must_follow_config: blocking           # v2.8 端口数量按配置
+  server_peer_port_must_mark_pending: blocking               # v2.8 服务器对端待确认
+  port_row_must_have_port_number: blocking                   # v2.9 一行一个端口
+  card_label_count_must_equal_port_rows: blocking            # v2.9 板卡列与端口号列对应
+  port_note_column_must_stay_empty: warning                  # v2.9 备注列留空备用
+  port_rows_must_equal_physical_ports: blocking              # v3.0 行数 = 型号物理端口总数
+  empty_module_port_must_keep_row: blocking                  # v3.0 无模块端口照样占行
+  module_must_fit_port_family: blocking                     # v3.0 SFP/QSFP 封装族不互通
+  empty_module_port_must_not_take_link: blocking             # v3.0 空口不可接链路
+  undeclared_module_count_must_warn: warning                 # v3.0 未声明模块数须告警

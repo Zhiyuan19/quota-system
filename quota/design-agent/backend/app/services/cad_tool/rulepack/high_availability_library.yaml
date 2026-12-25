@@ -1,0 +1,211 @@
+# 交换机高可用组网技术模型（库）—— 设备间高可用互联的「技术档案」
+#
+# 定位：把各厂商的「堆叠 / IRF / iStack / CSS / VSS / VSU / M-LAG / DRNI / vPC」等
+#       高可用技术统一成一张可校验的档案表，供解析层打标签、实例化层收约束、校验清单留痕。
+#
+# 与既有口径的关系（不可冲突）：
+#   · 链路数量与用途仍由 PL-1…PL-6 与组网说明文本判定（文本显式给数优先）；
+#     本库只决定「这套技术叫什么、高速/低速链路在它里面叫什么、keepalive 是否必需、
+#     最多几台成员、双主检测用哪种方式、是否额外占口」。
+#   · 本期实例化只做「双机成对」（Q19 两两互联）；成员上限只是**容量事实**，
+#     超出双机即告警、不自动成环/成链。
+#   · 没有材料依据的字段写待确认（max_members: null + pending: true），不臆造。
+#
+# 数据性质：厂商公开技术文档/产品规格的结构登记（2026-12-22 检索），不是模板样例、
+#           不是评测基线，不反推任何业务数值。状态待业务方签字。
+# 不在 golden 7 份哈希清单内（与 template_mapping.yaml 同属配置侧登记）。
+
+version: "0.1-ha-lib-v1.0"
+ha_library_version: "0.1-ha-lib-v1.0"
+status: pending_business_signoff
+updated_at: "2026-12-22"
+source: "厂商公开技术文档 / 产品规格（2026-12-22 检索）；链路用途与选池口径沿用业务方 2026-12-21 PL-1…PL-6"
+
+scope:
+  in_scope: "设备间存在物理互连链路的高可用技术（堆叠族 + 跨设备链路聚合族）"
+  out_of_scope: "只做三层网关冗余、不新增设备间物理链路的协议（VRRP / HSRP）——登记为 excluded，不参与链路实例化"
+  instantiation_rule: "本期实例化只做双机成对（Q19）；成员上限仅是容量事实，超出双机即告警、不自动成环/成链"
+  link_rule: "链路数量与用途沿用 PL-1…PL-6：高速 = peer_link、低速 = keepalive、文本显式给数优先；技术只决定标签与约束"
+  port_rule: "peer_link 取最高速率业务口组（PL-1）、keepalive 取最低速率业务口组（PL-2）；型号档案未登记专用堆叠口时一律按业务口预扣（PL-6）"
+
+fields:
+  id: 技术标识（规范化小写英文，链路与校验清单以此为准）
+  aliases: 组网说明里可识别的写法（识别用，不输出）
+  control_plane: unified（控制面合并为一台逻辑设备）/ independent（两台独立控制面）/ gateway（三层网关冗余，不产物理链路）
+  members: min/max 成员台数；pending=true 表示未取得权威规格、写待确认
+  ports.source: business_highest（走业务口最高速率组）/ dedicated_stack（专用堆叠口，本期型号库未登记，deferred）
+  links.primary.tech_name: 该技术对「主用互联链路」的称呼（输出到校验清单说明，不改用途标签）
+  links.keepalive.mode: required（必须成对存在保活/双主检测链路）/ optional（文本显式写了才生成，只写「互联」不补）/ excluded（不生成）
+  mad: default 缺省双主检测方式、modes 该技术支持的方式、occupies_port 是否额外占用业务口
+  instantiation: pairwise（双机成对实例化）/ excluded（不产生物理链路）
+
+models:
+  # ===================== A. 控制面统一（堆叠 / 横向虚拟化） =====================
+  - id: stack
+    name: 堆叠（通用称法）
+    aliases: [堆叠, 堆叠技术, stack, stacking, StackWise]
+    vendors: [通用, 思科（StackWise）, 华为（iStack）, 新华三（IRF）]
+    control_plane: unified
+    members: {min: 2, max: 9, pending: false, note: "各厂商常见 2~9 台，以具体型号规格为准"}
+    ports: {source: business_highest, dedicated: false}
+    links:
+      primary: {tech_name: "堆叠链路（堆叠口 / 业务口堆叠）", purpose: peer_link}
+      keepalive: {mode: optional, tech_name: "双主检测链路（MAD / DAD）", purpose: keepalive}
+    mad: {default: lacp_mad, modes: [lacp_mad, bfd_mad, arp_mad, dad], occupies_port: false,
+          note: "LACP MAD / ARP MAD 复用聚合链路、不额外占口；BFD MAD / 直连 DAD 需专用链路，单独占口"}
+    instantiation: pairwise
+    note: "泛称；组网说明只写「堆叠」未指明厂商技术时归此类。部分盒式机为专用堆叠卡/堆叠口，本期型号档案未登记专用堆叠口字段（deferred），按业务口最高速率组预扣，须人工确认"
+    sources: ["各厂商公开技术资料（2026-12-22 检索）"]
+
+  - id: irf
+    name: IRF（新华三智能弹性架构）
+    aliases: [IRF, IRF2, IRF3, 智能弹性架构]
+    vendors: [新华三, H3C]
+    control_plane: unified
+    members: {min: 2, max: 9, pending: false, note: "盒式最多 9 台；框式 IRF 为 2 台，以具体型号规格为准"}
+    ports: {source: business_highest, dedicated: false}
+    links:
+      primary: {tech_name: "IRF 堆叠链路（IRF-port）", purpose: peer_link}
+      keepalive: {mode: optional, tech_name: "双主检测链路（BFD MAD 专用链路）", purpose: keepalive}
+    mad: {default: lacp_mad, modes: [lacp_mad, bfd_mad, arp_mad, nd_mad], occupies_port: false,
+          note: "LACP MAD 复用上联动态聚合、不额外占口（需支持扩展 LACP 的中间设备）；BFD MAD 需专用三层链路（可用管理口/业务口），单独占口"}
+    instantiation: pairwise
+    note: "盒式如 S6825-54HF 的 IRF 物理口仅限 6×100GE QSFP28（25G SFP28 不支持绑定 IRF-port），与 PL-1「取最高速率业务口组」同向，无需另立选池规则"
+    sources: ["H3C IRF 配置指导（www.h3c.com 2025）", "H3C S6825-54HF 产品规格"]
+
+  - id: istack
+    name: iStack（华为智能堆叠）
+    aliases: [iStack, 智能堆叠, 业务口堆叠]
+    vendors: [华为, Huawei]
+    control_plane: unified
+    members: {min: 2, max: 9, pending: false, note: "建议 2~9 台；经 NCE-Campus 管理时最多 4 台"}
+    ports: {source: business_highest, dedicated: false}
+    links:
+      primary: {tech_name: "堆叠链路（堆叠卡 / 业务口堆叠）", purpose: peer_link}
+      keepalive: {mode: optional, tech_name: "双主检测链路（DAD 直连）", purpose: keepalive}
+    mad: {default: dad, modes: [dad, 代理检测], occupies_port: true,
+          note: "直连双主检测（DAD）链路单独占口；经中间设备代理检测不额外占本端业务口。检测口配置直连多主检测后不得再作业务或堆叠口"}
+    instantiation: pairwise
+    note: "堆叠方式分堆叠卡堆叠与业务口堆叠；单设备最多 2 个逻辑堆叠口（每口可含 1~8 个物理成员口）"
+    sources: ["华为 S 系列交换机 iStack 配置指南（support.huawei.com）"]
+
+  - id: css
+    name: CSS（华为集群，框式）
+    aliases: [CSS, 集群系统, 集群链路]
+    vendors: [华为, Huawei]
+    control_plane: unified
+    members: {min: 2, max: 2, pending: false, note: "框式集群，仅 2 台"}
+    ports: {source: business_highest, dedicated: false}
+    links:
+      primary: {tech_name: "集群链路（CSS 集群卡 / 业务口集群）", purpose: peer_link}
+      keepalive: {mode: optional, tech_name: "双主检测链路（MAD）", purpose: keepalive}
+    mad: {default: dad, modes: [dad], occupies_port: true, note: "可选直连双主检测链路"}
+    instantiation: pairwise
+    note: "仅框式交换机（如 S12700 系列），盒式堆叠称 iStack"
+    sources: ["华为 集群与堆叠说明（support.huawei.com）"]
+
+  - id: vss
+    name: VSS（思科虚拟交换系统，框式）
+    aliases: [VSS, 虚拟交换系统, VSL]
+    vendors: [思科, Cisco]
+    control_plane: unified
+    members: {min: 2, max: 2, pending: false, note: "两台机箱合为一台虚拟交换机"}
+    ports: {source: business_highest, dedicated: false}
+    links:
+      primary: {tech_name: "VSL（虚拟交换链路，EtherChannel，建议 ≥2 条）", purpose: peer_link}
+      keepalive: {mode: optional, tech_name: "双主检测链路（IP BFD / fast-hello）", purpose: keepalive}
+    mad: {default: epagp, modes: [epagp, bfd, fast_hello], occupies_port: false,
+          note: "ePAgP 复用多机箱 EtherChannel 链路、不额外占口；IP BFD / fast-hello 走备份以太直连链路、单独占口"}
+    instantiation: pairwise
+    note: "VSL 建议 2 的幂次捆绑（2/4 条）且带宽不小于单台机箱上联总和"
+    sources: ["Cisco Catalyst 6500 VSS Best Practices（cisco.com）"]
+
+  - id: vsu
+    name: VSU（锐捷虚拟交换单元）
+    aliases: [VSU]
+    vendors: [锐捷, Ruijie]
+    control_plane: unified
+    members: {min: 2, max: null, pending: true, note: "厂商资料称 2~4 台，本期未取得权威规格，记待确认"}
+    ports: {source: business_highest, dedicated: false}
+    links:
+      primary: {tech_name: "VSL（虚拟交换链路）", purpose: peer_link}
+      keepalive: {mode: optional, tech_name: "双主检测链路（BFD 专用链路）", purpose: keepalive}
+    mad: {default: bfd, modes: [bfd, 聚合口检测], occupies_port: true,
+          note: "BFD 双主检测需专用链路（路由口）；多台 VSU 推荐聚合口检测方式"}
+    instantiation: pairwise
+    note: "成员上限与 VSL 端口来源以具体型号规格为准（待确认）"
+    sources: ["锐捷 VSU 优化配置（ruijie.com.cn）"]
+
+  # ===================== B. 控制面独立（跨设备链路聚合） =====================
+  - id: mlag
+    name: M-LAG（跨设备链路聚合）
+    aliases: [M-LAG, MLAG, 跨设备链路聚合]
+    vendors: [新华三, 华为, 通用]
+    control_plane: independent
+    members: {min: 2, max: 2, pending: false, note: "两台设备一对，各自独立控制面"}
+    ports: {source: business_highest, dedicated: false}
+    links:
+      primary: {tech_name: "peer-link（对等链路，聚合口，建议 ≥2 条）", purpose: peer_link}
+      keepalive: {mode: required, tech_name: "keepalive / 双主检测链路（DAD）", purpose: keepalive}
+    mad: {default: peer_keepalive, modes: [peer_keepalive, bfd_mad], occupies_port: true,
+          note: "keepalive 为三层可达链路（可用管理口、业务口或独立直连链路）；不得与 peer-link 共用物理口或经 peer-link 转发"}
+    instantiation: pairwise
+    note: "PL-1…PL-6 的原始场景；peer-link 走高速组、keepalive 走低速组（MGMT 口保留给带外，不参与）"
+    sources: ["华为 M-LAG 配置指南（support.huawei.com）", "H3C DRNI 技术白皮书"]
+
+  - id: drni
+    name: DRNI（新华三分布式弹性网络互连）
+    aliases: [DRNI]
+    vendors: [新华三, H3C]
+    control_plane: independent
+    members: {min: 2, max: 2, pending: false, note: "两台 DR 设备组成一个 DR 系统"}
+    ports: {source: business_highest, dedicated: false}
+    links:
+      primary: {tech_name: "IPL（IPP 口之间的内部链路，DRCP 协商）", purpose: peer_link}
+      keepalive: {mode: required, tech_name: "keepalive 链路（三层专有链路）", purpose: keepalive}
+    mad: {default: peer_keepalive, modes: [peer_keepalive], occupies_port: true,
+          note: "IPL 故障时由 keepalive 判定双主并触发 DRNI MAD DOWN；keepalive 接口需设为 DRNI 保留接口"}
+    instantiation: pairwise
+    note: "新华三对 M-LAG 的实现，术语为 IPL / IPP / keepalive；一个 DR 系统仅一个 IPL"
+    sources: ["H3C DRNI 技术白皮书（h3c.com）", "H3C 二层技术-以太网交换配置指导"]
+
+  - id: vpc
+    name: vPC（思科虚拟端口通道）
+    aliases: [vPC, 虚拟端口通道]
+    vendors: [思科, Cisco]
+    control_plane: independent
+    members: {min: 2, max: 2, pending: false, note: "两台 vPC peer 组成一个 vPC domain"}
+    ports: {source: business_highest, dedicated: false}
+    links:
+      primary: {tech_name: "vPC peer-link（二层 port-channel）", purpose: peer_link}
+      keepalive: {mode: required, tech_name: "vPC peer-keepalive（三层专用链路）", purpose: keepalive}
+    mad: {default: peer_keepalive, modes: [peer_keepalive], occupies_port: true,
+          note: "keepalive 建议独立 VRF、直连或经管理网，不得经 peer-link 转发"}
+    instantiation: pairwise
+    note: "思科 Nexus 数据中心系列；peer-link 通常要求 10GE 及以上"
+    sources: ["Cisco Community vPC 最佳实践（community.cisco.com）"]
+
+  # ===================== C. 网关冗余（不产生设备间物理链路） =====================
+  - id: vrrp
+    name: VRRP / HSRP（三层网关冗余）
+    aliases: [VRRP, VRRP6, HSRP]
+    vendors: [通用]
+    control_plane: gateway
+    members: {min: 2, max: null, pending: true, note: "虚拟网关多台，不新增设备间物理链路"}
+    ports: {source: business_highest, dedicated: false}
+    links:
+      primary: {tech_name: "无独立物理链路（报文走既有上联 / 二层网络）", purpose: ""}
+      keepalive: {mode: excluded, tech_name: "", purpose: ""}
+    mad: {default: "", modes: [], occupies_port: false, note: "不做双主链路建模"}
+    instantiation: excluded
+    note: "只做三层网关冗余，不新增设备间物理互连；组网说明出现该词时仅登记、不实例化链路、不生成 keepalive"
+    sources: ["通用协议说明"]
+
+# ---------------- 口径落点（代码引用位置，便于审阅对照） ----------------
+runtime_mapping:
+  parser: "cad/parsers/topology.py —— 逐行识别技术关键词（_detect_ha_tech）+ 成员台数（_detect_ha_members），写入 ConnectionRule.ha_tech / ha_members"
+  resolver: "cad/pipeline.py::_resolve_interconnect_specs —— 仅当组网说明只写「互联」未给数量时，按技术 keepalive.mode 决定是否补 keepalive（optional/excluded 不补）"
+  constraints: "cad/pipeline.py::instantiate_interconnect —— 成员上限校验 HA_MEMBER_LIMIT_EXCEEDED、多成员不自动成链 HA_MULTI_MEMBER_UNSUPPORTED、技术已应用 HA_TECH_APPLIED"
+  labels: "cad/models.py::LinkIntent.ha_tech / cad/pipeline.py::PhysicalLink.ha_tech → 校验清单与 /api/intents"
+  config: "cad/config.py::ProjectInput.ha_tech_default（缺省空 = 按文本；非空 = 未写技术名时按该技术打标签与收约束）"
+  view: "cad/api.py::GET /api/ha（只读视图）；template_mapping.yaml -> business_rules.ha_technology_library"

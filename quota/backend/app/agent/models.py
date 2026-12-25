@@ -29,6 +29,17 @@ class AgentSession(Base):
     materials_raw = Column(JSON, default=list)   # 从装架图提取的原始耗材表
     equipment_confirmed = Column(JSON, default=list)  # 用户确认后的完整设备信息
     materials_confirmed = Column(JSON, default=list)  # 用户确认后的耗材信息（含ODF状态）
+    # 耗材表候选清单：[{sheet, kind(total|room|other), odf, room, rows, quantity}]
+    # 同一图纸常有总表 + 各机房分表 + 一分二表，需要用户勾选哪几张计入预算。
+    material_sheets = Column(JSON, default=list)
+    # 用户勾选的 sheet 名；空列表 = 未选，走默认规则（总表优先，无总表则全表汇总）
+    material_sheet_choice = Column(JSON, default=list)
+    # 临时部署（预部署）计列口径：include=计入本次预算（临时机房多一段安装+拆除），
+    # exclude=只计正式部署，None/""=用户还没答（生成前应先问）
+    temp_policy = Column(String(16), default="")
+    # 布线表 ODF 分析结果：{"类型\x01规格": {rows, qty_cross, qty_out, test_qty, rooms, peer_rooms}}
+    # 决定「线路段光端对测」数量（跨机房互联 ×0.5、对端出局 ×1），生成预算时传给脚本。
+    odf_summary = Column(JSON, default=dict)
     equipment_budget_config = Column(JSON, default=dict)  # 表四设备 3 个附加费百分比
         # 默认值: {"logistics_rate": 0.0517, "warehouse_rate": 0.0364, "delivery_rate": 0.0263}
 

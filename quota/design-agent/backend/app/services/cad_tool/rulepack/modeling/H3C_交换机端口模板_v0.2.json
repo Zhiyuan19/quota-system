@@ -1,0 +1,6664 @@
+{
+  "version": "0.2-template-merged-2026-12-25",
+  "vendor": "新华三",
+  "scope": "华三数据中心交换机136个主机型号中，有完整业务端口组的85个型号；其余51个型号待板卡/端口建模，不强行合并",
+  "counts": {
+    "hosts_total": 136,
+    "hosts_with_confirmed_port_groups": 85,
+    "shared_templates": 55,
+    "definitions_saved": 30,
+    "hosts_without_port_template": 51
+  },
+  "merge_rule": "严格物理端口形态相等才共享模板；不得仅按前缀/后缀或软件等级合并。命名相似但端口形态不同必须保留不同模板。",
+  "templates": [
+    {
+      "template_id": "H3C-PT-001",
+      "primary_model": "S6800-54HF",
+      "models": [
+        "S6800-54HF",
+        "S6805-54HF",
+        "S6860-54HF",
+        "S6890-54HF",
+        "S6900-54HF-F",
+        "S6900-54HQF-F"
+      ],
+      "model_count": 6,
+      "saved_definitions": 5,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6800",
+        "S6805",
+        "S6860",
+        "S6890",
+        "S6900"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：48个",
+          "raw_label": "SFP+口",
+          "seq": 1,
+          "name": "48*10GE SFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：6个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "6*100GE QSFP28",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            54
+          ],
+          "port_no_start": 49,
+          "port_no_end": 54,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Mini USB Console口：1个 · 串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "10M/100M/1000M Base-T电口：1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "管理用以太网口",
+          "desc": "SFP口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 54,
+      "functional_port_count": 3,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 57,
+      "slots": {},
+      "signature_sha256": "8cbb85ede40cdd2405d66827c5b524c7991d1380ee931fc1a8b1a913cd355f30",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-002",
+      "primary_model": "S6850-56HF-CP",
+      "models": [
+        "S6850-56HF-CP",
+        "S6850-56HF-G",
+        "S6850-56HF-H3",
+        "S6850-56HF-IM",
+        "S6880-48Y8C"
+      ],
+      "model_count": 5,
+      "saved_definitions": 4,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6850",
+        "S6850-G",
+        "S6880"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "25GE",
+          "package": "SFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "25GE",
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP28口：48个",
+          "raw_label": "SFP28口",
+          "seq": 1,
+          "name": "48*25GE SFP28",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "SFP28"
+          ],
+          "module_packages": [
+            "SFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 8,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：8个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "8*100GE QSFP28",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            56
+          ],
+          "port_no_start": 49,
+          "port_no_end": 56,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "管理用以太网电口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 56,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 58,
+      "slots": {},
+      "signature_sha256": "ed751a0eb5480ec8e3316c24c7c105b9083550d91d074bef85d4bd7fda361319",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-003",
+      "primary_model": "S6520X-30HF-EI",
+      "models": [
+        "S6520X-30HF-EI",
+        "S6520X-30HF-HI",
+        "S6812-24X6C",
+        "S6813-24X6C"
+      ],
+      "model_count": 4,
+      "saved_definitions": 3,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6520X-EI",
+        "S6520X-HI",
+        "S6812",
+        "S6813"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 24,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：24个",
+          "raw_label": "SFP+口",
+          "seq": 1,
+          "name": "24*10GE SFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            24
+          ],
+          "port_no_start": 1,
+          "port_no_end": 24,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：6个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "6*100GE QSFP28",
+          "start_no": 25,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            25,
+            30
+          ],
+          "port_no_start": 25,
+          "port_no_end": 30,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行CONSOLE口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 30,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 32,
+      "slots": {},
+      "signature_sha256": "28e032a43bb0d9f3f36b17dc5a47b0d85d4dca444f1ebff186c7723a6d0bcedd",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-004",
+      "primary_model": "S6520X-54HF-EI",
+      "models": [
+        "S6520X-54HF-EI",
+        "S6520X-54HF-HI",
+        "S6812-48X6C",
+        "S6813-48X6C"
+      ],
+      "model_count": 4,
+      "saved_definitions": 3,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6520X-EI",
+        "S6520X-HI",
+        "S6812",
+        "S6813"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：48个",
+          "raw_label": "SFP+口",
+          "seq": 1,
+          "name": "48*10GE SFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：6个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "6*100GE QSFP28",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            54
+          ],
+          "port_no_start": 49,
+          "port_no_end": 54,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行CONSOLE口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 54,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 56,
+      "slots": {},
+      "signature_sha256": "da0fb32571189b5768c75d263481d548fb6914962d325192c0d9ae2af098ad00",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-005",
+      "primary_model": "S6116-48X-M",
+      "models": [
+        "S6116-48X-M",
+        "S6216-48X",
+        "S6216-48X-G"
+      ],
+      "model_count": 3,
+      "saved_definitions": 2,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6116",
+        "S6216",
+        "S6216-G"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：48个",
+          "raw_label": "SFP+口",
+          "seq": 1,
+          "name": "48*10GE SFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [
+        {
+          "name": "GPS天线接口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "GPS天线接口",
+          "desc": "1个"
+        },
+        {
+          "name": "PPS信号输入接口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "PPS信号输入接口",
+          "desc": "1个"
+        },
+        {
+          "name": "PPS信号输出接口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "PPS信号输出接口",
+          "desc": "1个"
+        }
+      ],
+      "business_port_count": 48,
+      "functional_port_count": 2,
+      "other_port_count": 3,
+      "modeled_physical_port_count": 53,
+      "slots": {},
+      "signature_sha256": "76dd144609b46030d54e37e361c0a44db3884d09bfde086947fa93bc90fd7056",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-006",
+      "primary_model": "S6800-2C",
+      "models": [
+        "S6800-2C",
+        "S6800-2C-FC",
+        "S6900-2F"
+      ],
+      "model_count": 3,
+      "saved_definitions": 2,
+      "form": "cassette_slot",
+      "series_models": [
+        "S6800",
+        "S6900"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "40GE",
+          "package": "QSFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "40GE"
+          ],
+          "raw": "QSFP+口：2个",
+          "raw_label": "QSFP+口",
+          "seq": 1,
+          "name": "2*40GE QSFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            2
+          ],
+          "port_no_start": 1,
+          "port_no_end": 2,
+          "package_variants": [
+            "QSFP+"
+          ],
+          "module_packages": [
+            "QSFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Mini USB Console口：1个 · 串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 2,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 4,
+      "slots": {
+        "SLOT": {
+          "raw": "2个",
+          "ids": [
+            "1",
+            "2"
+          ],
+          "count": 2,
+          "numbers": [
+            1,
+            2
+          ]
+        }
+      },
+      "signature_sha256": "bee26b8d84ea76e0f3fd045e488648ed059b7d981b433d6768dd7e5d7411a62c",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-007",
+      "primary_model": "S6800-54HT",
+      "models": [
+        "S6800-54HT",
+        "S6805-54HT",
+        "S6860-54HT"
+      ],
+      "model_count": 3,
+      "saved_definitions": 2,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6800",
+        "S6805",
+        "S6860"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "10GE",
+          "package": "RJ45",
+          "port_type": "电口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "1/10GBase-T 自适应以太网 端口：48个",
+          "raw_label": "1/10GBase-T 自适应以太网 端口",
+          "seq": 1,
+          "name": "48*10GE RJ45",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "RJ45"
+          ],
+          "module_packages": [
+            "RJ45"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：6个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "6*100GE QSFP28",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            54
+          ],
+          "port_no_start": 49,
+          "port_no_end": 54,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Mini USB Console口：1个 · 串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "10M/100M/1000M Base-T电口：1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "管理用以太网口",
+          "desc": "SFP口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 54,
+      "functional_port_count": 3,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 57,
+      "slots": {},
+      "signature_sha256": "d3c213e69bcfe528cde689a187a15b88680ce2428a07bb0d6a11b6e13d933b6b",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-008",
+      "primary_model": "S6520X-30HC-EI",
+      "models": [
+        "S6520X-30HC-EI",
+        "S6520X-30HC-HI"
+      ],
+      "model_count": 2,
+      "saved_definitions": 1,
+      "form": "cassette_slot",
+      "series_models": [
+        "S6520X-EI",
+        "S6520X-HI"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 24,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：24个",
+          "raw_label": "SFP+口",
+          "seq": 1,
+          "name": "24*10GE SFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            24
+          ],
+          "port_no_start": 1,
+          "port_no_end": 24,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：2个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "2*100GE QSFP28",
+          "start_no": 25,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            25,
+            26
+          ],
+          "port_no_start": 25,
+          "port_no_end": 26,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Micro USB CONSOLE口：1个 · 串行CONSOLE口：1个 两个接口不能同时使用，同时连接两个接口时，仅Micro USB CONSOLE口生效（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 26,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 28,
+      "slots": {
+        "SLOT": {
+          "raw": "2个，位于后面板",
+          "ids": [
+            "1",
+            "2"
+          ],
+          "count": 2,
+          "numbers": [
+            1,
+            2
+          ]
+        }
+      },
+      "signature_sha256": "0535cde6ad799ed4db6f5cd3db28ac0aa4afe191090f70eba2575fbb89e57de9",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-009",
+      "primary_model": "S6520X-30QC-EI",
+      "models": [
+        "S6520X-30QC-EI",
+        "S6520X-30QC-HI"
+      ],
+      "model_count": 2,
+      "saved_definitions": 1,
+      "form": "cassette_slot",
+      "series_models": [
+        "S6520X-EI",
+        "S6520X-HI"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "40GE",
+          "package": "QSFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "40GE"
+          ],
+          "raw": "QSFP+口：2个",
+          "raw_label": "QSFP+口",
+          "seq": 1,
+          "name": "2*40GE QSFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            2
+          ],
+          "port_no_start": 1,
+          "port_no_end": 2,
+          "package_variants": [
+            "QSFP+"
+          ],
+          "module_packages": [
+            "QSFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 24,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：24个",
+          "raw_label": "SFP+口",
+          "seq": 2,
+          "name": "24*10GE SFP+",
+          "start_no": 3,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            3,
+            26
+          ],
+          "port_no_start": 3,
+          "port_no_end": 26,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Micro USB CONSOLE口：1个 · 串行CONSOLE口：1个 两个接口不能同时使用，同时连接两个接口时，仅Micro USB CONSOLE口生效（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 26,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 28,
+      "slots": {
+        "SLOT": {
+          "raw": "2个，位于后面板",
+          "ids": [
+            "1",
+            "2"
+          ],
+          "count": 2,
+          "numbers": [
+            1,
+            2
+          ]
+        }
+      },
+      "signature_sha256": "51a4a2ee95948e5fd747cfc4c5e2fe925a1aa520e93d18bf9edbb4864d0f6bea",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-010",
+      "primary_model": "S6520X-54HC-EI",
+      "models": [
+        "S6520X-54HC-EI",
+        "S6520X-54HC-HI"
+      ],
+      "model_count": 2,
+      "saved_definitions": 1,
+      "form": "cassette_slot",
+      "series_models": [
+        "S6520X-EI",
+        "S6520X-HI"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：48个",
+          "raw_label": "SFP+口",
+          "seq": 1,
+          "name": "48*10GE SFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：2个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "2*100GE QSFP28",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            50
+          ],
+          "port_no_start": 49,
+          "port_no_end": 50,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Micro USB CONSOLE口：1个 · 串行CONSOLE口：1个 两个接口不能同时使用，同时连接两个接口时，仅Micro USB CONSOLE口生效（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 50,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 52,
+      "slots": {
+        "SLOT": {
+          "raw": "2个，位于后面板",
+          "ids": [
+            "1",
+            "2"
+          ],
+          "count": 2,
+          "numbers": [
+            1,
+            2
+          ]
+        }
+      },
+      "signature_sha256": "a6a1967d044a1427aaf04a9e1ef7e658f15e5e9da17c18c67228ed1bbe255ce8",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-011",
+      "primary_model": "S6520X-54QC-EI",
+      "models": [
+        "S6520X-54QC-EI",
+        "S6520X-54QC-HI"
+      ],
+      "model_count": 2,
+      "saved_definitions": 1,
+      "form": "cassette_slot",
+      "series_models": [
+        "S6520X-EI",
+        "S6520X-HI"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "40GE",
+          "package": "QSFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "40GE"
+          ],
+          "raw": "QSFP+口：2个",
+          "raw_label": "QSFP+口",
+          "seq": 1,
+          "name": "2*40GE QSFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            2
+          ],
+          "port_no_start": 1,
+          "port_no_end": 2,
+          "package_variants": [
+            "QSFP+"
+          ],
+          "module_packages": [
+            "QSFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：48个",
+          "raw_label": "SFP+口",
+          "seq": 2,
+          "name": "48*10GE SFP+",
+          "start_no": 3,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            3,
+            50
+          ],
+          "port_no_start": 3,
+          "port_no_end": 50,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Micro USB CONSOLE口：1个 · 串行CONSOLE口：1个 两个接口不能同时使用，同时连接两个接口时，仅Micro USB CONSOLE口生效（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 50,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 52,
+      "slots": {
+        "SLOT": {
+          "raw": "2个，位于后面板",
+          "ids": [
+            "1",
+            "2"
+          ],
+          "count": 2,
+          "numbers": [
+            1,
+            2
+          ]
+        }
+      },
+      "signature_sha256": "c62598bcc98b51f9cc2e83359a171c0a9287a5ce96cc418fed555e37607ceced",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-012",
+      "primary_model": "S6800-54QF",
+      "models": [
+        "S6800-54QF",
+        "S6900-54QF-F"
+      ],
+      "model_count": 2,
+      "saved_definitions": 1,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6800",
+        "S6900"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：48个",
+          "raw_label": "SFP+口",
+          "seq": 1,
+          "name": "48*10GE SFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "40GE",
+          "package": "QSFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "40GE"
+          ],
+          "raw": "QSFP+口：6个",
+          "raw_label": "QSFP+口",
+          "seq": 2,
+          "name": "6*40GE QSFP+",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            54
+          ],
+          "port_no_start": 49,
+          "port_no_end": 54,
+          "package_variants": [
+            "QSFP+"
+          ],
+          "module_packages": [
+            "QSFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 54,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 56,
+      "slots": {},
+      "signature_sha256": "5ba4dd49a7310418b0ba08a4effa29c71e379d2b0e40f4f0098d2a827fe2febc",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-013",
+      "primary_model": "S6800-54QT",
+      "models": [
+        "S6800-54QT",
+        "S6900-54QT-F"
+      ],
+      "model_count": 2,
+      "saved_definitions": 1,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6800",
+        "S6900"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "10GE",
+          "package": "RJ45",
+          "port_type": "电口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "1/10GBase-T 自适应以太网 端口：48个",
+          "raw_label": "1/10GBase-T 自适应以太网 端口",
+          "seq": 1,
+          "name": "48*10GE RJ45",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "RJ45"
+          ],
+          "module_packages": [
+            "RJ45"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "40GE",
+          "package": "QSFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "40GE"
+          ],
+          "raw": "QSFP+口：6个",
+          "raw_label": "QSFP+口",
+          "seq": 2,
+          "name": "6*40GE QSFP+",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            54
+          ],
+          "port_no_start": 49,
+          "port_no_end": 54,
+          "package_variants": [
+            "QSFP+"
+          ],
+          "module_packages": [
+            "QSFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 54,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 56,
+      "slots": {},
+      "signature_sha256": "d7b0ffcb296972698ac8462188ddac70a3a90a8779029136a5b0a9ed3b81265c",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-014",
+      "primary_model": "S6805-56HF-G",
+      "models": [
+        "S6805-56HF-G",
+        "S6880-48X8C"
+      ],
+      "model_count": 2,
+      "saved_definitions": 1,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6805-G",
+        "S6880"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：48个",
+          "raw_label": "SFP+口",
+          "seq": 1,
+          "name": "48*10GE SFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 8,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：8个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "8*100GE QSFP28",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            56
+          ],
+          "port_no_start": 49,
+          "port_no_end": 56,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行CONSOLE口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 56,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 58,
+      "slots": {},
+      "signature_sha256": "6fee0f89129638eb71bf8f420d05962fbfd1e90743db75f74f5167c58c2aa848",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-015",
+      "primary_model": "S6850-56HF",
+      "models": [
+        "S6850-56HF",
+        "S6850-56HF-SAN"
+      ],
+      "model_count": 2,
+      "saved_definitions": 1,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6850"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "GE",
+          "package": "SFP",
+          "port_type": "光口",
+          "speed_modes": [
+            "GE"
+          ],
+          "raw": "SFP口：2个",
+          "raw_label": "SFP口",
+          "seq": 1,
+          "name": "2*GE SFP",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            2
+          ],
+          "port_no_start": 1,
+          "port_no_end": 2,
+          "package_variants": [
+            "SFP"
+          ],
+          "module_packages": [
+            "SFP"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "25GE",
+          "package": "SFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "25GE",
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP28口：48个",
+          "raw_label": "SFP28口",
+          "seq": 2,
+          "name": "48*25GE SFP28",
+          "start_no": 3,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            3,
+            50
+          ],
+          "port_no_start": 3,
+          "port_no_end": 50,
+          "package_variants": [
+            "SFP28"
+          ],
+          "module_packages": [
+            "SFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 8,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：8个",
+          "raw_label": "QSFP28口",
+          "seq": 3,
+          "name": "8*100GE QSFP28",
+          "start_no": 51,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            51,
+            58
+          ],
+          "port_no_start": 51,
+          "port_no_end": 58,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Mini USB Console口：1个 · 串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "10M/100M/1000M Base-T电口：1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "管理用以太网口",
+          "desc": "SFP口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 58,
+      "functional_port_count": 3,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 61,
+      "slots": {},
+      "signature_sha256": "ef49159b19164651c633af6aef596df660a8fbcfbe2b681817b001e5a2c9b311",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-016",
+      "primary_model": "S6860-30HF",
+      "models": [
+        "S6860-30HF",
+        "S6890-30HF"
+      ],
+      "model_count": 2,
+      "saved_definitions": 1,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6860",
+        "S6890"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 24,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：24个",
+          "raw_label": "SFP+口",
+          "seq": 1,
+          "name": "24*10GE SFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            24
+          ],
+          "port_no_start": 1,
+          "port_no_end": 24,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP+口：最多6个；QSFP28口：最多2个",
+          "raw_label": "QSFP+口 / QSFP28口（混合高速口）",
+          "count_basis": "物理高速笼位6个；QSFP+最多6个为模式/向下兼容，QSFP28最多2个为其中可运行100GE的槽位数；取高速口槽位总数6，不将两个“最多”相加。",
+          "seq": 2,
+          "name": "6*100GE QSFP28",
+          "start_no": 25,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            25,
+            30
+          ],
+          "port_no_start": 25,
+          "port_no_end": 30,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Mini USB Console口：1个 · 串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "10M/100M/1000M Base-T电口：1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "管理用以太网口",
+          "desc": "SFP口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 30,
+      "functional_port_count": 3,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 33,
+      "slots": {},
+      "signature_sha256": "783e2ade29b09e4796d146c18f594f7d72dc0725c9d8e64a07a2cf81964550d6",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-017",
+      "primary_model": "S12500AI-18D48B-NCPK",
+      "models": [
+        "S12500AI-18D48B-NCPK"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S12500AI"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 18,
+          "speed": "400GE",
+          "package": "QSFP-DD",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "QSFP-DD业务口：18个",
+          "raw_label": "QSFP-DD业务口",
+          "seq": 1,
+          "name": "18*400GE QSFP-DD",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            18
+          ],
+          "port_no_start": 1,
+          "port_no_end": 18,
+          "package_variants": [
+            "QSFP-DD"
+          ],
+          "module_packages": [
+            "QSFP-DD"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 2,
+          "connector": "SFP+",
+          "raw_name": "SFP+管理以太网光口",
+          "desc": "2个"
+        }
+      ],
+      "other_ports": [
+        {
+          "name": "SMB同轴时钟口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "SMB同轴时钟口",
+          "desc": "输入：1个 输出：1个"
+        },
+        {
+          "name": "SFP HP-GE口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "SFP HP-GE口",
+          "desc": "1个；手册6.7：主要用于时钟信号发送接收/主机软件升级及网管，不作为普通MGMT电口。"
+        },
+        {
+          "name": "1PPS/TOD口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "1PPS/TOD口",
+          "desc": "1个"
+        },
+        {
+          "name": "QSFP56 SFI口",
+          "role": "SFI",
+          "count": 48,
+          "connector": "QSFP56",
+          "port_type": "光口",
+          "speed": "200GE",
+          "raw_name": "QSFP56 SFI口",
+          "desc": "48个；手册端口介绍：SFI口用于NCF与NCP/NCF间的内部互连，不计入对外业务端口组。"
+        }
+      ],
+      "business_port_count": 18,
+      "functional_port_count": 4,
+      "other_port_count": 51,
+      "modeled_physical_port_count": 73,
+      "slots": {},
+      "signature_sha256": "ead77e30f2587955abc55547c77ff5f1e2eb99df2de39171cd74d3d29060138b",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-018",
+      "primary_model": "S12500AI-18EP20EP-NCPN",
+      "models": [
+        "S12500AI-18EP20EP-NCPN"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S12500AI"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 18,
+          "speed": "800GE",
+          "package": "OSFP",
+          "port_type": "光口",
+          "speed_modes": [
+            "800GE",
+            "400GE"
+          ],
+          "raw": "OSFP800业务口：18个",
+          "raw_label": "OSFP800业务口",
+          "seq": 1,
+          "name": "18*800GE OSFP",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            18
+          ],
+          "port_no_start": 1,
+          "port_no_end": 18,
+          "package_variants": [
+            "OSFP"
+          ],
+          "module_packages": [
+            "OSFP"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 2,
+          "connector": "SFP+",
+          "raw_name": "SFP+管理以太网光口",
+          "desc": "2个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 2,
+          "connector": "SFP28",
+          "raw_name": "SFP28管理以太网光口",
+          "desc": "2个"
+        }
+      ],
+      "other_ports": [
+        {
+          "name": "SMB同轴时钟口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "SMB同轴时钟口",
+          "desc": "输入：1个 输出：1个"
+        },
+        {
+          "name": "SFP HP-GE口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "SFP HP-GE口",
+          "desc": "1个；手册6.7：主要用于时钟信号发送接收/主机软件升级及网管，不作为普通MGMT电口。"
+        },
+        {
+          "name": "1PPS/TOD口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "1PPS/TOD口",
+          "desc": "1个"
+        },
+        {
+          "name": "OSFP800 SFI口",
+          "role": "SFI",
+          "count": 20,
+          "connector": "OSFP",
+          "port_type": "光口",
+          "speed": "800GE",
+          "raw_name": "OSFP800 SFI口",
+          "desc": "20个；手册端口介绍：SFI口用于NCF与NCP/NCF间的内部互连，不计入对外业务端口组。"
+        }
+      ],
+      "business_port_count": 18,
+      "functional_port_count": 6,
+      "other_port_count": 23,
+      "modeled_physical_port_count": 47,
+      "slots": {},
+      "signature_sha256": "13989c6b5c6f9420f62cfe0c40023c2c74a61934bbe560f97f4c84bb2f21915e",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-019",
+      "primary_model": "S12500AI-36B48B-NCPK",
+      "models": [
+        "S12500AI-36B48B-NCPK"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S12500AI"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 36,
+          "speed": "200GE",
+          "package": "QSFP56",
+          "port_type": "光口",
+          "speed_modes": [
+            "200GE",
+            "100GE",
+            "50GE"
+          ],
+          "raw": "QSFP56业务口：36个",
+          "raw_label": "QSFP56业务口",
+          "seq": 1,
+          "name": "36*200GE QSFP56",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            36
+          ],
+          "port_no_start": 1,
+          "port_no_end": 36,
+          "package_variants": [
+            "QSFP56"
+          ],
+          "module_packages": [
+            "QSFP56"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 2,
+          "connector": "SFP+",
+          "raw_name": "SFP+管理以太网光口",
+          "desc": "2个"
+        }
+      ],
+      "other_ports": [
+        {
+          "name": "SMB同轴时钟口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "SMB同轴时钟口",
+          "desc": "输入：1个 输出：1个"
+        },
+        {
+          "name": "SFP HP-GE口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "SFP HP-GE口",
+          "desc": "1个；手册6.7：主要用于时钟信号发送接收/主机软件升级及网管，不作为普通MGMT电口。"
+        },
+        {
+          "name": "1PPS/TOD口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "1PPS/TOD口",
+          "desc": "1个"
+        },
+        {
+          "name": "QSFP56 SFI口",
+          "role": "SFI",
+          "count": 48,
+          "connector": "QSFP56",
+          "port_type": "光口",
+          "speed": "200GE",
+          "raw_name": "QSFP56 SFI口",
+          "desc": "48个；手册端口介绍：SFI口用于NCF与NCP/NCF间的内部互连，不计入对外业务端口组。"
+        }
+      ],
+      "business_port_count": 36,
+      "functional_port_count": 4,
+      "other_port_count": 51,
+      "modeled_physical_port_count": 91,
+      "slots": {},
+      "signature_sha256": "8558e40daf07cdb3b5c05c0b4c384b089dd26cca715a0c32c17662056e653486",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-020",
+      "primary_model": "S12500AI-36DH20EP-NCPN",
+      "models": [
+        "S12500AI-36DH20EP-NCPN"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S12500AI"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 36,
+          "speed": "400GE",
+          "package": "QSFP112",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "QSFP112业务口：36个",
+          "raw_label": "QSFP112业务口",
+          "seq": 1,
+          "name": "36*400GE QSFP112",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            36
+          ],
+          "port_no_start": 1,
+          "port_no_end": 36,
+          "package_variants": [
+            "QSFP112"
+          ],
+          "module_packages": [
+            "QSFP112"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 12,
+          "connector": "SFP+",
+          "raw_name": "SFP+管理以太网光口",
+          "desc": "12个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 2,
+          "connector": "SFP28",
+          "raw_name": "SFP28管理以太网光口",
+          "desc": "2个"
+        }
+      ],
+      "other_ports": [
+        {
+          "name": "SMB同轴时钟口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "SMB同轴时钟口",
+          "desc": "输入：1个 输出：1个"
+        },
+        {
+          "name": "SFP HP-GE口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "SFP HP-GE口",
+          "desc": "1个；手册6.7：主要用于时钟信号发送接收/主机软件升级及网管，不作为普通MGMT电口。"
+        },
+        {
+          "name": "1PPS/TOD口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "1PPS/TOD口",
+          "desc": "1个"
+        },
+        {
+          "name": "OSFP800 SFI口",
+          "role": "SFI",
+          "count": 20,
+          "connector": "OSFP",
+          "port_type": "光口",
+          "speed": "800GE",
+          "raw_name": "OSFP800 SFI口",
+          "desc": "20个；手册端口介绍：SFI口用于NCF与NCP/NCF间的内部互连，不计入对外业务端口组。"
+        }
+      ],
+      "business_port_count": 36,
+      "functional_port_count": 16,
+      "other_port_count": 23,
+      "modeled_physical_port_count": 75,
+      "slots": {},
+      "signature_sha256": "05ce8cd57ceb901cb574c2b382933f9af5b776da4bec588d516b0e7029ab2d47",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-021",
+      "primary_model": "S12500R-48C6D",
+      "models": [
+        "S12500R-48C6D"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S12500R"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "50GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：48个（其中4、6、7、9、10、12、13、15、16、18、19、21、28、30、31、33、34、36、37、39、40、42、43、45接口支持用作QSFP56口使用）",
+          "raw_label": "QSFP28口",
+          "speed_mode_scope_note": "手册：48个QSFP28口中特定24个编号可当QSFP56口使用；其余不支持QSFP56，需按编号区分",
+          "port_capability_variants": {
+            "note": "特定编号可作QSFP56；速率模式为整组上界摘要，不表示48口全部支持50GE"
+          },
+          "seq": 1,
+          "name": "48*100GE QSFP28",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "400GE",
+          "package": "QSFP-DD",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "QSFP-DD口：6个",
+          "raw_label": "QSFP-DD口",
+          "seq": 2,
+          "name": "6*400GE QSFP-DD",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            54
+          ],
+          "port_no_start": 49,
+          "port_no_end": 54,
+          "package_variants": [
+            "QSFP-DD"
+          ],
+          "module_packages": [
+            "QSFP-DD"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [
+        {
+          "name": "SMB时钟输入接口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "SMB时钟输入接口",
+          "desc": "1个"
+        },
+        {
+          "name": "SMB时钟输出接口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "SMB时钟输出接口",
+          "desc": "1个"
+        },
+        {
+          "name": "1PPS/TOD时间同步接口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "1PPS/TOD时间同步接口",
+          "desc": "1个"
+        }
+      ],
+      "business_port_count": 54,
+      "functional_port_count": 2,
+      "other_port_count": 3,
+      "modeled_physical_port_count": 59,
+      "slots": {},
+      "signature_sha256": "17208b2c31646808ca72f811d01dd4a8204c0d499ace2e78e09ee784c86a67db",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-022",
+      "primary_model": "S12500R-48Y8C",
+      "models": [
+        "S12500R-48Y8C"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S12500R"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "25GE",
+          "package": "SFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "25GE",
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP28口：48个",
+          "raw_label": "SFP28口",
+          "seq": 1,
+          "name": "48*25GE SFP28",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "SFP28"
+          ],
+          "module_packages": [
+            "SFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 8,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：8个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "8*100GE QSFP28",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            56
+          ],
+          "port_no_start": 49,
+          "port_no_end": 56,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [
+        {
+          "name": "SMB时钟输入接口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "SMB时钟输入接口",
+          "desc": "1个"
+        },
+        {
+          "name": "SMB时钟输出接口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "SMB时钟输出接口",
+          "desc": "1个"
+        },
+        {
+          "name": "1PPS/TOD时间同步接口",
+          "role": "OTHER",
+          "count": 1,
+          "connector": "待确认",
+          "raw_name": "1PPS/TOD时间同步接口",
+          "desc": "1个"
+        }
+      ],
+      "business_port_count": 56,
+      "functional_port_count": 2,
+      "other_port_count": 3,
+      "modeled_physical_port_count": 61,
+      "slots": {},
+      "signature_sha256": "fca258892156189cfa99141c9b4b29024aeae7a36b5f49a5be91962e4e05bd4e",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-023",
+      "primary_model": "S5560X-30F-HI",
+      "models": [
+        "S5560X-30F-HI"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_slot",
+      "series_models": [
+        "S5560X"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "40GE",
+          "package": "QSFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "40GE"
+          ],
+          "raw": "QSFP+口：2个",
+          "raw_label": "QSFP+口",
+          "seq": 1,
+          "name": "2*40GE QSFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            2
+          ],
+          "port_no_start": 1,
+          "port_no_end": 2,
+          "package_variants": [
+            "QSFP+"
+          ],
+          "module_packages": [
+            "QSFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：6个",
+          "raw_label": "SFP+口",
+          "seq": 2,
+          "name": "6*10GE SFP+",
+          "start_no": 3,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            3,
+            8
+          ],
+          "port_no_start": 3,
+          "port_no_end": 8,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 18,
+          "speed": "GE",
+          "package": "SFP",
+          "port_type": "光口",
+          "speed_modes": [
+            "GE"
+          ],
+          "raw": "SFP口：18个",
+          "raw_label": "SFP口",
+          "seq": 3,
+          "name": "18*GE SFP",
+          "start_no": 9,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            9,
+            26
+          ],
+          "port_no_start": 9,
+          "port_no_end": 26,
+          "package_variants": [
+            "SFP"
+          ],
+          "module_packages": [
+            "SFP"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Micro USB CONSOLE口：1个 · 串行CONSOLE口：1个 两个接口不能同时使用，同时连接两个接口时，仅Micro USB CONSOLE口生效（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 26,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 28,
+      "slots": {
+        "SLOT": {
+          "raw": "2个，位于后面板",
+          "ids": [
+            "1",
+            "2"
+          ],
+          "count": 2,
+          "numbers": [
+            1,
+            2
+          ]
+        }
+      },
+      "signature_sha256": "10c0e1bf1bc5d209aa8757c3463a4aeaa4a0aa6bcdf5357672070a823fb50d4f",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-024",
+      "primary_model": "S5560X-34C-HI",
+      "models": [
+        "S5560X-34C-HI"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_slot",
+      "series_models": [
+        "S5560X"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 24,
+          "speed": "GE",
+          "package": "RJ45",
+          "port_type": "电口",
+          "speed_modes": [
+            "GE"
+          ],
+          "raw": "10/100/1000Base-T自适应以太网端口：24",
+          "raw_label": "10/100/1000Base-T自适应以太网端口",
+          "seq": 1,
+          "name": "24*GE RJ45",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            24
+          ],
+          "port_no_start": 1,
+          "port_no_end": 24,
+          "package_variants": [
+            "RJ45"
+          ],
+          "module_packages": [
+            "RJ45"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：6个",
+          "raw_label": "SFP+口",
+          "seq": 2,
+          "name": "6*10GE SFP+",
+          "start_no": 25,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            25,
+            30
+          ],
+          "port_no_start": 25,
+          "port_no_end": 30,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Micro USB CONSOLE口：1个 · 串行CONSOLE口：1个 两个接口不能同时使用，同时连接两个接口时，仅Micro USB CONSOLE口生效（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 30,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 32,
+      "slots": {
+        "SLOT": {
+          "raw": "2个，位于后面板",
+          "ids": [
+            "1",
+            "2"
+          ],
+          "count": 2,
+          "numbers": [
+            1,
+            2
+          ]
+        }
+      },
+      "signature_sha256": "0a89cb74c894ed1c3c62bcca7fcea6d9b05b9f0a17b773956f01cee5f17da6ef",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-025",
+      "primary_model": "S5560X-54F-HI",
+      "models": [
+        "S5560X-54F-HI"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_slot",
+      "series_models": [
+        "S5560X"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "40GE",
+          "package": "QSFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "40GE"
+          ],
+          "raw": "QSFP+口：2个",
+          "raw_label": "QSFP+口",
+          "seq": 1,
+          "name": "2*40GE QSFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            2
+          ],
+          "port_no_start": 1,
+          "port_no_end": 2,
+          "package_variants": [
+            "QSFP+"
+          ],
+          "module_packages": [
+            "QSFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：6个",
+          "raw_label": "SFP+口",
+          "seq": 2,
+          "name": "6*10GE SFP+",
+          "start_no": 3,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            3,
+            8
+          ],
+          "port_no_start": 3,
+          "port_no_end": 8,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 42,
+          "speed": "GE",
+          "package": "SFP",
+          "port_type": "光口",
+          "speed_modes": [
+            "GE"
+          ],
+          "raw": "SFP口：42个",
+          "raw_label": "SFP口",
+          "seq": 3,
+          "name": "42*GE SFP",
+          "start_no": 9,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            9,
+            50
+          ],
+          "port_no_start": 9,
+          "port_no_end": 50,
+          "package_variants": [
+            "SFP"
+          ],
+          "module_packages": [
+            "SFP"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Micro USB CONSOLE口：1个 · 串行CONSOLE口：1个 两个接口不能同时使用，同时连接两个接口时，仅Micro USB CONSOLE口生效（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 50,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 52,
+      "slots": {
+        "SLOT": {
+          "raw": "2个，位于后面板",
+          "ids": [
+            "1",
+            "2"
+          ],
+          "count": 2,
+          "numbers": [
+            1,
+            2
+          ]
+        }
+      },
+      "signature_sha256": "4a3f77533cf518238e31c5d32431c539e76936b19b1ff9160c7ac3846f694571",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-026",
+      "primary_model": "S5560X-58C-HI",
+      "models": [
+        "S5560X-58C-HI"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_slot",
+      "series_models": [
+        "S5560X"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "GE",
+          "package": "RJ45",
+          "port_type": "电口",
+          "speed_modes": [
+            "GE"
+          ],
+          "raw": "10/100/1000Base-T自适应以太网端口：48",
+          "raw_label": "10/100/1000Base-T自适应以太网端口",
+          "seq": 1,
+          "name": "48*GE RJ45",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "RJ45"
+          ],
+          "module_packages": [
+            "RJ45"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：6个",
+          "raw_label": "SFP+口",
+          "seq": 2,
+          "name": "6*10GE SFP+",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            54
+          ],
+          "port_no_start": 49,
+          "port_no_end": 54,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Micro USB CONSOLE口：1个 · 串行CONSOLE口：1个 两个接口不能同时使用，同时连接两个接口时，仅Micro USB CONSOLE口生效（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 54,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 56,
+      "slots": {
+        "SLOT": {
+          "raw": "2个，位于后面板",
+          "ids": [
+            "1",
+            "2"
+          ],
+          "count": 2,
+          "numbers": [
+            1,
+            2
+          ]
+        }
+      },
+      "signature_sha256": "49498f21be76a17c1d11dd6e4ae1c4860dc31a867d10c80632c7ee085987ed03",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-027",
+      "primary_model": "S5850-54QS",
+      "models": [
+        "S5850-54QS"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S5850"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "GE",
+          "package": "RJ45",
+          "port_type": "电口",
+          "speed_modes": [
+            "GE"
+          ],
+          "raw": "10/100/1000Base-T自适应以太网端口：48个",
+          "raw_label": "10/100/1000Base-T自适应以太网端口",
+          "seq": 1,
+          "name": "48*GE RJ45",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "RJ45"
+          ],
+          "module_packages": [
+            "RJ45"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "40GE",
+          "package": "QSFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "40GE"
+          ],
+          "raw": "QSFP+口：2个",
+          "raw_label": "QSFP+口",
+          "seq": 2,
+          "name": "2*40GE QSFP+",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            50
+          ],
+          "port_no_start": 49,
+          "port_no_end": 50,
+          "package_variants": [
+            "QSFP+"
+          ],
+          "module_packages": [
+            "QSFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 4,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：4个",
+          "raw_label": "SFP+口",
+          "seq": 3,
+          "name": "4*10GE SFP+",
+          "start_no": 51,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            51,
+            54
+          ],
+          "port_no_start": 51,
+          "port_no_end": 54,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Mini USB CONSOLE口：1个 · 串行CONSOLE口：1个 两个接口不能同时使用，同时连接两个接口时，仅Mini USB CONSOLE口生效（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 2,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "2个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 54,
+      "functional_port_count": 3,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 57,
+      "slots": {},
+      "signature_sha256": "465678fdffc09ee9e06c5a7e27327a702c829285868775026051c471753b8053",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-028",
+      "primary_model": "S6116-48X",
+      "models": [
+        "S6116-48X"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6116"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：48个",
+          "raw_label": "SFP+口",
+          "seq": 1,
+          "name": "48*10GE SFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 48,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 50,
+      "slots": {},
+      "signature_sha256": "1855833a7045b91af39764a847bcebb1bb327541c8701d5ea20e45e0330ac25b",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-029",
+      "primary_model": "S6520X-54HC-UPWR-EI",
+      "models": [
+        "S6520X-54HC-UPWR-EI"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_slot",
+      "series_models": [
+        "S6520X-EI"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 24,
+          "speed": "10GE",
+          "package": "RJ45",
+          "port_type": "电口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "10G/5G/2.5G/1000/100BASE-T自适应以太网接口：24个",
+          "raw_label": "10G/5G/2.5G/1000/100BASE-T自适应以太网接口",
+          "seq": 1,
+          "name": "24*10GE RJ45",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            24
+          ],
+          "port_no_start": 1,
+          "port_no_end": 24,
+          "package_variants": [
+            "RJ45"
+          ],
+          "module_packages": [
+            "RJ45"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 4,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：4个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "4*100GE QSFP28",
+          "start_no": 25,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            25,
+            28
+          ],
+          "port_no_start": 25,
+          "port_no_end": 28,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行CONSOLE口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 28,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 30,
+      "slots": {
+        "SLOT": {
+          "raw": "2个，前、后面板各一个",
+          "ids": [
+            "1",
+            "2"
+          ],
+          "count": 2,
+          "numbers": [
+            1,
+            2
+          ]
+        }
+      },
+      "signature_sha256": "ddcf553ba32ec99e9c35b8b3804ad701e24898bed43d33c26c2552eea7584500",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-030",
+      "primary_model": "S6800-32Q",
+      "models": [
+        "S6800-32Q"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6800"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 32,
+          "speed": "40GE",
+          "package": "QSFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "40GE"
+          ],
+          "raw": "QSFP+口：32个",
+          "raw_label": "QSFP+口",
+          "seq": 1,
+          "name": "32*40GE QSFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            32
+          ],
+          "port_no_start": 1,
+          "port_no_end": 32,
+          "package_variants": [
+            "QSFP+"
+          ],
+          "module_packages": [
+            "QSFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Mini USB Console口：1个 · 串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 32,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 34,
+      "slots": {},
+      "signature_sha256": "092943cbc6f94de3e47136279496810da5a4232861a1ca1152ffb501f9e7354e",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-031",
+      "primary_model": "S6805-56HT-G",
+      "models": [
+        "S6805-56HT-G"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6805-G"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "10GE",
+          "package": "RJ45",
+          "port_type": "电口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "10G/5G/2.5G/1000/100BASE-T自适应以太网端口：48个",
+          "raw_label": "10G/5G/2.5G/1000/100BASE-T自适应以太网端口",
+          "seq": 1,
+          "name": "48*10GE RJ45",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "RJ45"
+          ],
+          "module_packages": [
+            "RJ45"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 8,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：8个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "8*100GE QSFP28",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            56
+          ],
+          "port_no_start": 49,
+          "port_no_end": 56,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行CONSOLE口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 56,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 58,
+      "slots": {},
+      "signature_sha256": "cccc0414e723ab5ab7d6804673b6a434cbeaadf592a9867215995fc0004d62e7",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-032",
+      "primary_model": "S6805S-48X8C-G",
+      "models": [
+        "S6805S-48X8C-G"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6805S-G"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 4,
+          "speed": "",
+          "package": "SFP",
+          "port_type": "光口",
+          "speed_modes": [],
+          "raw": "2.5G SFP口：4个",
+          "raw_label": "2.5G SFP口",
+          "unrepresented_speed": "2.5GE",
+          "seq": 1,
+          "name": "4*2.5GE SFP",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            4
+          ],
+          "port_no_start": 1,
+          "port_no_end": 4,
+          "package_variants": [
+            "SFP"
+          ],
+          "module_packages": [
+            "SFP"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：48个",
+          "raw_label": "SFP+口",
+          "unsupported_speed_mode_note": "手册指示灯/接口表另述支持2.5G；标准枚举无2.5GE，未写入speed_modes",
+          "seq": 2,
+          "name": "48*10GE SFP+",
+          "start_no": 5,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            5,
+            52
+          ],
+          "port_no_start": 5,
+          "port_no_end": 52,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 8,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：8个",
+          "raw_label": "QSFP28口",
+          "seq": 3,
+          "name": "8*100GE QSFP28",
+          "start_no": 53,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            53,
+            60
+          ],
+          "port_no_start": 53,
+          "port_no_end": 60,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB Type-C / RJ45",
+          "raw_name": "Console口",
+          "desc": "串行CONSOLE口：1个 USB Type-C CONSOLE口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 60,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 62,
+      "slots": {},
+      "signature_sha256": "466b0a94926c2f51b319f699d3cfd036b529aa45f3c8469c8d140ca3330f7598",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-033",
+      "primary_model": "S6825-54HF",
+      "models": [
+        "S6825-54HF"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6825"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "25GE",
+          "package": "SFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "25GE",
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP28口：48个",
+          "raw_label": "SFP28口",
+          "seq": 1,
+          "name": "48*25GE SFP28",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "SFP28"
+          ],
+          "module_packages": [
+            "SFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 6,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：6个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "6*100GE QSFP28",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            54
+          ],
+          "port_no_start": 49,
+          "port_no_end": 54,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Mini USB Console口：1个 · 串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "10M/100M/1000M Base-T电口：1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "管理用以太网口",
+          "desc": "SFP口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 54,
+      "functional_port_count": 3,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 57,
+      "slots": {},
+      "signature_sha256": "41b4e535efb965c3da2da1cb0541f86e51a826e4625e98083da4bcb1807e7aed",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-034",
+      "primary_model": "S6850-2C",
+      "models": [
+        "S6850-2C"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_slot",
+      "series_models": [
+        "S6850"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：2个",
+          "raw_label": "QSFP28口",
+          "seq": 1,
+          "name": "2*100GE QSFP28",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            2
+          ],
+          "port_no_start": 1,
+          "port_no_end": 2,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Mini USB Console口：1个 · 串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "10M/100M/1000M Base-T电口：1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "管理用以太网口",
+          "desc": "SFP口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 2,
+      "functional_port_count": 3,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 5,
+      "slots": {
+        "SLOT": {
+          "raw": "2个",
+          "ids": [
+            "1",
+            "2"
+          ],
+          "count": 2,
+          "numbers": [
+            1,
+            2
+          ]
+        }
+      },
+      "signature_sha256": "3b70dd84bf7adae90dc12f6ccee2b5aaefa856d82c815c964698e35b6604f9a9",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-035",
+      "primary_model": "S6850S-48Y8C-G",
+      "models": [
+        "S6850S-48Y8C-G"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6850S-G"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 4,
+          "speed": "",
+          "package": "SFP",
+          "port_type": "光口",
+          "speed_modes": [],
+          "raw": "2.5G SFP口：4个",
+          "raw_label": "2.5G SFP口",
+          "unrepresented_speed": "2.5GE",
+          "seq": 1,
+          "name": "4*2.5GE SFP",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            4
+          ],
+          "port_no_start": 1,
+          "port_no_end": 4,
+          "package_variants": [
+            "SFP"
+          ],
+          "module_packages": [
+            "SFP"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "25GE",
+          "package": "SFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "25GE",
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP28口：48个",
+          "raw_label": "SFP28口",
+          "unsupported_speed_mode_note": "手册指示灯/接口表另述支持2.5G；标准枚举无2.5GE，未写入speed_modes",
+          "seq": 2,
+          "name": "48*25GE SFP28",
+          "start_no": 5,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            5,
+            52
+          ],
+          "port_no_start": 5,
+          "port_no_end": 52,
+          "package_variants": [
+            "SFP28"
+          ],
+          "module_packages": [
+            "SFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 8,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：8个",
+          "raw_label": "QSFP28口",
+          "seq": 3,
+          "name": "8*100GE QSFP28",
+          "start_no": 53,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            53,
+            60
+          ],
+          "port_no_start": 53,
+          "port_no_end": 60,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB Type-C / RJ45",
+          "raw_name": "Console口",
+          "desc": "串行CONSOLE口：1个 USB Type-C CONSOLE口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 60,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 62,
+      "slots": {},
+      "signature_sha256": "d0f37c5d4a90029681f1cd6faff64aecb609f8df4b0ef679d286b8a4eff54a49",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-036",
+      "primary_model": "S6855-48L8D-G",
+      "models": [
+        "S6855-48L8D-G"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6855"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "50GE",
+          "package": "SFP56",
+          "port_type": "光口",
+          "speed_modes": [
+            "50GE",
+            "25GE",
+            "10GE",
+            "GE"
+          ],
+          "raw": "手册p16表6-3：S6855-48L8D-G前面板提供48个SFP56口；接口名称50GE SFP56以太网光接口",
+          "raw_label": "SFP56口（p16，系统特性表漏行）",
+          "seq": 1,
+          "name": "48*50GE SFP56",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "SFP56"
+          ],
+          "module_packages": [
+            "SFP56"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 8,
+          "speed": "400GE",
+          "package": "QSFP-DD",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "官网S6855系列参数表：100/200/400GE QSFP-DD端口8个；手册p17表6-4接口名称400GE QSFP-DD以太网光接口（数量由官网同型号表补证）",
+          "raw_label": "QSFP-DD口（手册p17定义接口；数量见官网产品页）",
+          "seq": 2,
+          "name": "8*400GE QSFP-DD",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            56
+          ],
+          "port_no_start": 49,
+          "port_no_end": 56,
+          "package_variants": [
+            "QSFP-DD"
+          ],
+          "module_packages": [
+            "QSFP-DD"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 56,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 58,
+      "slots": {},
+      "signature_sha256": "1124aef95078f1acc726de3e887e5010b591d35204b33a2fc1853cae73d12286",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-037",
+      "primary_model": "S6890-44HF",
+      "models": [
+        "S6890-44HF"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S6890"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 40,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：40个",
+          "raw_label": "SFP+口",
+          "seq": 1,
+          "name": "40*10GE SFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            40
+          ],
+          "port_no_start": 1,
+          "port_no_end": 40,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 4,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：4个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "4*100GE QSFP28",
+          "start_no": 41,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            41,
+            44
+          ],
+          "port_no_start": 41,
+          "port_no_end": 44,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 2,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "10M/100M/1000M Base-T电口：2个"
+        }
+      ],
+      "other_ports": [
+        {
+          "name": "SMB时钟输出接口",
+          "role": "OTHER",
+          "count": 2,
+          "connector": "待确认",
+          "raw_name": "SMB时钟输出接口",
+          "desc": "2个"
+        },
+        {
+          "name": "SMB时钟输入接口",
+          "role": "OTHER",
+          "count": 2,
+          "connector": "待确认",
+          "raw_name": "SMB时钟输入接口",
+          "desc": "2个"
+        },
+        {
+          "name": "1PPS/TOD时间同步接口",
+          "role": "OTHER",
+          "count": 2,
+          "connector": "待确认",
+          "raw_name": "1PPS/TOD时间同步接口",
+          "desc": "2个"
+        }
+      ],
+      "business_port_count": 44,
+      "functional_port_count": 3,
+      "other_port_count": 6,
+      "modeled_physical_port_count": 53,
+      "slots": {},
+      "signature_sha256": "e59329088997559999d15f24b9c6879956c1f17e3e8a0732fa8e8d3cc10db536",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-038",
+      "primary_model": "S9820-64H",
+      "models": [
+        "S9820-64H"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9820"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 64,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：64个",
+          "raw_label": "QSFP28口",
+          "seq": 1,
+          "name": "64*100GE QSFP28",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            64
+          ],
+          "port_no_start": 1,
+          "port_no_end": 64,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Mini USB Console口：1个 · 串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "10M/100M/1000M Base-T电口：1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "管理用以太网口",
+          "desc": "SFP口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 64,
+      "functional_port_count": 3,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 67,
+      "slots": {},
+      "signature_sha256": "26883577dbff27feb55341f1661f20c463bf81a8a298d2dc8865bcb2cbcc77a6",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-039",
+      "primary_model": "S9825-128B",
+      "models": [
+        "S9825-128B"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9825"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 128,
+          "speed": "200GE",
+          "package": "QSFP56",
+          "port_type": "光口",
+          "speed_modes": [
+            "200GE",
+            "100GE",
+            "50GE"
+          ],
+          "raw": "QSFP56口：128个",
+          "raw_label": "QSFP56口",
+          "seq": 1,
+          "name": "128*200GE QSFP56",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            128
+          ],
+          "port_no_start": 1,
+          "port_no_end": 128,
+          "package_variants": [
+            "QSFP56"
+          ],
+          "module_packages": [
+            "QSFP56"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口（RJ45）",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 128,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 130,
+      "slots": {},
+      "signature_sha256": "60a9496e868957c8b3f9893a21bccfd65271a13cecee2379bcac9257f568c7a4",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-040",
+      "primary_model": "S9825-64D",
+      "models": [
+        "S9825-64D"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9825"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 64,
+          "speed": "400GE",
+          "package": "QSFP-DD",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "QSFP-DD口：64个",
+          "raw_label": "QSFP-DD口",
+          "seq": 1,
+          "name": "64*400GE QSFP-DD",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            64
+          ],
+          "port_no_start": 1,
+          "port_no_end": 64,
+          "package_variants": [
+            "QSFP-DD"
+          ],
+          "module_packages": [
+            "QSFP-DD"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口（RJ45）",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 64,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 66,
+      "slots": {},
+      "signature_sha256": "016df2a786038f6e331afaac86ceb6fda9224bd7350ec7af8c1a32a393a08b25",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-041",
+      "primary_model": "S9825-64DH-G",
+      "models": [
+        "S9825-64DH-G"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9825-G"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 64,
+          "speed": "400GE",
+          "package": "QSFP112",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "QSFP112口：64个",
+          "raw_label": "QSFP112口",
+          "seq": 1,
+          "name": "64*400GE QSFP112",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            64
+          ],
+          "port_no_start": 1,
+          "port_no_end": 64,
+          "package_variants": [
+            "QSFP112"
+          ],
+          "module_packages": [
+            "QSFP112"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "25GE",
+          "package": "SFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "25GE",
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP28口：2个",
+          "raw_label": "SFP28口",
+          "seq": 2,
+          "name": "2*25GE SFP28",
+          "start_no": 65,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            65,
+            66
+          ],
+          "port_no_start": 65,
+          "port_no_end": 66,
+          "package_variants": [
+            "SFP28"
+          ],
+          "module_packages": [
+            "SFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "10M/100M/1000M Base-T电口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 66,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 68,
+      "slots": {},
+      "signature_sha256": "7216c783ec1fb17aa7cad640c89c5fe3bb9f6bc93e2ac4a0f6d76863e3bcb908",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-042",
+      "primary_model": "S9827-128DH",
+      "models": [
+        "S9827-128DH"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9827"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 128,
+          "speed": "400GE",
+          "package": "QSFP112",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "QSFP112口：128个",
+          "raw_label": "QSFP112口",
+          "seq": 1,
+          "name": "128*400GE QSFP112",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            128
+          ],
+          "port_no_start": 1,
+          "port_no_end": 128,
+          "package_variants": [
+            "QSFP112"
+          ],
+          "module_packages": [
+            "QSFP112"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：2个",
+          "raw_label": "SFP+口",
+          "seq": 2,
+          "name": "2*10GE SFP+",
+          "start_no": 129,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            129,
+            130
+          ],
+          "port_no_start": 129,
+          "port_no_end": 130,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "管理用以太网电口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 130,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 132,
+      "slots": {},
+      "signature_sha256": "773d48749546044192db5b939f3dc223a0d4854163b3ee580697ec430bd8b8de",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-043",
+      "primary_model": "S9827-64E",
+      "models": [
+        "S9827-64E"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9827"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 64,
+          "speed": "800GE",
+          "package": "QSFP-DD",
+          "port_type": "光口",
+          "speed_modes": [
+            "800GE",
+            "400GE"
+          ],
+          "raw": "QSFP-DD800口：64个",
+          "raw_label": "QSFP-DD800口",
+          "seq": 1,
+          "name": "64*800GE QSFP-DD",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            64
+          ],
+          "port_no_start": 1,
+          "port_no_end": 64,
+          "package_variants": [
+            "QSFP-DD"
+          ],
+          "module_packages": [
+            "QSFP-DD"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：2个",
+          "raw_label": "SFP+口",
+          "seq": 2,
+          "name": "2*10GE SFP+",
+          "start_no": 65,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            65,
+            66
+          ],
+          "port_no_start": 65,
+          "port_no_end": 66,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "管理用以太网电口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 66,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 68,
+      "slots": {},
+      "signature_sha256": "2e08e4651c634fb1f5ed5d6054de62750527dcc1d20a2fd2c86217b4a9f28f57",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-044",
+      "primary_model": "S9827-64EP",
+      "models": [
+        "S9827-64EP"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9827"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 64,
+          "speed": "800GE",
+          "package": "OSFP",
+          "port_type": "光口",
+          "speed_modes": [
+            "800GE",
+            "400GE"
+          ],
+          "raw": "OSFP800口：64个",
+          "raw_label": "OSFP800口",
+          "seq": 1,
+          "name": "64*800GE OSFP",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            64
+          ],
+          "port_no_start": 1,
+          "port_no_end": 64,
+          "package_variants": [
+            "OSFP"
+          ],
+          "module_packages": [
+            "OSFP"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：2个",
+          "raw_label": "SFP+口",
+          "seq": 2,
+          "name": "2*10GE SFP+",
+          "start_no": 65,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            65,
+            66
+          ],
+          "port_no_start": 65,
+          "port_no_end": 66,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "管理用以太网电口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 66,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 68,
+      "slots": {},
+      "signature_sha256": "00169922fbbfde7564f559f7ed70b231fe5333b7576781400cc0067cf6a564a6",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-045",
+      "primary_model": "S9828-128EP",
+      "models": [
+        "S9828-128EP"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9828"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 128,
+          "speed": "800GE",
+          "package": "OSFP",
+          "port_type": "光口",
+          "speed_modes": [
+            "800GE",
+            "400GE"
+          ],
+          "raw": "OSFP800口：128个",
+          "raw_label": "OSFP800口",
+          "seq": 1,
+          "name": "128*800GE OSFP",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            128
+          ],
+          "port_no_start": 1,
+          "port_no_end": 128,
+          "package_variants": [
+            "OSFP"
+          ],
+          "module_packages": [
+            "OSFP"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：2个",
+          "raw_label": "SFP+口",
+          "seq": 2,
+          "name": "2*10GE SFP+",
+          "start_no": 129,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            129,
+            130
+          ],
+          "port_no_start": 129,
+          "port_no_end": 130,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "管理用以太网电口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 130,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 132,
+      "slots": {},
+      "signature_sha256": "3a6608fe8a4fbaf47162288d4620775aa4a8cf42b8ec0f960ab628aff6a0eb85",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-046",
+      "primary_model": "S9850-32H",
+      "models": [
+        "S9850-32H"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9850"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "GE",
+          "package": "SFP",
+          "port_type": "光口",
+          "speed_modes": [
+            "GE"
+          ],
+          "raw": "SFP口：2个",
+          "raw_label": "SFP口",
+          "seq": 1,
+          "name": "2*GE SFP",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            2
+          ],
+          "port_no_start": 1,
+          "port_no_end": 2,
+          "package_variants": [
+            "SFP"
+          ],
+          "module_packages": [
+            "SFP"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 32,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：32个",
+          "raw_label": "QSFP28口",
+          "seq": 2,
+          "name": "32*100GE QSFP28",
+          "start_no": 3,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            3,
+            34
+          ],
+          "port_no_start": 3,
+          "port_no_end": 34,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Mini USB Console口：1个 · 串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "10M/100M/1000M Base-T电口：1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "管理用以太网口",
+          "desc": "SFP口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 34,
+      "functional_port_count": 3,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 37,
+      "slots": {},
+      "signature_sha256": "b9bd07c6f29557784814ad64687cb245c2f78101d1d3dcf5ddf73cecbf6dd174",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-047",
+      "primary_model": "S9850-32H-G",
+      "models": [
+        "S9850-32H-G"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9850-G"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 32,
+          "speed": "100GE",
+          "package": "QSFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE",
+            "40GE"
+          ],
+          "raw": "QSFP28口：32",
+          "raw_label": "QSFP28口",
+          "seq": 1,
+          "name": "32*100GE QSFP28",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            32
+          ],
+          "port_no_start": 1,
+          "port_no_end": 32,
+          "package_variants": [
+            "QSFP28"
+          ],
+          "module_packages": [
+            "QSFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 32,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 34,
+      "slots": {},
+      "signature_sha256": "603b8e867e03990cb98f4c1b3da865a84fd09e5487d4af8e3c503d4310e14627",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-048",
+      "primary_model": "S9850-4C",
+      "models": [
+        "S9850-4C"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_slot",
+      "series_models": [
+        "S9850"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "GE",
+          "package": "SFP",
+          "port_type": "光口",
+          "speed_modes": [
+            "GE"
+          ],
+          "raw": "SFP口：2个",
+          "raw_label": "SFP口",
+          "seq": 1,
+          "name": "2*GE SFP",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            2
+          ],
+          "port_no_start": 1,
+          "port_no_end": 2,
+          "package_variants": [
+            "SFP"
+          ],
+          "module_packages": [
+            "SFP"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "USB mini-B/Micro-USB / RJ45",
+          "raw_name": "Console口",
+          "desc": "· Mini USB Console口：1个 · 串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "10M/100M/1000M Base-T电口：1个"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "SFP",
+          "raw_name": "管理用以太网口",
+          "desc": "SFP口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 2,
+      "functional_port_count": 3,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 5,
+      "slots": {
+        "SLOT": {
+          "raw": "4个",
+          "ids": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ],
+          "count": 4,
+          "numbers": [
+            1,
+            2,
+            3,
+            4
+          ]
+        }
+      },
+      "signature_sha256": "7fd56370cc870aae7a57b80df109bc2a448f6eded94a0a547a57ae7fecd595f1",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-049",
+      "primary_model": "S9855-24B16DH-G",
+      "models": [
+        "S9855-24B16DH-G"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9855-G"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 24,
+          "speed": "200GE",
+          "package": "QSFP56",
+          "port_type": "光口",
+          "speed_modes": [
+            "200GE",
+            "100GE",
+            "50GE"
+          ],
+          "raw": "手册p18表4-4：S9855-24B16DH-G交换机前面板提供24个QSFP56口；接口名称200GE QSFP56以太网光接口",
+          "raw_label": "QSFP56口（p18，系统特性表漏行）",
+          "seq": 1,
+          "name": "24*200GE QSFP56",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            24
+          ],
+          "port_no_start": 1,
+          "port_no_end": 24,
+          "package_variants": [
+            "QSFP56"
+          ],
+          "module_packages": [
+            "QSFP56"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 16,
+          "speed": "400GE",
+          "package": "QSFP112",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "手册p17表4-3：S9855-24B16DH-G前面板提供16个QSFP112口；接口名称400GE QSFP112封装光接口",
+          "raw_label": "QSFP112口（p17，系统特性表漏行）",
+          "seq": 2,
+          "name": "16*400GE QSFP112",
+          "start_no": 25,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            25,
+            40
+          ],
+          "port_no_start": 25,
+          "port_no_end": 40,
+          "package_variants": [
+            "QSFP112"
+          ],
+          "module_packages": [
+            "QSFP112"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 40,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 42,
+      "slots": {},
+      "signature_sha256": "89b9337d701972917745b95ac2a169874e01fd42cfc4022bc4b1d11ef26c2ad1",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-050",
+      "primary_model": "S9855-24B8D",
+      "models": [
+        "S9855-24B8D"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9855"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 24,
+          "speed": "200GE",
+          "package": "QSFP56",
+          "port_type": "光口",
+          "speed_modes": [
+            "200GE",
+            "100GE",
+            "50GE"
+          ],
+          "raw": "QSFP56口：24个",
+          "raw_label": "QSFP56口",
+          "seq": 1,
+          "name": "24*200GE QSFP56",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            24
+          ],
+          "port_no_start": 1,
+          "port_no_end": 24,
+          "package_variants": [
+            "QSFP56"
+          ],
+          "module_packages": [
+            "QSFP56"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 8,
+          "speed": "400GE",
+          "package": "QSFP-DD",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "QSFP-DD口：8个",
+          "raw_label": "QSFP-DD口",
+          "seq": 2,
+          "name": "8*400GE QSFP-DD",
+          "start_no": 25,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            25,
+            32
+          ],
+          "port_no_start": 25,
+          "port_no_end": 32,
+          "package_variants": [
+            "QSFP-DD"
+          ],
+          "module_packages": [
+            "QSFP-DD"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口（RJ45）",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 32,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 34,
+      "slots": {},
+      "signature_sha256": "9ca7a568e6a078941164305e7f595fc3f4258fb0252a6042628a4a9ccc784dab",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-051",
+      "primary_model": "S9855-32D",
+      "models": [
+        "S9855-32D"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9855"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：2个",
+          "raw_label": "SFP+口",
+          "seq": 1,
+          "name": "2*10GE SFP+",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            2
+          ],
+          "port_no_start": 1,
+          "port_no_end": 2,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 32,
+          "speed": "400GE",
+          "package": "QSFP-DD",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "QSFP-DD口：32个",
+          "raw_label": "QSFP-DD口",
+          "seq": 2,
+          "name": "32*400GE QSFP-DD",
+          "start_no": 3,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            3,
+            34
+          ],
+          "port_no_start": 3,
+          "port_no_end": 34,
+          "package_variants": [
+            "QSFP-DD"
+          ],
+          "module_packages": [
+            "QSFP-DD"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口（RJ45）",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 34,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 36,
+      "slots": {},
+      "signature_sha256": "67801c37a12e5e7528540b85374601a52d7a3a1c60cbdad9c3794fb5e5f97ad7",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-052",
+      "primary_model": "S9855-32DH-G",
+      "models": [
+        "S9855-32DH-G"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9855-G"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "25GE",
+          "package": "SFP28",
+          "port_type": "光口",
+          "speed_modes": [
+            "25GE",
+            "10GE",
+            "GE"
+          ],
+          "raw": "手册p19表4-5：S9855-32DH-G前面板提供2个SFP28口；接口名称25GE SFP28以太网光接口",
+          "raw_label": "SFP28口（p19，系统特性表漏行）",
+          "seq": 1,
+          "name": "2*25GE SFP28",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            2
+          ],
+          "port_no_start": 1,
+          "port_no_end": 2,
+          "package_variants": [
+            "SFP28"
+          ],
+          "module_packages": [
+            "SFP28"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 32,
+          "speed": "400GE",
+          "package": "QSFP112",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "手册p17表4-3：S9855-32DH-G前面板提供32个QSFP112口；接口名称400GE QSFP112封装光接口",
+          "raw_label": "QSFP112口（p17，系统特性表漏行）",
+          "seq": 2,
+          "name": "32*400GE QSFP112",
+          "start_no": 3,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            3,
+            34
+          ],
+          "port_no_start": 3,
+          "port_no_end": 34,
+          "package_variants": [
+            "QSFP112"
+          ],
+          "module_packages": [
+            "QSFP112"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 34,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 36,
+      "slots": {},
+      "signature_sha256": "5373aabc04072d81e7782b7cd58919531bb0c0d8cf502857e6f6d95ad041ad25",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-053",
+      "primary_model": "S9855-40B",
+      "models": [
+        "S9855-40B"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9855"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 40,
+          "speed": "200GE",
+          "package": "QSFP56",
+          "port_type": "光口",
+          "speed_modes": [
+            "200GE",
+            "100GE",
+            "50GE"
+          ],
+          "raw": "QSFP56口：40个",
+          "raw_label": "QSFP56口",
+          "seq": 1,
+          "name": "40*200GE QSFP56",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            40
+          ],
+          "port_no_start": 1,
+          "port_no_end": 40,
+          "package_variants": [
+            "QSFP56"
+          ],
+          "module_packages": [
+            "QSFP56"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口（RJ45）",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 40,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 42,
+      "slots": {},
+      "signature_sha256": "49a1097febb7ce89d1facac097062a9931dd38d104f99d8027590305b5d4b13b",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-054",
+      "primary_model": "S9855-48CD8D",
+      "models": [
+        "S9855-48CD8D"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9855"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 48,
+          "speed": "100GE",
+          "package": "DSFP56",
+          "port_type": "光口",
+          "speed_modes": [
+            "100GE"
+          ],
+          "raw": "DSFP口：48个",
+          "raw_label": "DSFP口",
+          "seq": 1,
+          "name": "48*100GE DSFP56",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            48
+          ],
+          "port_no_start": 1,
+          "port_no_end": 48,
+          "package_variants": [
+            "DSFP56"
+          ],
+          "module_packages": [
+            "DSFP56"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": false
+        },
+        {
+          "direction": "business",
+          "count": 8,
+          "speed": "400GE",
+          "package": "QSFP-DD",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "QSFP-DD口：8个",
+          "raw_label": "QSFP-DD口",
+          "seq": 2,
+          "name": "8*400GE QSFP-DD",
+          "start_no": 49,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            49,
+            56
+          ],
+          "port_no_start": 49,
+          "port_no_end": 56,
+          "package_variants": [
+            "QSFP-DD"
+          ],
+          "module_packages": [
+            "QSFP-DD"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口（RJ45）",
+          "desc": "1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 56,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 58,
+      "slots": {},
+      "signature_sha256": "f233cf1079908bcf8c83bddec4c2d4ce1127d524f3dff3c5fdc8e77c0ca73eea",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    },
+    {
+      "template_id": "H3C-PT-055",
+      "primary_model": "S9857-24DH8EP",
+      "models": [
+        "S9857-24DH8EP"
+      ],
+      "model_count": 1,
+      "saved_definitions": 0,
+      "form": "cassette_fixed",
+      "series_models": [
+        "S9857"
+      ],
+      "port_groups": [
+        {
+          "direction": "business",
+          "count": 24,
+          "speed": "400GE",
+          "package": "QSFP112",
+          "port_type": "光口",
+          "speed_modes": [
+            "400GE",
+            "200GE",
+            "100GE"
+          ],
+          "raw": "QSFP112口：24个",
+          "raw_label": "QSFP112口",
+          "seq": 1,
+          "name": "24*400GE QSFP112",
+          "start_no": 1,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            1,
+            24
+          ],
+          "port_no_start": 1,
+          "port_no_end": 24,
+          "package_variants": [
+            "QSFP112"
+          ],
+          "module_packages": [
+            "QSFP112"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 8,
+          "speed": "800GE",
+          "package": "OSFP",
+          "port_type": "光口",
+          "speed_modes": [
+            "800GE",
+            "400GE"
+          ],
+          "raw": "OSFP800口：8个",
+          "raw_label": "OSFP800口",
+          "seq": 2,
+          "name": "8*800GE OSFP",
+          "start_no": 25,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            25,
+            32
+          ],
+          "port_no_start": 25,
+          "port_no_end": 32,
+          "package_variants": [
+            "OSFP"
+          ],
+          "module_packages": [
+            "OSFP"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        },
+        {
+          "direction": "business",
+          "count": 2,
+          "speed": "10GE",
+          "package": "SFP+",
+          "port_type": "光口",
+          "speed_modes": [
+            "10GE",
+            "GE"
+          ],
+          "raw": "SFP+口：2个",
+          "raw_label": "SFP+口",
+          "seq": 3,
+          "name": "2*10GE SFP+",
+          "start_no": 33,
+          "repeat": 1,
+          "port_no_template": "0/0/{n}",
+          "port_range": [
+            33,
+            34
+          ],
+          "port_no_start": 33,
+          "port_no_end": 34,
+          "package_variants": [
+            "SFP+"
+          ],
+          "module_packages": [
+            "SFP+"
+          ],
+          "supported_modules": [],
+          "multi_module_support": false,
+          "multi_speed_support": true
+        }
+      ],
+      "functional_ports": [
+        {
+          "name": "Console",
+          "role": "CONSOLE",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "Console口",
+          "desc": "串行Console口：1个（多个物理连接器为同一Console功能的备选接口）"
+        },
+        {
+          "name": "管理口",
+          "role": "MGMT",
+          "count": 1,
+          "connector": "RJ45",
+          "raw_name": "管理用以太网口",
+          "desc": "管理用以太网电口：1个"
+        }
+      ],
+      "other_ports": [],
+      "business_port_count": 34,
+      "functional_port_count": 2,
+      "other_port_count": 0,
+      "modeled_physical_port_count": 36,
+      "slots": {},
+      "signature_sha256": "5fc3193b4484093384c3f151bc27a86c0355a369caa351b27f38ebddd525fbac",
+      "merge_basis": "业务端口组（数量、速率、封装、电/光、顺序与起号）+功能口实际连接器+other_ports+形态/业务卡槽数完全一致；忽略型号名、软件等级、系列营销差异",
+      "not_equivalent_in": [
+        "软件业务特性",
+        "交换容量/缓存/时延",
+        "芯片与CPU",
+        "电源风扇配置",
+        "板卡兼容与端口拆分能力",
+        "产品生命周期/采购定位"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "checked_at": "2026-12-25",
+  "passed": true,
+  "device_board_library_before_sha256": "b40ef4ea9a5f6c68ffbf04d90c403038224b5e471083fd81876f50b8e49d79ad",
+  "device_board_library_after_sha256": "b6fbd30b1ce86cecd1d9a1ab83f226249bdce883700cccb7e5a9501d3907befb",
+  "rulepack_device_board_library_sha256": "b6fbd30b1ce86cecd1d9a1ab83f226249bdce883700cccb7e5a9501d3907befb",
+  "root_equals_rulepack": true,
+  "counts": {
+    "auto_total": 128,
+    "auto_lpu": 63,
+    "manual_boards": 59
+  },
+  "manual_boards_vendor_counts": {
+    "锐捷": 59
+  },
+  "manual_boards_role_counts": {
+    "LPU": 34,
+    "MPU": 7,
+    "SFU": 18,
+    "CMU": 0
+  },
+  "ruijie_lpu_with_port_groups": 33,
+  "ruijie_mpu_with_functional_ports": 7,
+  "ruijie_sfu": 18,
+  "ruijie_boards_role_resolved_by_small_sign": 59,
+  "ruijie_boards_total": 59,
+  "device_spec_library_sha256": "77c2071283428eca13978c21b6169c091e4715f98a24abb93c9b5ac173b07477",
+  "device_spec_library_unchanged_from_baseline": true,
+  "rulepack_rulepack_yaml_sha256": "147a68bee9d9227d70d164c2518da27e524777ea33165bdb780904184e663683",
+  "checks": {
+    "sync_board_library_check": "passed (CLI)",
+    "cad_rulepack_verify": "passed (CLI)",
+    "ruijie_manual_boards_present_in_rulepack": "passed",
+    "host_board_edge_symmetry": "151/151"
+  },
+  "not_run": {
+    "pytest": "当前环境未安装 pytest 模块，未运行完整 pytest 套件"
+  }
+}

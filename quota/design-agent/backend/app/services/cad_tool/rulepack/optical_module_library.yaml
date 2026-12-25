@@ -1,0 +1,1492 @@
+# 光模块信号及参数库 —— 跨项目通用数据资产（数据模板模块，v3.7 新增，v3.8 扩充）
+#
+# 定位：把外部 `光模块技术参数.xlsx` 的型号级参数（速率/封装/型号/连接器/介质/传输距离）
+#       版本化为工作区 YAML 资产，纳入 golden 基线管理，使介质口径变更可追溯、可回归。
+# 数据性质：这是 xlsx 的受控快照；本期运行时仍读 xlsx（零回归），本库作为一致性与溯源锚点。
+#           字段逐条与 parsers/modules.py::load_dictionary 输出等价，测试锁定两者相等。
+# v3.8（2026-12-22）：按华为官方硬件描述手册补条目——9507 模块页 112 条 + 9519 三条 25GE
+#       （SFP-25G-LR / -BXU1-I / -BXD1-I）+ 3819 三条 CFP2；连接器归一为 LC / LC-DLC / MPO-xx / RJ45；
+#       新增 GE系列；同 sheet 支持多子表块（表1/表2/表3/表4）。总数 30 → 153。
+# 状态：工程侧放行 signed_off；签字人 / 日期在 golden/manifest.yaml 待补录。
+
+optical_module_lib_version: 0.1-optical-lib-v3.8
+version: '3.8'
+status: signed_off
+updated_at: '2026-12-22'
+source: 光模块技术参数.xlsx（工作区版本化快照）
+source_sha256_xlsx: f8b25fd7a758020d5abec3854cf171f081dfdf69bdf2314783a36d40ad5c331b
+count: 153
+by_speed:
+  100GE: 43
+  10GE: 23
+  200GE: 3
+  25GE: 5
+  400GE: 29
+  40GE: 19
+  800GE: 12
+  GE: 19
+modules:
+- series: 800G系列
+  speed: 800GE
+  package: OSFP
+  model: OSFP-800G-2VR4
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：30m
+
+    多模（OM4）光纤（光纤直径：50μm）：50m
+
+    多模（OM5）光纤（光纤直径：50μm）：50m'
+  max_distance_m: 30
+- series: 800G系列
+  speed: 800GE
+  package: OSFP
+  model: OSFP-800G-2DR4
+  connector: MPO-12
+  media: 单模
+  max_distance_text: 0.5km
+  max_distance_m: 500
+- series: 800G系列
+  speed: 800GE
+  package: OSFP
+  model: OSFP-800G-DR8
+  connector: MPO-16
+  media: 单模
+  max_distance_text: 0.5km
+  max_distance_m: 500
+- series: 800G系列
+  speed: 800GE
+  package: OSFP
+  model: OSFP-800G-2DR4-P
+  connector: MPO-12
+  media: 单模
+  max_distance_text: 0.5km
+  max_distance_m: 500
+- series: 800G系列
+  speed: 800GE
+  package: OSFP
+  model: OSFP-800G-2FR4
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 2km
+  max_distance_m: 2000
+- series: 800G系列
+  speed: 800GE
+  package: OSFP
+  model: OSFP-800G-2FR4-P
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 2km
+  max_distance_m: 2000
+- series: 800G系列
+  speed: 800GE
+  package: OSFP
+  model: OSFP-800G-2SR4
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：60m
+
+    多模（OM4）及以上光纤（光纤直径：50μm）：100m'
+  max_distance_m: 60
+- series: 800G系列
+  speed: 800GE
+  package: OSFP
+  model: OSFP-800G-2SR4-P
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：60m
+
+    多模（OM4）及以上光纤（光纤直径：50μm）：100m'
+  max_distance_m: 60
+- series: 800G系列
+  speed: 800GE
+  package: OSFP
+  model: OSFP-800G-2VR4-P
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：30m
+
+    多模（OM4）光纤（光纤直径：50μm）：50m
+
+    多模（OM5）光纤（光纤直径：50μm）：50m'
+  max_distance_m: 30
+- series: 800G系列
+  speed: 800GE
+  package: OSFP
+  model: OSFP-800G-DR8-P
+  connector: MPO-16
+  media: 单模
+  max_distance_text: 0.5km
+  max_distance_m: 500
+- series: 800G系列
+  speed: 800GE
+  package: OSFP
+  model: OSFP-800G-SR8
+  connector: MPO-16
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：60m
+
+    多模（OM4）及以上光纤（光纤直径：50μm）：100m'
+  max_distance_m: 60
+- series: 800G系列
+  speed: 800GE
+  package: OSFP
+  model: OSFP-800G-SR8-P
+  connector: MPO-16
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：60m
+
+    多模（OM4）及以上光纤（光纤直径：50μm）：100m'
+  max_distance_m: 60
+- series: 400G系列
+  speed: 400GE
+  package: QSFP112
+  model: QSFP112-400G-VR4
+  connector: MPO-12
+  media: 多模
+  max_distance_text: 'OM4：50m
+
+    OM5：50m'
+  max_distance_m: 50
+- series: 400G系列
+  speed: 400GE
+  package: QSFP112
+  model: QSFP112-400G-SR4
+  connector: MPO-12
+  media: 多模
+  max_distance_text: 100m
+  max_distance_m: 100
+- series: 400G系列
+  speed: 400GE
+  package: QSFP112
+  model: QSFP112-400G-DR4
+  connector: MPO-12
+  media: 单模
+  max_distance_text: 0.5km
+  max_distance_m: 500
+- series: 400G系列
+  speed: 400GE
+  package: QSFP112
+  model: QSFP112-400G-FR4
+  connector: LC
+  media: 单模
+  max_distance_text: 2km
+  max_distance_m: 2000
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-SR8
+  connector: MPO-16
+  media: 多模
+  max_distance_text: 'OM3：70m
+
+    OM4：100m'
+  max_distance_m: 70
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-DR4
+  connector: MPO-12
+  media: 单模
+  max_distance_text: 0.5km
+  max_distance_m: 500
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-FR4
+  connector: LC
+  media: 单模
+  max_distance_text: 2km
+  max_distance_m: 2000
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-DR4-P
+  connector: MPO-12
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：0.5km
+  max_distance_m: 500
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-ER8
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：40km
+  max_distance_m: 40000
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-FR4-P
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：2km
+  max_distance_m: 2000
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-LR4
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 10km
+  max_distance_m: 10000
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-LR8
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-SR4
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：60m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m
+
+    多模（OM5）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 60
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-SR4-P
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：60m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m
+
+    多模（OM5）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 60
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-SR8-AI
+  connector: MPO-16
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：70m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 70
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-SR8-P
+  connector: MPO-16
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：70m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 70
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-SR8-S
+  connector: MPO-16
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：70m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 70
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-VR4
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：30m
+
+    多模（OM4）光纤（光纤直径：50μm）：50m
+
+    多模（OM5）光纤（光纤直径：50μm）：50m'
+  max_distance_m: 30
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-VR4-P
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：30m
+
+    多模（OM4）光纤（光纤直径：50μm）：50m
+
+    多模（OM5）光纤（光纤直径：50μm）：50m'
+  max_distance_m: 30
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-ZR-DWDM
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: '单模（G.652）光纤（光纤直径：9μm）：
+
+    80km  (外接光纤放大器)'
+  max_distance_m: 80000
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFP-DD-400G-eSR8
+  connector: MPO-16
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：200m
+
+    多模（OM5）光纤（光纤直径：50μm）：200m'
+  max_distance_m: 100
+- series: 400G系列
+  speed: 400GE
+  package: QSFP112
+  model: QSFP112-400G-DR4-P
+  connector: MPO-12
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：0.5km
+  max_distance_m: 500
+- series: 400G系列
+  speed: 400GE
+  package: QSFP112
+  model: QSFP112-400G-FR4-P
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 2km
+  max_distance_m: 2000
+- series: 400G系列
+  speed: 400GE
+  package: QSFP112
+  model: QSFP112-400G-LR4
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 10km
+  max_distance_m: 10000
+- series: 400G系列
+  speed: 400GE
+  package: QSFP112
+  model: QSFP112-400G-SR4-P
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：60m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m
+
+    多模（OM5）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 60
+- series: 400G系列
+  speed: 400GE
+  package: QSFP112
+  model: QSFP112-400G-SR8
+  connector: MPO-16
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：70m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m
+
+    多模（OM5）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 70
+- series: 400G系列
+  speed: 400GE
+  package: QSFP112
+  model: QSFP112-400G-SR8-P
+  connector: MPO-16
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：70m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m
+
+    多模（OM5）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 70
+- series: 400G系列
+  speed: 400GE
+  package: QSFP112
+  model: QSFP112-400G-VR4-P
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：30m
+
+    多模（OM4）光纤（光纤直径：50μm）：50m
+
+    多模（OM5）光纤（光纤直径：50μm）：50m'
+  max_distance_m: 30
+- series: 400G系列
+  speed: 400GE
+  package: QSFP-DD
+  model: QSFPDD-400G-ZR+-DWDM
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: '单模（G.652）光纤（光纤直径：9μm）：
+
+    40km（不接光纤放大器，实际传输距离取决于光纤链路质量）
+
+    480km  (外接光纤放大器)'
+  max_distance_m: 40000
+- series: 200G系列
+  speed: 200GE
+  package: QSFP56
+  model: QSFP56-200G-SR4
+  connector: MPO-12
+  media: 多模
+  max_distance_text: 'OM3：70m
+
+    OM4：100m'
+  max_distance_m: 70
+- series: 200G系列
+  speed: 200GE
+  package: QSFP56
+  model: QSFP56-200G-FR4
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 2km
+  max_distance_m: 2000
+- series: 200G系列
+  speed: 200GE
+  package: QSFP56
+  model: QSFP56-200G-SR4-P
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：70m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 70
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-SR4
+  connector: MPO-12
+  media: 多模
+  max_distance_text: 'OM3：70m
+
+    OM4：100m'
+  max_distance_m: 70
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-BIDI
+  connector: LC
+  media: 多模
+  max_distance_text: 'OM3：70m
+
+    OM4：100m'
+  max_distance_m: 70
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-eBIDI
+  connector: LC
+  media: 多模
+  max_distance_text: 'OM3：100m
+
+    OM4：150m'
+  max_distance_m: 100
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-CWDM4-Lite
+  connector: LC
+  media: 单模
+  max_distance_text: 500m
+  max_distance_m: 500
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-DR
+  connector: LC
+  media: 单模
+  max_distance_text: 500m
+  max_distance_m: 500
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-CWDM4
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 2km
+  max_distance_m: 2000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-FR1
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 2km
+  max_distance_m: 2000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-LR4
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 10km
+  max_distance_m: 10000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-ER4
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 40km
+  max_distance_m: 40000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-ZR4
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 80km
+  max_distance_m: 80000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-4WDM-40
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：40km
+  max_distance_m: 40000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-BIDI-G2
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：70m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 70
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-C4-Lite-E
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：0.5km
+  max_distance_m: 500
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-CWDM4
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：2km
+  max_distance_m: 2000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-CWDM4-Lite
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：0.5km
+  max_distance_m: 500
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-CWDM4-P
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：2km
+  max_distance_m: 2000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-CWDM4-S
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：2km
+  max_distance_m: 2000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-ER4
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：40km
+  max_distance_m: 40000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-FR1
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：2km
+  max_distance_m: 2000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-LR1
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-LR4-P
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-LR4-S
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-LX4-MM
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 100
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-SR4-P
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：70m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 70
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-SR4-S
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：70m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 70
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-SWDM4
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：75m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 75
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-ZR4
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：80km
+  max_distance_m: 80000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-eBIDI-G2
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 100
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-eBIDI-G2-P
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 100
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-eBIDI-G2-S
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 100
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-eBIDI-P
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 100
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP-100G-eBIDI-S
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 100
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-ER-BXD1
+  connector: LC
+  media: 单模
+  max_distance_text: 30km
+  max_distance_m: 30000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-ER-BXU1
+  connector: LC
+  media: 单模
+  max_distance_text: 30km
+  max_distance_m: 30000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-LR-BXD1
+  connector: LC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-LR-BXU1
+  connector: LC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-PSM4
+  connector: MPO-12
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：500m
+  max_distance_m: 500
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-SR4-MP
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：70m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 70
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-SR4-P
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：70m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 70
+- series: 100G系列
+  speed: 100GE
+  package: QSFP28
+  model: QSFP28-100G-SR4-S
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：70m
+
+    多模（OM4）光纤（光纤直径：50μm）：100m'
+  max_distance_m: 70
+- series: 100G系列
+  speed: 100GE
+  package: CFP2
+  model: CFP2-100G-ER4
+  connector: LC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：40km
+  max_distance_m: 40000
+- series: 100G系列
+  speed: 100GE
+  package: CFP2
+  model: CFP2-100G-LR4
+  connector: LC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 100G系列
+  speed: 100GE
+  package: CFP2
+  model: CFP2-100G-SR10
+  connector: MPO-24
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 100
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-iSR4
+  connector: MPO
+  media: 多模
+  max_distance_text: 'OM2：30m
+
+    OM3：100m
+
+    OM4：150m'
+  max_distance_m: 100
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-eSR4
+  connector: MPO
+  media: 多模
+  max_distance_text: 'OM2：82m
+
+    OM3：300m
+
+    OM4：400m'
+  max_distance_m: 300
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-LX4-MM
+  connector: LC
+  media: 多模
+  max_distance_text: 150m
+  max_distance_m: 150
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-LR4-Lite
+  connector: LC
+  media: 单模
+  max_distance_text: 2km
+  max_distance_m: 2000
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-LR4
+  connector: LC
+  media: 单模
+  max_distance_text: 10km
+  max_distance_m: 10000
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-ER4
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：40km
+  max_distance_m: 40000
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-LR4-P
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-LR4-S
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-LX4
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：150m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m
+
+    单模（G.652）光纤（光纤直径：9μm）：2km'
+  max_distance_m: 150
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-LX4-MM-E
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：150m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 150
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-LX4-MM-P
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：150m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 150
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-LX4-MM-S
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：150m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 150
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-SDLC-PAM
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 100
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-SR-BD
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 100
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-eSDLC-PAM
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：300m'
+  max_distance_m: 100
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-eSR4-MP
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM2）光纤（光纤直径：50μm）：82m
+
+    多模（OM3）光纤（光纤直径：50μm）：300m
+
+    多模（OM4）光纤（光纤直径：50μm）：400m'
+  max_distance_m: 300
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-eSR4-P
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM2）光纤（光纤直径：50μm）：82m
+
+    多模（OM3）光纤（光纤直径：50μm）：300m
+
+    多模（OM4）光纤（光纤直径：50μm）：400m'
+  max_distance_m: 300
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-eSR4-S
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM2）光纤（光纤直径：50μm）：82m
+
+    多模（OM3）光纤（光纤直径：50μm）：300m
+
+    多模（OM4）光纤（光纤直径：50μm）：400m'
+  max_distance_m: 300
+- series: 40G系列
+  speed: 40GE
+  package: QSFP+
+  model: QSFP-40G-iSR4-MP
+  connector: MPO-12
+  media: 多模
+  max_distance_text: '多模（OM2）光纤（光纤直径：50μm）：30m
+
+    多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 100
+- series: 25G系列
+  speed: 25GE
+  package: SFP28
+  model: SFP-25G-SR-E
+  connector: LC
+  media: 多模
+  max_distance_text: 'OM3：70m
+
+    OM4：100m'
+  max_distance_m: 70
+- series: 25G系列
+  speed: 25GE
+  package: SFP28
+  model: SFP-25G-SR
+  connector: LC
+  media: 多模
+  max_distance_text: 'OM3：70m
+
+    OM4：100m'
+  max_distance_m: 70
+- series: 25G系列
+  speed: 25GE
+  package: SFP28
+  model: SFP-25G-LR
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 25G系列
+  speed: 25GE
+  package: SFP28
+  model: SFP-25G-LR-BXU1-I
+  connector: LC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 25G系列
+  speed: 25GE
+  package: SFP28
+  model: SFP-25G-LR-BXD1-I
+  connector: LC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-SR1
+  connector: LC
+  media: 多模
+  max_distance_text: 'OM1：66m
+
+    OM2：82m
+
+    OM3：300m
+
+    OM4：400m'
+  max_distance_m: 300
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-SR-E
+  connector: LC
+  media: 多模
+  max_distance_text: 'OM1：66m
+
+    OM2：82m
+
+    OM3：300m
+
+    OM4：400m'
+  max_distance_m: 300
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-iLR
+  connector: LC
+  media: 单模
+  max_distance_text: 1.4km
+  max_distance_m: 1400
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-LR
+  connector: LC
+  media: 单模
+  max_distance_text: 10km
+  max_distance_m: 10000
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-ER
+  connector: LC
+  media: 单模
+  max_distance_text: 40km
+  max_distance_m: 40000
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-ZR
+  connector: LC
+  media: 单模
+  max_distance_text: 80km
+  max_distance_m: 80000
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: OMXD30000
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模光纤（光纤直径：62.5μm）：26m
+
+    多模（OM1）光纤（光纤直径：62.5μm）：33m
+
+    多模光纤（光纤直径：50μm）：66m
+
+    多模（OM2）光纤（光纤直径：50μm）：82m
+
+    多模（OM3）光纤（光纤直径：50μm）：300m
+
+    多模（OM4）光纤（光纤直径：50μm）：400m'
+  max_distance_m: 300
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: OSX010000
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: OSX040N01
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：40km
+  max_distance_m: 40000
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-BXD1
+  connector: LC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-BXU1
+  connector: LC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-ER-1310
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：40km
+  max_distance_m: 40000
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-LR-MP
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-LR-P
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-LR-S
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-SR-MP
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模光纤（光纤直径：62.5μm）：26m
+
+    多模（OM1）光纤（光纤直径：62.5μm）：33m
+
+    多模光纤（光纤直径：50μm）：66m
+
+    多模（OM2）光纤（光纤直径：50μm）：82m
+
+    多模（OM3）光纤（光纤直径：50μm）：300m
+
+    多模（OM4）光纤（光纤直径：50μm）：400m'
+  max_distance_m: 300
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-SR-P
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模光纤（光纤直径：62.5μm）：26m
+
+    多模（OM1）光纤（光纤直径：62.5μm）：33m
+
+    多模光纤（光纤直径：50μm）：66m
+
+    多模（OM2）光纤（光纤直径：50μm）：82m
+
+    多模（OM3）光纤（光纤直径：50μm）：300m
+
+    多模（OM4）光纤（光纤直径：50μm）：400m'
+  max_distance_m: 300
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-SR-S
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模光纤（光纤直径：62.5μm）：26m
+
+    多模（OM1）光纤（光纤直径：62.5μm）：33m
+
+    多模光纤（光纤直径：50μm）：66m
+
+    多模（OM2）光纤（光纤直径：50μm）：82m
+
+    多模（OM3）光纤（光纤直径：50μm）：300m
+
+    多模（OM4）光纤（光纤直径：50μm）：400m'
+  max_distance_m: 300
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-SRV
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模光纤（光纤直径：62.5μm）：26m
+
+    多模（OM1）光纤（光纤直径：62.5μm）：33m
+
+    多模光纤（光纤直径：50μm）：66m
+
+    多模（OM2）光纤（光纤直径：50μm）：82m
+
+    多模（OM3）光纤（光纤直径：50μm）：300m
+
+    多模（OM4）光纤（光纤直径：50μm）：400m'
+  max_distance_m: 300
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-SRV-MP
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模光纤（光纤直径：62.5μm）：26m
+
+    多模（OM1）光纤（光纤直径：62.5μm）：33m
+
+    多模光纤（光纤直径：50μm）：66m
+
+    多模（OM2）光纤（光纤直径：50μm）：82m
+
+    多模（OM3）光纤（光纤直径：50μm）：300m
+
+    多模（OM4）光纤（光纤直径：50μm）：400m'
+  max_distance_m: 300
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-USR
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM2）光纤（光纤直径：50μm）：30m
+
+    多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 100
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10G-USR-MP
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模（OM2）光纤（光纤直径：50μm）：30m
+
+    多模（OM3）光纤（光纤直径：50μm）：100m
+
+    多模（OM4）光纤（光纤直径：50μm）：150m'
+  max_distance_m: 100
+- series: 10G系列
+  speed: 10GE
+  package: SFP+
+  model: SFP-10GBaseT-SR
+  connector: RJ45
+  media: ''
+  max_distance_text: '10G: 30m(Cat6A S/FTP及以上)
+
+    GE: 100m(Cat5E及以上)'
+  max_distance_m: 30
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: CWDM-SFPGE-LH40-1471
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模光纤：40km
+  max_distance_m: 40000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: CWDM-SFPGE-LH40-1491
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模光纤：40km
+  max_distance_m: 40000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: CWDM-SFPGE-LH40-1511
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模光纤：40km
+  max_distance_m: 40000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: CWDM-SFPGE-LH40-1531
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模光纤：40km
+  max_distance_m: 40000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: CWDM-SFPGE-LH40-1551
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模光纤：40km
+  max_distance_m: 40000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: CWDM-SFPGE-LH40-1571
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模光纤：40km
+  max_distance_m: 40000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: CWDM-SFPGE-LH40-1591
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模光纤：40km
+  max_distance_m: 40000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: CWDM-SFPGE-LH40-1611
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模光纤：40km
+  max_distance_m: 40000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: LE2MGSC40DE0
+  connector: LC
+  media: 单模
+  max_distance_text: 单模光纤：40km
+  max_distance_m: 40000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: LE2MGSC40ED0
+  connector: LC
+  media: 单模
+  max_distance_text: 单模光纤：40km
+  max_distance_m: 40000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: S-SFP-GE-LH40-SM1310
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：40km
+  max_distance_m: 40000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: S-SFP-GE-LH80-SM1550
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：80km
+  max_distance_m: 80000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: SFP-GE-LX-SM1310
+  connector: LC/DLC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: SFP-GE-LX-SM1310-BIDI
+  connector: LC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: SFP-GE-LX-SM1490-BIDI
+  connector: LC
+  media: 单模
+  max_distance_text: 单模（G.652）光纤（光纤直径：9μm）：10km
+  max_distance_m: 10000
+- series: GE系列
+  speed: GE
+  package: eSFP
+  model: eSFP-GE-SX-MM850
+  connector: LC/DLC
+  media: 多模
+  max_distance_text: '多模光纤（光纤直径：62.5μm）：220m
+
+    多模（OM1）光纤（光纤直径：62.5μm）：275m
+
+    多模光纤（光纤直径：50μm）：500m
+
+    多模（OM2）光纤（光纤直径：50μm）：550m
+
+    多模（OM3/OM4）光纤（光纤直径：50μm）：550~1000m（超出550m的场景和光纤链路质量及转接次数相关）'
+  max_distance_m: 550
+- series: GE系列
+  speed: GE
+  package: SFP
+  model: SFP-1000BaseT
+  connector: RJ45
+  media: ''
+  max_distance_text: 0.1km
+  max_distance_m: 100
+- series: GE系列
+  speed: GE
+  package: SFP
+  model: SFP-1000BaseT-G2
+  connector: RJ45
+  media: ''
+  max_distance_text: 0.1km
+  max_distance_m: 100
+- series: GE系列
+  speed: GE
+  package: SFP
+  model: SFP-1000BaseT-MP
+  connector: RJ45
+  media: ''
+  max_distance_text: 0.1km
+  max_distance_m: 100

@@ -359,3 +359,64 @@ async def _explicit_zero_survives():
         assert got["B"] == 0, "显式 sort_order=0 被当成'未提供'了（D2 回退）"
         assert got["A"] == 1
         assert [r.quota_no for r in rows] == ["B", "A"], "0 应排在 1 之前"
+
+
+# ── 自动生成预算表：xlsx → BudgetEntry 按定额编号自然排序 ──
+
+def test_quota_no_sort_key_natural_order():
+    """册别字母在前，编号按数值：TSY1 → TSY2 → TSY3 → TXL。"""
+    from app.scripts.generate_budget import _quota_no_sort_key
+
+    nos = ["TSY3-031", "TSY1-080", "TXL7-028", "TSY2-059", "TSY3-036"]
+    assert sorted(nos, key=_quota_no_sort_key) == [
+        "TSY1-080", "TSY2-059", "TSY3-031", "TSY3-036", "TXL7-028",
+    ]
+
+
+def test_xlsx_import_sorts_by_quota_no(tmp_path):
+    """自动生成链路：xlsx 里乱序的定额导入 DB 后按编号自然排序落库。
+
+    用户之后手动新增的行走 create_entry（追加到段尾），不参与这次排序。
+    """
+    asyncio.run(_xlsx_import_sorted(tmp_path))
+
+
+async def _xlsx_import_sorted(tmp_path):
+    from openpyxl import Workbook
+
+    import app.models  # noqa: F401
+    from app.agent.hermes.tools.quota.quota_budget import _xlsx_to_budget_entries
+    from app.agent.models import AgentSession
+    from app.database import async_session, init_db
+    from app.models import BudgetEntry
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "表三甲"
+    ws.append(["序号", "定额编号", "项目名称", "单位", "数量", "技工工日", "普工工日"])
+    for no, name in [("TSY3-031", "安装低端交换机"), ("TSY1-080", "放绑软光纤"),
+                     ("TXL7-028", "安装光分路器"), ("TSY2-059", "光端对测")]:
+        ws.append([1, no, name, "条", 1, 0.5, 0.1])
+    xlsx = tmp_path / "b.xlsx"
+    wb.save(xlsx)
+
+    await init_db()
+    async with async_session() as db:
+        sess = AgentSession(user_id=1, project_name="导入排序", file_path="",
+                            equipment_confirmed=[])
+        db.add(sess)
+        await db.commit()
+        await db.refresh(sess)
+
+        n = await _xlsx_to_budget_entries(xlsx, sess.id, db)
+        assert n == 4
+
+        rows = (await db.execute(
+            BudgetEntry.__table__.select().where(
+                BudgetEntry.agent_session_id == sess.id)
+        )).fetchall()
+        # 按 sort_order 读应得自然序
+        ordered = sorted(rows, key=lambda r: r.sort_order)
+        assert [r.quota_no for r in ordered] == [
+            "TSY1-080", "TSY2-059", "TSY3-031", "TXL7-028",
+        ]

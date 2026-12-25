@@ -12,7 +12,7 @@ const { Header, Sider, Content } = Layout;
 function SidebarContent() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { sessions, activeSession, loadSession, handleDeleteSession } = useSession();
+  const { sessions, activeSession, loadSession, loadSessions, setActiveSession, handleDeleteSession } = useSession();
 
   const menuItems = [
     { key: '/agent', icon: <RobotOutlined />, label: 'Agent 预算助手' },
@@ -33,7 +33,16 @@ function SidebarContent() {
         mode="inline"
         selectedKeys={[location.pathname]}
         items={menuItems}
-        onClick={({ key }) => navigate(key)}
+        onClick={({ key }) => {
+          if (key === '/agent') {
+            // 「Agent 预算助手」入口每次都落到「新建会话」空态：
+            // 清掉内存里的 activeSession，不自动恢复上一个打开过的项目。
+            // 历史会话仍在左侧列表里，点一下就能接着看/接着做。
+            setActiveSession(null);
+            loadSessions();
+          }
+          navigate(key);
+        }}
         style={{ borderRight: 0 }}
       />
       {location.pathname === '/agent' && (

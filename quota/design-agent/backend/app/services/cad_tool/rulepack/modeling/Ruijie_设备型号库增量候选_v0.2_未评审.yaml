@@ -1,0 +1,1881 @@
+version: 0.2-ruijie-candidate
+spec_library_version: 0.2-ruijie-candidate-unreviewed
+form_library_version: 0.1-form-lib-v3.6
+status: pending_business_signoff
+updated_at: '2026-12-24'
+source: Ruijie hardware installation manuals (34 official PDFs, MinerU VLM parsed); independent modeling candidate; formal
+  project library untouched
+description: 锐捷固定端口盒式机型增量候选；尚未业务评审、未写入项目正式库。
+defaults:
+  form: cassette_fixed
+  numbering: global
+  slot: '0'
+models:
+- vendor: 锐捷
+  model: RG-S9510-128OC2VS
+  form: cassette_fixed
+  series: RG-S9510
+  category: 整机
+  u_height: 4.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 128*800GE OSFP
+    count: 128
+    speed: 800GE
+    port_type: 光口
+    package: OSFP
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 800GE
+    direction: business
+  - seq: 2
+    name: 2*25GE SFP28
+    count: 2
+    speed: 25GE
+    port_type: 光口
+    package: SFP28
+    start_no: 129
+    repeat: 1
+    speed_modes:
+    - 25GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 4
+    power_modules_default: 4
+    redundancy: 2+2
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 8
+    fan_modules_default: 8
+  supports_modules:
+    power:
+    - PA3200I-F
+    fan:
+    - FAN80-180XF
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_931293
+  source_tables:
+  - p9:t1
+  - p15:t8
+  - p14:t7
+- vendor: 锐捷
+  model: RG-S6990-128QC
+  form: cassette_fixed
+  series: RG-S6990
+  category: 整机
+  u_height: 4.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 128*400GE QSFP112
+    count: 128
+    speed: 400GE
+    port_type: 光口
+    package: QSFP112
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 400GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 4
+    power_modules_default: 4
+    redundancy: 2+2 / 3+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 8
+    fan_modules_default: 8
+  supports_modules:
+    power:
+    - RG-PA1600II-F
+    fan:
+    - M2EFAN II-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_93379
+  source_tables:
+  - p9:t1
+  - p14:t9
+  - p13:t8
+- vendor: 锐捷
+  model: RG-S6990-128QC2XS
+  form: cassette_fixed
+  series: RG-S6990
+  category: 整机
+  u_height: 4.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 128*400GE QSFP112
+    count: 128
+    speed: 400GE
+    port_type: 光口
+    package: QSFP112
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 400GE
+    direction: business
+  - seq: 2
+    name: 2*10GE SFP+
+    count: 2
+    speed: 10GE
+    port_type: 光口
+    package: SFP+
+    start_no: 129
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 4
+    power_modules_default: 4
+    redundancy: 2+2
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 5
+    fan_modules_default: 5
+  supports_modules:
+    power:
+    - RG-PA1600II-F
+    fan:
+    - FAN80-180F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_94280
+  source_tables:
+  - p9:t1
+  - p15:t9
+  - p13:t7
+- vendor: 锐捷
+  model: RG-S6981-64QC2VS
+  form: cassette_fixed
+  series: RG-S6980
+  category: 整机
+  u_height: 4.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 64*400GE QSFP112
+    count: 64
+    speed: 400GE
+    port_type: 光口
+    package: QSFP112
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 400GE
+    direction: business
+  - seq: 2
+    name: 2*25GE SFP28
+    count: 2
+    speed: 25GE
+    port_type: 光口
+    package: SFP28
+    start_no: 65
+    repeat: 1
+    speed_modes:
+    - 25GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 4
+    power_modules_default: 4
+    redundancy: 2+2
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 5
+    fan_modules_default: 5
+  supports_modules:
+    power:
+    - RG-PA1600II-F
+    fan:
+    - FAN80-180F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_931139
+  source_tables:
+  - p9:t1
+  - p15:t8
+  - p14:t7
+- vendor: 锐捷
+  model: RG-S6980-64QC
+  form: cassette_fixed
+  series: RG-S6980
+  category: 整机
+  u_height: 4.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 64*400GE QSFP-DD
+    count: 64
+    speed: 400GE
+    port_type: 光口
+    package: QSFP-DD
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 400GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 4
+    power_modules_default: 4
+    redundancy: 2+2
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 8
+    fan_modules_default: 8
+  supports_modules:
+    power:
+    - RG-PA1200I-F
+    fan:
+    - M2EFAN II-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_89805
+  source_tables:
+  - p9:t1
+  - p15:t9
+  - p13:t7
+- vendor: 锐捷
+  model: RG-S6980-128DC
+  form: cassette_fixed
+  series: RG-S6980
+  category: 整机
+  u_height: 4.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 128*200GE QSFP56
+    count: 128
+    speed: 200GE
+    port_type: 光口
+    package: QSFP56
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 200GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 4
+    power_modules_default: 4
+    redundancy: 2+2
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 8
+    fan_modules_default: 8
+  supports_modules:
+    power:
+    - PSA1300CRPS-F-RJ
+    fan:
+    - FAN12K8080-F-RJ
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_93343
+  source_tables:
+  - p9:t1
+  - p15:t9
+  - p13:t7
+- vendor: 锐捷
+  model: RG-S6950-128QC
+  form: cassette_fixed
+  series: RG-S6950
+  category: 整机
+  u_height: 4.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 128*400GE QSFP112
+    count: 128
+    speed: 400GE
+    port_type: 光口
+    package: QSFP112
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 400GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 4
+    power_modules_default: 4
+    redundancy: 2+2
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 8
+    fan_modules_default: 8
+  supports_modules:
+    power:
+    - PA2700I-F
+    fan:
+    - FAN80-180F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_931263
+  source_tables:
+  - p9:t1
+  - p15:t9
+  - p13:t7
+- vendor: 锐捷
+  model: RG-S6580-24DC8QC
+  form: cassette_fixed
+  series: RG-S6580
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 24*200GE QSFP56
+    count: 24
+    speed: 200GE
+    port_type: 光口
+    package: QSFP56
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 200GE
+    direction: business
+  - seq: 2
+    name: 8*400GE QSFP-DD
+    count: 8
+    speed: 400GE
+    port_type: 光口
+    package: QSFP-DD
+    start_no: 25
+    repeat: 1
+    speed_modes:
+    - 400GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 6
+    fan_modules_default: 6
+  supports_modules:
+    power:
+    - RG-PA1200I-F
+    fan:
+    - M1HFAN II-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_92290
+  source_tables:
+  - p9:t1
+  - p14:t11
+  - p13:t9
+- vendor: 锐捷
+  model: RG-S6520-64CQ
+  form: cassette_fixed
+  series: RG-S6520
+  category: 整机
+  u_height: 2.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 64*100GE QSFP28
+    count: 64
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 3
+    fan_modules_default: 3
+  supports_modules:
+    power:
+    - RG-PA800I-F
+    fan:
+    - M6520-FAN-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_92289
+  source_tables:
+  - p9:t1
+  - p14:t9
+  - p12:t7
+- vendor: 锐捷
+  model: RG-S6510-48VS8CQ
+  form: cassette_fixed
+  series: RG-S6510
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*25GE SFP28
+    count: 48
+    speed: 25GE
+    port_type: 光口
+    package: SFP28
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 25GE
+    direction: business
+  - seq: 2
+    name: 8*100GE QSFP28
+    count: 8
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - RG-PA550I-F
+    - RG-PA550I-R
+    - RG-PD800I-F
+    - RG-PHD550I-F
+    fan:
+    - M1EFAN IV-R
+    - M6510-FAN-F
+    - M6510-FAN-R
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_92049
+  source_tables:
+  - p9:t1
+  - p14:t10
+  - p12:t8
+- vendor: 锐捷
+  model: RG-S6501-32CQ
+  form: cassette_fixed
+  series: RG-S6501
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 32*100GE QSFP28
+    count: 32
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - RG-PA550I-F
+    - RG-PHD550I-F
+    fan:
+    - M1EFAN III-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_930575
+  source_tables:
+  - p9:t1
+  - p13:t9
+  - p12:t7
+- vendor: 锐捷
+  model: RG-S6501-48VS8CQ
+  form: cassette_fixed
+  series: RG-S6501
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*25GE SFP28
+    count: 48
+    speed: 25GE
+    port_type: 光口
+    package: SFP28
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 25GE
+    direction: business
+  - seq: 2
+    name: 8*100GE QSFP28
+    count: 8
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - RG-PA550I-F
+    - RG-PHD550I-F
+    fan:
+    - M1EFAN III-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_90460
+  source_tables:
+  - p9:t1
+  - p14:t9
+  - p12:t7
+- vendor: 锐捷
+  model: RG-S6503-48VS8CQ
+  form: cassette_fixed
+  series: RG-S6503
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*25GE SFP28
+    count: 48
+    speed: 25GE
+    port_type: 光口
+    package: SFP28
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 25GE
+    direction: business
+  - seq: 2
+    name: 8*100GE QSFP28
+    count: 8
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - PA550I-F
+    fan:
+    - M1EFAN III-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_931008
+  source_tables:
+  - p9:t1
+  - p14:t9
+  - p12:t7
+- vendor: 锐捷
+  model: RG-S6510-32CQ
+  form: cassette_fixed
+  series: RG-S6510
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 32*100GE QSFP28
+    count: 32
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 5
+    fan_modules_default: 5
+  supports_modules:
+    power:
+    - RG-PA550I-F
+    - RG-PD800I-F
+    fan:
+    - M1HFAN I-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_89800
+  source_tables:
+  - p9:t1
+  - p14:t10
+  - p12:t8
+- vendor: 锐捷
+  model: RG-S6501-32CQ-E
+  form: cassette_fixed
+  series: RG-S6501
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 32*100GE QSFP28
+    count: 32
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - PA550I-F
+    fan:
+    - M1EFAN III-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_931007
+  source_tables:
+  - p9:t1
+  - p13:t9
+  - p12:t7
+- vendor: 锐捷
+  model: RG-S6510-48VS8CQ-R
+  form: cassette_fixed
+  series: RG-S6510
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 8*100GE QSFP28
+    count: 8
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  - seq: 2
+    name: 48*25GE SFP28
+    count: 48
+    speed: 25GE
+    port_type: 光口
+    package: SFP28
+    start_no: 9
+    repeat: 1
+    speed_modes:
+    - 25GE
+    - 10GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - RG-PA550I-R
+    fan:
+    - M6510-FAN-R
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_91011
+  source_tables:
+  - p5:t1
+- vendor: 锐捷
+  model: RG-S6510-48VS8CQ-X
+  form: cassette_fixed
+  series: RG-S6510
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 8*100GE QSFP28
+    count: 8
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  - seq: 2
+    name: 48*25GE SFP28
+    count: 48
+    speed: 25GE
+    port_type: 光口
+    package: SFP28
+    start_no: 9
+    repeat: 1
+    speed_modes:
+    - 25GE
+    - 10GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - RG-PA550I-F
+    fan:
+    - M6510-FAN-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_89807
+  source_tables:
+  - p5:t1
+- vendor: 锐捷
+  model: RG-S6220-48XS6QXS-H
+  form: cassette_fixed
+  series: RG-S6220-H
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*10GE SFP+
+    count: 48
+    speed: 10GE
+    port_type: 光口
+    package: SFP+
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  - seq: 2
+    name: 6*40GE QSFP+
+    count: 6
+    speed: 40GE
+    port_type: 光口
+    package: QSFP+
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 40GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 3
+    fan_modules_default: 3
+  supports_modules:
+    power:
+    - RG-M6220-AC460E-F
+    - RG-M6220-AC460E-R
+    - RG-M6220-DC460E-F
+    fan:
+    - M6220-FAN II-F
+    - M6220-FAN II-R
+    - M6220-FAN-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_89790
+  source_tables:
+  - p5:t1
+- vendor: 锐捷
+  model: RG-S6220-48XT6QXS-H
+  form: cassette_fixed
+  series: RG-S6220-H
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*10GE RJ45
+    count: 48
+    speed: 10GE
+    port_type: 电口
+    package: RJ45
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  - seq: 2
+    name: 6*40GE QSFP+
+    count: 6
+    speed: 40GE
+    port_type: 光口
+    package: QSFP+
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 40GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 3
+    fan_modules_default: 3
+  supports_modules:
+    power:
+    - RG-M6220-AC460E-F
+    - RG-M6220-AC460E-R
+    - RG-M6220-DC460E-F
+    fan:
+    - M6220-FAN II-F
+    - M6220-FAN II-R
+    - M6220-FAN-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_89790
+  source_tables:
+  - p5:t1
+- vendor: 锐捷
+  model: RG-S6220-32QXS-H
+  form: cassette_fixed
+  series: RG-S6220-H
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 32*40GE QSFP+
+    count: 32
+    speed: 40GE
+    port_type: 光口
+    package: QSFP+
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 40GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 3
+    fan_modules_default: 3
+  supports_modules:
+    power:
+    - RG-M6220-AC460E-F
+    - RG-M6220-AC460E-R
+    - RG-M6220-DC460E-F
+    fan:
+    - M6220-FAN II-F
+    - M6220-FAN II-R
+    - M6220-FAN-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_89790
+  source_tables:
+  - p5:t1
+- vendor: 锐捷
+  model: RG-S6221-48XS6QXS-H
+  form: cassette_fixed
+  series: RG-S6220-H
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*10GE SFP+
+    count: 48
+    speed: 10GE
+    port_type: 光口
+    package: SFP+
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  - seq: 2
+    name: 6*40GE QSFP+
+    count: 6
+    speed: 40GE
+    port_type: 光口
+    package: QSFP+
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 40GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 3
+    fan_modules_default: 3
+  supports_modules:
+    power:
+    - RG-M6220-AC460E-F
+    - RG-M6220-AC460E-R
+    - RG-M6220-DC460E-F
+    fan:
+    - M6220-FAN II-F
+    - M6220-FAN II-R
+    - M6220-FAN-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_89790
+  source_tables:
+  - p5:t1
+- vendor: 锐捷
+  model: RG-S6220-48XT4QXS
+  form: cassette_fixed
+  series: RG-S6220
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*10GE RJ45
+    count: 48
+    speed: 10GE
+    port_type: 电口
+    package: RJ45
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  - seq: 2
+    name: 4*40GE QSFP+
+    count: 4
+    speed: 40GE
+    port_type: 光口
+    package: QSFP+
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 40GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - M6220-AC460E-F
+    - M6220-DC460E-F
+    fan:
+    - M6220-FAN II-F
+    - M6220-FAN-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_89384
+  source_tables:
+  - p5:t1
+- vendor: 锐捷
+  model: RG-S6200-48XS4QXS-S
+  form: cassette_fixed
+  series: RG-S6200
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*10GE SFP+
+    count: 48
+    speed: 10GE
+    port_type: 光口
+    package: SFP+
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  - seq: 2
+    name: 4*40GE QSFP+
+    count: 4
+    speed: 40GE
+    port_type: 光口
+    package: QSFP+
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 40GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 3
+    fan_modules_default: 3
+  supports_modules:
+    power:
+    - M6220-AC460E-F
+    fan:
+    - M6220-FAN II-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_57857
+  source_tables:
+  - p4:t1
+- vendor: 锐捷
+  model: RG-S6100-48XS4QXS-L
+  form: cassette_fixed
+  series: RG-S6100
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*10GE SFP+
+    count: 48
+    speed: 10GE
+    port_type: 光口
+    package: SFP+
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  - seq: 2
+    name: 4*40GE QSFP+
+    count: 4
+    speed: 40GE
+    port_type: 光口
+    package: QSFP+
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 40GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 3
+    fan_modules_default: 3
+  supports_modules:
+    power:
+    - M6220-AC460E-F
+    fan:
+    - M6220-FAN II-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_57857
+  source_tables:
+  - p4:t1
+- vendor: 锐捷
+  model: RG-S6220-48XS4QXS-L
+  form: cassette_fixed
+  series: RG-S6220
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*10GE SFP+
+    count: 48
+    speed: 10GE
+    port_type: 光口
+    package: SFP+
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  - seq: 2
+    name: 4*40GE QSFP+
+    count: 4
+    speed: 40GE
+    port_type: 光口
+    package: QSFP+
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 40GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 3
+    fan_modules_default: 3
+  supports_modules:
+    power:
+    - M6220-AC460E-F
+    fan:
+    - M6220-FAN II-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_57857
+  source_tables:
+  - p4:t1
+- vendor: 锐捷
+  model: RG-S6231-48XS8CQ
+  form: cassette_fixed
+  series: RG-S6230
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*10GE SFP+
+    count: 48
+    speed: 10GE
+    port_type: 光口
+    package: SFP+
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  - seq: 2
+    name: 8*100GE QSFP28
+    count: 8
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - RG-PA550I-F
+    - RG-PA550I-R
+    - RG-PD800I-F
+    - RG-PHD550I-F
+    fan:
+    - M1EFAN III-F
+    - M1EFAN IV-R
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_89385
+  source_tables:
+  - p9:t1
+  - p13:t9
+  - p12:t7
+- vendor: 锐捷
+  model: RG-S6231-48XT8CQ
+  form: cassette_fixed
+  series: RG-S6230
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*10GE RJ45
+    count: 48
+    speed: 10GE
+    port_type: 电口
+    package: RJ45
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  - seq: 2
+    name: 8*100GE QSFP28
+    count: 8
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - RG-PA550I-F
+    - RG-PA550I-R
+    fan:
+    - M1EFAN III-F
+    - M1EFAN IV-R
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_89385
+  source_tables:
+  - p9:t1
+  - p21:t20
+  - p20:t19
+- vendor: 锐捷
+  model: RG-S6232-48XS8CQ
+  form: cassette_fixed
+  series: RG-S6230
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*10GE SFP+
+    count: 48
+    speed: 10GE
+    port_type: 光口
+    package: SFP+
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  - seq: 2
+    name: 8*100GE QSFP28
+    count: 8
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - RG-PA550I-F
+    - RG-PD800I-F
+    fan:
+    - M1EFAN III-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_89385
+  source_tables:
+  - p9:t1
+  - p27:t29
+  - p26:t28
+- vendor: 锐捷
+  model: RG-S6233-48XS8CQ
+  form: cassette_fixed
+  series: RG-S6230
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*10GE SFP+
+    count: 48
+    speed: 10GE
+    port_type: 光口
+    package: SFP+
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  - seq: 2
+    name: 8*100GE QSFP28
+    count: 8
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - PA550I-F
+    fan:
+    - M1EFAN III-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_89385
+  source_tables:
+  - p9:t1
+  - p33:t38
+  - p32:t36
+- vendor: 锐捷
+  model: RG-S6250-48XS8CQ
+  form: cassette_fixed
+  series: RG-S6250
+  category: 整机
+  u_height: 1.0
+  part_numbers: []
+  functional_ports:
+  - role: CONSOLE
+    name: Console
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  - role: MGMT
+    name: 管理口
+    count: 1
+    port_type: 电口
+    package: RJ45
+    no_port_number: true
+  groups:
+  - seq: 1
+    name: 48*10GE SFP+
+    count: 48
+    speed: 10GE
+    port_type: 光口
+    package: SFP+
+    start_no: 1
+    repeat: 1
+    speed_modes:
+    - 10GE
+    direction: business
+  - seq: 2
+    name: 8*100GE QSFP28
+    count: 8
+    speed: 100GE
+    port_type: 光口
+    package: QSFP28
+    start_no: 49
+    repeat: 1
+    speed_modes:
+    - 100GE
+    direction: business
+  slot_based: false
+  slot_capacity: 1
+  power:
+    slot_count: 2
+    power_modules_default: 2
+    redundancy: 1+1
+    module_type: 可插拔
+  fan:
+    type: 可插拔风扇
+    slot_count: 4
+    fan_modules_default: 4
+  supports_modules:
+    power:
+    - RG-PA550I-F
+    - RG-PD800I-F
+    - RG-PHD550I-F
+    fan:
+    - M1EFAN II-F
+  numbering_raw: 手册无独立接口编号方式章节；本候选按v3.6业务口径生成X/X/X编号，不将面板/命令行编号写入start_no
+  source_manual: Ruijie_92048
+  source_tables:
+  - p9:t1
+  - p14:t10
+  - p12:t8

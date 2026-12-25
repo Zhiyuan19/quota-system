@@ -15,6 +15,7 @@
         [--update-rules]
 """
 import argparse
+import copy
 import datetime
 import json
 import re
@@ -352,115 +353,775 @@ def _find_building_keyword(text: str) -> str:
     return ""
 
 
+# ── 表名别名：同一张业务表在不同厂家图纸里叫法不同（用正则可继续扩展）──
+# 旧装架图是「设备清单 / 耗材表 / 功耗表 / 布线表」四个短名；
+# 设计图纸会写成「设备清单（新增设备）」「本期耗材表-A3栋3F数据机房01（一分二）」
+# 「机架功耗表（A3栋3F数据机房01）」「业务布线表（…）」——包含匹配即可命中。
+SHEET_PATTERNS = {
+    "equipment": r"设备清单",
+    "material": r"耗材表",
+    "power": r"功耗表",
+    "rack_index": r"机架索引表",
+    # 布线表：业务布线表 / 带外布线表 / RASW到GPU布线表 / 布线清单 / 线缆表 / 布放表
+    "cabling": r"布线表|布线清单|布线明细|线缆表|线缆清单|布放表|布放清单|跳线表",
+}
+
+# 临时部署 / 预部署：sheet 名如「临时部署设备（A1栋4F综合机房12）」「DSW端口表-预部署（A1栋…）」
+_TEMP_SHEET_RE = re.compile(r"临时部署|预部署|过渡部署|临时安装|临时机房")
+
+# 软件 / 授权 / 运维服务类条目：不是硬件，不能套设备安装定额
+_NON_HARDWARE_RE = re.compile(r"软件|软集|授权|许可|License|运维运营|服务费|订阅|维保")
+
+_TEMP_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+
+
+def _temp_tokens(text) -> set[str]:
+    """名称里的英文缩写：'25GE接入交换机(25GE-ASW)' → {'ge','asw'}。"""
+    return {t.lower() for t in _TEMP_TOKEN_RE.findall(str(text or "")) if len(t) >= 2}
+
+
+def _guess_temp_type(name: str, pool: list[dict]) -> tuple[str, str]:
+    """临时清单条目 → (equipment_type, grade)。
+
+    清单里的名称多是缩写（DSW / ASW / OASW），与设备清单的写法（核心交换机(DSW) /
+    25GE接入交换机(25GE-ASW)）并不字面相等，所以优先按「英文缩写 token 交集」去
+    设备清单里找同款设备，直接沿用它的类型与等级 —— 大模型猜等级不可靠，
+    现场设备清单里的等级才是准的。都找不到再退回分类器。
+    """
+    pn = RackParser._plain_name(name)
+    toks = _temp_tokens(name)
+
+    def usable(eq):
+        return bool(eq.get("equipment_type"))
+
+    for eq in pool:                                   # ① 归一化后完全同名
+        if usable(eq) and RackParser._plain_name(eq.get("name", "")) == pn:
+            return eq["equipment_type"], eq.get("grade", "")
+    if toks:
+        for eq in pool:                               # ② 缩写 token 完全相同
+            if usable(eq) and _temp_tokens(eq.get("name", "")) == toks:
+                return eq["equipment_type"], eq.get("grade", "")
+        for eq in pool:                               # ③ token 有交集
+            if usable(eq) and _temp_tokens(eq.get("name", "")) & toks:
+                return eq["equipment_type"], eq.get("grade", "")
+    for eq in pool:                                   # ④ 中文包含
+        if not usable(eq):
+            continue
+        en = RackParser._plain_name(eq.get("name", ""))
+        if len(pn) >= 3 and len(en) >= 3 and (pn in en or en in pn):
+            return eq["equipment_type"], eq.get("grade", "")
+    r = initial_classify(name)                        # ⑤ 分类器
+    return r if r else ("", "")
+
+
+# ── 布线表 / ODF（接光分配架）──
+# ODF 在不同图纸里可能写在任意列：备注列（旧装架图写 “ODF”）、A/B 端机架编号列
+# （新图纸写 “ODF001”）、设备列（写 “光分配架”）。所以不做列定位，整行扫描。
+_ODF_RE = re.compile(r"ODF|光分配架|光纤分配架|光配架|光总配线架", re.I)
+# 备注里的作废标记：这些行即便画了也不计工程量
+_CAB_SKIP_RE = re.compile(
+    r"无需布放|不需布放|不布放|不再布放|取消布放|已取消|取消|作废|已放弃|放弃|"
+    r"不实施|不再实施|不敷设|不施工|暂不布放|暂缓|不做了|删除|已删")
+# 端别标记：自/至（或 A端/B端/起点/终点），用来把列切成两组
+_CAB_SIDE_MARKERS = {
+    "自": "self", "从": "self", "起点": "self", "起始": "self", "a端": "self",
+    "至": "peer", "到": "peer", "终点": "peer", "终止": "peer", "b端": "peer",
+}
+# 数量/规格列排除词，避免把「总长度」「数量(条)」的孪生列认错
+_CAB_QTY_EXCLUDE_RE = re.compile(r"长度|距离|单价|金额|比例|系数|百分比")
+
+# ── 耗材表的三类命名（同一批耗材可能同时存在总表与分机房表）──
+# 总表：本期耗材表总表（一分二除外） / 耗材汇总表 / 合计表 —— 是各分表的汇总
+# 分机房表：本期耗材表-A3栋3F数据机房02（一分二除外）
+# 一分二表：本期耗材表总表（一分二） / …机房01（一分二） —— ODF 一分二尾纤单独成表
+_MATERIAL_TOTAL_RE = re.compile(r"总表|汇总|合计表|总清单")
+# “一分二除外”表示这张表不含 ODF 一分二部分，不能被当成 ODF 表
+_MATERIAL_ODF_RE = re.compile(r"一分二(?!除外)|ODF|odf|分光")
+# 兜底别名：图纸里没有「耗材表」这个名字时才启用（主材表 / 材料清单 / 辅材表）
+_MATERIAL_ALIAS_RE = re.compile(r"主材表|辅材表|材料表|材料清单|材料汇总")
+# 汇总额列：与机房列是「汇总/明细」关系，拆行时必须跳过，否则重复计列
+_MATERIAL_SUMMARY_COL_RE = re.compile(
+    r"总数量|总数|总量|总和|合计|小计|总计|累计|汇总|正式(?:机房)?部分|已部署|已完工")
+# 「预部署部分 / 待部署 / 预留」：本列不含机房信息，需另行归属
+_MATERIAL_PENDING_COL_RE = re.compile(r"预部署|待部署|预留|未部署|暂缓|待定|其他|其它")
+# 明显不是数量列的表头（避免把「多10%」「总长度」当成数量）
+_MATERIAL_NON_QTY_RE = re.compile(
+    r"长度|单价|金额|单位|备注|规格|类型|序号|台班|系数|比例|百分比|多\d+%|损耗")
+
+_CN_FLOOR = {"一": "1", "二": "2", "三": "3", "四": "4", "五": "5",
+             "六": "6", "七": "7", "八": "8", "九": "9"}
+_CN_FLOOR_INV = {v: k for k, v in _CN_FLOOR.items()}
+_FLOOR_RE = re.compile(r"(\d)\s*(?:F|f|层|楼)")
+_CN_FLOOR_RE = re.compile(r"([一二三四五六七八九])\s*(?:层|楼)")
+_BUILDING_RE = re.compile(r"([A-Za-z]\d+)\s*栋")
+_ROOM_NO_RE = re.compile(r"机房\s*0*(\d+)")
+
+
+def _room_key(text) -> tuple[str, str, str] | None:
+    """把各种写法的机房名压成 (楼栋, 楼层, 机房号) 匹配键。
+
+    'A3栋3F数据机房01' 与 '知识城A3栋3楼综合机房01' → ('A3', '3', '01')
+    键只用于跨表对齐，不用于展示（展示名保留图纸原文）。
+    """
+    if text is None:
+        return None
+    t = str(text)
+    b = _BUILDING_RE.search(t)
+    f = _FLOOR_RE.search(t) or _CN_FLOOR_RE.search(t)
+    r = _ROOM_NO_RE.search(t)
+    if not (b and f and r):
+        return None
+    floor = f.group(1) if f.group(1).isdigit() else _CN_FLOOR.get(f.group(1), "")
+    if not floor:
+        return None
+    return (b.group(1).upper(), floor, r.group(1).zfill(2))
+
+
+def _material_room_col_key(text) -> tuple[str, str, str] | None:
+    """耗材表头里的机房列名 → (楼栋, 楼层, 机房号)，楼栋/楼层可缺。
+
+    总表按机房分列时，列名写法在各家院之间差别很大，这里逐级识别：
+      · 完整机房名   `A3栋3F数据机房01` / `知识城A3栋3楼综合机房01`   → _room_key
+      · 楼栋+纯号码  `A3栋301机房` / `A3-301`                       → ('A3','3','01')
+      · 纯号码       `301机房` / `机房301` / `3F-01机房`            → ('','3','01')
+      · 只有序号     `01机房` / `机房01`                            → ('','','01')
+    号码规则：3 位 = 楼层(1位)+机房号(2位)，2 位 = 只有机房号。
+    楼栋/楼层缺失的部分由调用方用图纸里的其他信息补齐。
+    """
+    if not text:
+        return None
+    t = re.sub(r"\s+", "", str(text))
+    # 只处理「带机房字样 / 带楼栋 / 纯机房号形态(301、3F-01、3-01)」的列名，
+    # 避免把「数量1」「多10%」这类列当成机房列
+    if not ("机房" in t or _BUILDING_RE.search(t)
+            or re.search(r"[A-Za-z]\d{1,2}[-_－]\d", t)
+            or re.fullmatch(r"\d{1,3}[Ff]?[-_－]?\d{1,3}", t)):
+        return None
+    k = _room_key(t)
+    if k:
+        return k
+
+    # 楼栋可带「栋」也可不带（A3栋301 / A3-301）；用前后断言避免把 SEG1 里的 G1 当楼栋
+    m = re.search(r"(?<![A-Za-z])([A-Za-z]\d{1,2})(?![A-Za-z0-9])\s*栋?", t)
+    building = m.group(1).upper() if m else ""
+    body = t.replace(m.group(0), "", 1) if m else t
+    digits = re.sub(r"[^\d]", "", body)
+    if not digits:
+        return None
+    if len(digits) >= 3:
+        # 301 / 3F01 / 301机房-SEG1 → 楼层 3、机房 01
+        return (building, digits[0], digits[1:3])
+    if "机房" in t:
+        return (building, "", digits.zfill(2))
+    return None
+
+
+def _norm_device(name) -> str:
+    """设备名归一：去空白/换行、统一全角括号，用于跨表匹配。
+
+    设备清单写 'GPU 服务器'，机架功耗表写 'GPU服务器-1' —— 归一后才能对上。
+    """
+    s = re.sub(r"\s+", "", str(name or ""))
+    return s.replace("（", "(").replace("）", ")").lower()
+
+
+def _device_tokens(name) -> list[str]:
+    """把设备名拆成可用于跨表匹配的功能词（含中文、长度≥4，长词优先）。
+
+    清单写「云服务器（ECS）\\nPF82P6M7B2.32」，功耗表写
+    「CpuShareCluster PF82P6M7B2.32\\n云服务器（ECS）-1」——型号顺序反了，
+    只有功能词能对上；型号码（纯字母数字）不参与，避免同型号多设备串机房。
+    """
+    parts = re.split(r"[\s\n（）()\[\]【】、，,·/]+", str(name or ""))
+    tokens = []
+    for p in parts:
+        p = p.strip("：:-—")
+        if len(p) >= 4 and re.search(r"[\u4e00-\u9fa5]", p):
+            tokens.append(p)
+    return sorted(set(tokens), key=len, reverse=True)
+
+
 class RackParser:
     """解析装架图 Excel 文件"""
 
-    def __init__(self, filepath: str):
+    def __init__(self, filepath: str, load_power: bool = True):
+        """load_power=False 时跳过功耗表解析 —— 只取耗材表时用，省掉几百行机架数据的开销。"""
         self.filepath = filepath
         self.xls = pd.ExcelFile(filepath)
         self._wb = None  # lazy load for hidden row detection
-        self._known_rooms: dict[str, str] = {}  # floor_kw → full_room_name
+        self._known_rooms: dict[str, str] = {}  # alias → 展示名（保留旧行为）
+        self._room_display: dict[tuple, str] = {}  # (楼栋,楼层,机房号) → 展示名
         self._device_room_map: dict[str, dict] = {}  # device_name → {room, status, rack}
+        # 设备名(归一) → {机房键: 台数}：同一型号在多个机房时按此分摊
+        self._device_rooms: dict[str, dict[tuple, float]] = {}
+        self._power_parsed: list[str] = []
+        self._df_cache: dict[str, "pd.DataFrame"] = {}
+        self._hidden_rows_cache: dict[str, set[int]] = {}
+        self._sheet_xml: dict[str, str] | None = None
+        self._material_cache: dict[str, list[dict]] = {}  # 耗材表 sheet → 解析结果
+        # 耗材表里「有类型但数量列为空」的行数：图纸总表常把标签/扎带只填在某个机房列，
+        # 这些行会被跳过，必须在候选清单里如实报出来，否则用户以为总表最全。
+        self._material_skipped: dict[str, int] = {}
+        # 布线表 / ODF：机架→机房索引（判断 ODF 光纤对端是否在本图纸内）与解析缓存
+        self._rack_room_index: dict[str, set[str]] | None = None
+        self._content_rooms_scanned = False
+        self._cab_cache: list[dict] | None = None
+        self._odf_cache: dict | None = None
+        # 临时部署（预部署）机房：sheet 名带「临时部署/预部署」的，括号里的机房就是临时机房。
+        # 这类设备的正式机房要用正式机房的功耗表/网管记录，不能被临时机房抢走。
+        self._temp_rooms: dict[tuple, str] | None = None
+        self._temp_deploy: list[dict] | None = None
+        self._temp_unmatched: list[dict] = []   # 临时清单里对不上设备清单的条目
         self._discover_rooms()
-        self._parse_power_table()
+        if load_power:
+            self._parse_power_table()
 
     def _get_hidden_rows(self, sheet_name: str) -> set[int]:
-        """返回 sheet 中被隐藏/折叠的行号集合（0-based）"""
-        if self._wb is None:
-            from openpyxl import load_workbook
-            self._wb = load_workbook(self.filepath, read_only=False, data_only=True)
-        ws = self._wb[sheet_name]
-        hidden = set()
-        for row_num, dim in ws.row_dimensions.items():
-            if dim.hidden:
-                hidden.add(row_num - 1)  # openpyxl 1-based → 0-based
+        """返回 sheet 中被隐藏/折叠的行号集合（0-based）。
+
+        优先直接读 sheet XML（19MB 的设计图纸整本 load_workbook 要十几秒，
+        而这里只需要几百个 hidden 属性）；解析失败再退回 openpyxl。
+        """
+        if sheet_name in self._hidden_rows_cache:
+            return self._hidden_rows_cache[sheet_name]
+
+        hidden = self._hidden_rows_from_xml(sheet_name)
+        if hidden is None:
+            if self._wb is None:
+                from openpyxl import load_workbook
+                self._wb = load_workbook(self.filepath, read_only=False, data_only=True)
+            ws = self._wb[sheet_name]
+            hidden = {row_num - 1 for row_num, dim in ws.row_dimensions.items() if dim.hidden}
+
+        self._hidden_rows_cache[sheet_name] = hidden
         return hidden
 
-    def _discover_rooms(self):
-        """从耗材表区域标题自动发现所有机房名称"""
-        if "耗材表" not in self.xls.sheet_names:
-            return
-        df = pd.read_excel(self.filepath, sheet_name="耗材表", header=None)
-        for _, row in df.iterrows():
-            col0 = str(row.iloc[0]) if pd.notna(row.iloc[0]) else ""
-            if "耗材表" in col0:
-                room = _extract_room_name(col0)
+    def _hidden_rows_from_xml(self, sheet_name: str) -> set[int] | None:
+        """从 xlsx 内部 XML 读隐藏行；出任何问题返回 None 交给 openpyxl 兜底。"""
+        import zipfile
+        from xml.etree import ElementTree as ET
+
+        ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+        rel_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+        try:
+            with zipfile.ZipFile(self.filepath) as z:
+                if self._sheet_xml is None:
+                    wb = ET.fromstring(z.read("xl/workbook.xml"))
+                    rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+                    targets = {}
+                    for rel in rels:
+                        t = rel.get("Target") or ""
+                        t = t.lstrip("/")
+                        if not t.startswith("xl/"):
+                            t = "xl/" + t
+                        targets[rel.get("Id")] = t
+                    self._sheet_xml = {}
+                    for sh in wb.iter(f"{ns}sheet"):
+                        path = targets.get(sh.get(f"{rel_ns}id"))
+                        if path:
+                            self._sheet_xml[sh.get("name")] = path
+                path = self._sheet_xml.get(sheet_name)
+                if not path or path not in z.namelist():
+                    return None
+                root = ET.fromstring(z.read(path))
+        except Exception:
+            return None
+
+        hidden: set[int] = set()
+        for row in root.iter(f"{ns}row"):
+            if str(row.get("hidden", "")).lower() in ("1", "true"):
+                r = row.get("r")
+                if r and str(r).isdigit():
+                    hidden.add(int(r) - 1)
+        return hidden
+
+    # ── sheet 定位：按别名正则，不依赖固定表名 ─────────────────
+    def _find_sheets(self, kind: str) -> list[str]:
+        """按别名找 sheet：与别名完全同名的最优先，其余按包含匹配（短名在前）。"""
+        pat = SHEET_PATTERNS[kind]
+        exact, partial = [], []
+        for sn in self.xls.sheet_names:
+            if sn == pat:
+                exact.append(sn)
+            elif re.search(pat, sn):
+                partial.append(sn)
+        found = exact + sorted(partial, key=len)
+        if found or kind != "material":
+            return found
+        # 图纸里没有「耗材表」这个名字时再放宽（「主材表」「材料清单」…），
+        # 放在兜底位置，避免在有正经耗材表的图纸上多认一堆无关材料表
+        for sn in self.xls.sheet_names:
+            if re.search(_MATERIAL_ALIAS_RE, sn):
+                partial.append(sn)
+        return sorted(partial, key=len)
+
+    def _find_sheet(self, kind: str) -> str | None:
+        found = self._find_sheets(kind)
+        return found[0] if found else None
+
+    def _read_sheet(self, sheet_name: str):
+        """带缓存的 sheet 读取：同一张表在 discovery / parse 阶段只读一次。
+
+        同时走 services/sheet_cache 的全局缓存 —— 上传后的并行解析里，
+        机房推断 / 接口板统计 / ODF 识别会共用同一次「读全部 sheet」，
+        避免每个步骤各自把 115 张表重读一遍（每遍 20 s+）。
+        """
+        df = self._df_cache.get(sheet_name)
+        if df is None:
+            try:
+                from app.services.sheet_cache import load_sheets
+                df = load_sheets(self.filepath).get(sheet_name)
+            except Exception:
+                df = None
+            if df is None:
+                df = pd.read_excel(self.filepath, sheet_name=sheet_name, header=None)
+            self._df_cache[sheet_name] = df
+        return df
+
+    @staticmethod
+    def _clean_room_text(text) -> str:
+        """机房名去尾巴：表名后缀、括号备注都不属于机房名。
+
+        「粤港澳…A2栋二层综合机房02本期布线表」→「…A2栋二层综合机房02」；
+        「A3栋3F数据机房01（一分二）」→「A3栋3F数据机房01」。
+        表名不写死成「耗材表」—— 布线表/机架表/功耗表后面都可能带同样的尾巴。
+        """
+        s = str(text or "").strip()
+        s = re.sub(r"[（(][^）)]{0,20}[）)]\s*$", "", s)
+        s = re.sub(
+            r"(本期)?(业务|带外|主干|接入|管理)?"
+            r"(耗材|布线|线缆|布放|跳线|材料|主材|设备|机架|功耗|用电)(清单|明细|表|统计|汇总).*$",
+            "", s)
+        # 机房名的本体到「机房NN」为止，后面的都是表名/分区说明
+        # （「…3F数据机房01本期RASW-GPU（SEG2）」→「…3F数据机房01」）
+        m = re.search(r"机房\s*\d+", s)
+        if m:
+            s = s[:m.end()]
+        s = re.sub(r"[\s　]+", "", s)
+        return s
+
+    @staticmethod
+    def _detect_room_text(value) -> str:
+        """判断一个单元格是否"像机房名"：严格键优先，其次退回旧的宽松规则。"""
+        if value is None:
+            return ""
+        try:
+            if not pd.notna(value):
+                return ""
+        except (TypeError, ValueError):
+            pass
+        t = str(value).strip()
+        if not t:
+            return ""
+        if _room_key(t):
+            return t
+        # 旧模板的机房标题可能不带机房号（"…A2栋四层综合"），沿用原判定。
+        # 长度上限是关键：机架功耗表里"机房用电类型：2路UPS…"这类长单元格不是机房名。
+        if len(t) <= 40 and ("机房" in t or ("层" in t and "栋" in t)):
+            return t
+        return ""
+
+    def _room_header_from_row(self, row) -> str:
+        """整行判断是否为机房标题行：严格机房名优先，只有标题行才退回宽松匹配。"""
+        cells = [str(v).strip() for v in row if pd.notna(v) and str(v).strip()]
+        if not cells:
+            return ""
+        for t in cells:
+            if _room_key(t):
+                return self._register_room(t)
+        # 旧模板的分区标题「…A2栋布线间耗材表」：机房名可能不含"机房"字样
+        for t in cells:
+            if "耗材表" in t:
+                room = self._register_room(_extract_room_name(t), allow_any=True)
                 if room:
-                    kw = _find_floor_keyword(col0)
-                    if kw:
-                        self._known_rooms[kw] = room
-                    # 也存一份完整的房间名→自身
-                    self._known_rooms[room] = room
+                    return room
+        if len(cells) <= 2:
+            for t in cells:
+                if len(t) <= 40 and ("机房" in t or ("层" in t and "栋" in t)):
+                    return self._register_room(t)
+        return ""
+
+    def _register_room(self, text, allow_any: bool = False) -> str:
+        """登记机房，返回展示名；同一机房的多种写法（3F/3楼/三层）归到同一个键。
+
+        allow_any=True 用于「…A2栋布线间耗材表」这类不带"机房"字样的旧分区标题。
+        """
+        raw = self._detect_room_text(text)
+        if not raw and allow_any:
+            raw = self._clean_room_text(text)
+        if not raw:
+            return ""
+        key = _room_key(raw) or ("raw", self._clean_room_text(raw))
+        new_disp = self._clean_room_text(raw) or raw
+        old = self._room_display.get(key)
+        # 同一机房先被短写法（数据格里的「A2栋二层综合机房02」）登记、
+        # 之后才出现带数据中心前缀的完整写法时，换成信息更全的那个，展示才不残缺
+        if not old:
+            self._room_display[key] = new_disp
+        elif (len(new_disp) > len(old)
+              and _norm_device(old) and _norm_device(old) in _norm_device(new_disp)):
+            self._room_display[key] = new_disp
+        display = self._room_display[key]
+        # 兼容旧别名查询（楼层关键词 / 全名）
+        for alias in (display, raw, _find_floor_keyword(raw)):
+            if alias:
+                self._known_rooms.setdefault(alias, display)
+        return display
+
+    @staticmethod
+    def _room_text_from(text) -> str:
+        """从任意文本里抠出机房名本体：'本期耗材表-A3栋3F数据机房01（一分二）' → 'A3栋3F数据机房01'。"""
+        m = re.search(r"[A-Za-z]\d+栋[^（()）,，。;；]*?机房\s*\d+", str(text or ""))
+        return m.group(0) if m else ""
+
+    def _room_from_sheet(self, sheet_name: str, df=None) -> str:
+        """取一张表所属机房：sheet 名括号 > sheet 名里的机房串 > 标题行。"""
+        m = re.search(r"[（(]([^）)]{2,40})[）)]", sheet_name)
+        if m and _room_key(m.group(1)):
+            return self._register_room(m.group(1))
+        snippet = self._room_text_from(sheet_name)
+        if snippet:
+            return self._register_room(snippet)
+        if df is not None:
+            for i in range(min(6, len(df))):
+                for v in df.iloc[i]:
+                    room = self._register_room(v)
+                    if room:
+                        return room
+        return ""
+
+    def _discover_rooms(self):
+        """扫描所有带机房信息的 sheet（耗材表/功耗表/索引表/布线表）自动发现机房。
+
+        旧装架图只有一张「耗材表」，机房名写在表内标题行 —— 行为与原先一致；
+        设计图纸把机房写进 sheet 名后缀（"…-A3栋3F数据机房01（一分二）"）与标题行，
+        同样能发现，不必再猜楼层关键词。
+        """
+        for kind in ("material", "power", "rack_index", "cabling"):
+            for sn in self._find_sheets(kind):
+                m = re.search(r"[（(]([^）)]{2,40})[）)]", sn)
+                if m and _room_key(m.group(1)):
+                    self._register_room(m.group(1))
+                    continue
+                snippet = self._room_text_from(sn)
+                if snippet:
+                    self._register_room(snippet)
+
+    def _discover_rooms_from_content(self) -> None:
+        """从表正文补机房：布线表/索引表把机房名与机架号写在同一格里。
+
+        形如 `A2栋二层综合机房02\\n01-08` —— sheet 名（「布线表」）不含机房信息，
+        只按 sheet 名/标题发现会得到一个空机房表，此时 `_rooms_in_text` 永远匹配不上，
+        对端机房全部识别失败（ODF 对测会从「跨机房」误退回「出局」）。
+        与 load_power 无关地扫一遍正文，保证只跑 ODF 时也有完整机房清单。
+
+        懒执行：只有真正要做机房归属判定（ODF / 机架索引）时才扫，
+        只解析耗材表时不必为它多读一遍大表。
+        """
+        if self._content_rooms_scanned:
+            return
+        self._content_rooms_scanned = True
+        for kind in ("cabling", "rack_index"):
+            for sn in self._find_sheets(kind):
+                try:
+                    df = self._read_sheet(sn)
+                except Exception:
+                    continue
+                for row in df.itertuples(index=False, name=None):
+                    for v in row:
+                        if not isinstance(v, str) or "机房" not in v or len(v) > 120:
+                            continue
+                        # 一格常写成「机房名\\n机架号」，必须先按行拆再判定，
+                        # 否则会把换行后的机架号拼进展示名
+                        for part in re.split(r"[\n\r]+", v):
+                            if len(part) <= 60 and _room_key(part):
+                                self._register_room(part)
+
+    # ── 功耗表：设备 → 各机房台数 ─────────────────────────────
+    @staticmethod
+    def _detect_power_header(df) -> tuple[int | None, dict]:
+        """按表头文字定位 机架号 / 设备 / 数量 三列。"""
+        for i in range(min(10, len(df))):
+            cells = [re.sub(r"\s|\n", "", str(v)) if pd.notna(v) else "" for v in df.iloc[i]]
+            rack = next((j for j, c in enumerate(cells)
+                         if c in ("机柜编号", "机架号", "机架编号")), None)
+            dev = next((j for j, c in enumerate(cells)
+                        if c in ("设备", "设备名称", "上架设备名称") or "上架设备" in c), None)
+            qty = next((j for j, c in enumerate(cells) if c == "数量"), None)
+            if rack is not None and dev is not None:
+                return i, {"rack": rack, "device": dev, "qty": qty}
+        return None, {}
 
     def _parse_power_table(self):
-        """解析功耗表，建立 设备名称→(机房, 状态) 映射"""
-        if "功耗表" not in self.xls.sheet_names:
+        """解析功耗表 / 机架功耗表，建立 设备 → {机房键: 台数} 分布。
+
+        同时兼容两种版式：
+          · 旧模板：一张「功耗表」里按机房分段（机房名在某个单元格里）；
+          · 设计图纸：每个机房一张「机架功耗表（机房）」，机房名在 sheet 名/标题行。
+        """
+        for sn in self._find_sheets("power"):
+            try:
+                df = self._read_sheet(sn)
+            except Exception:
+                continue
+            if self._parse_one_power_sheet(sn, df):
+                self._power_parsed.append(sn)
+        if not self._power_parsed:
+            print("  [功耗表] 未找到可解析的机房位置表")
             return
-        df = pd.read_excel(self.filepath, sheet_name="功耗表", header=None)
-        current_room = ""
-        in_data = False
+        total = sum(sum(v.values()) for v in self._device_rooms.values())
+        print(f"  [功耗表] {len(self._power_parsed)} 张表 / {len(self._device_rooms)} 种设备 / "
+              f"{total:.0f} 台次定位到机房")
 
-        for _, row in df.iterrows():
-            col0 = str(row.iloc[0]) if pd.notna(row.iloc[0]) else ""
-            col1 = str(row.iloc[1]) if len(row) > 1 and pd.notna(row.iloc[1]) else ""
+    def _parse_one_power_sheet(self, sn: str, df) -> bool:
+        header_idx, cols = self._detect_power_header(df)
+        if header_idx is None:
+            return False
+        current_room = self._room_from_sheet(sn, df)
+        dev_i, rack_i, qty_i = cols["device"], cols["rack"], cols.get("qty")
+        last_rack, parsed = "", 0
 
-            # 机房标题行
-            if ("机房" in col0 or ("层" in col0 and "栋" in col0)) and len(col0) > 5:
-                current_room = col0.strip()
+        for idx in range(header_idx + 1, len(df)):
+            row = df.iloc[idx]
+
+            def cell(j):
+                if j is None or j >= len(row) or not pd.notna(row.iloc[j]):
+                    return None
+                return row.iloc[j]
+
+            dev = str(cell(dev_i) or "").strip()
+            if not dev or dev in ("设备", "设备名称", "上架设备名称", "厂家型号"):
+                # 设备列为空 → 可能是机房分段标题（旧模板一张表里有多段机房）
+                room = self._room_header_from_row(row)
+                if room:
+                    current_room = room
+                continue
+            rack = str(cell(rack_i) or "").strip()
+            if rack:
+                last_rack = rack
+            q = self._parse_qty(cell(qty_i)) if qty_i is not None else 0
+            if q <= 0:
+                q = 1  # 一行 = 一台（图纸逐台列出时数量列为空）
+            key = _room_key(current_room) or (("raw", self._clean_room_text(current_room))
+                                             if current_room else None)
+            if not key:
                 continue
 
-            # 列头行 → 开始数据区
-            if "机柜编号" in col0:
-                in_data = True
-                continue
+            norm = _norm_device(dev)
+            per_room = self._device_rooms.setdefault(norm, {})
+            per_room[key] = per_room.get(key, 0) + q
+            self._device_room_map.setdefault(dev, {
+                "room": current_room, "status": "", "rack": last_rack or rack,
+            })
+            parsed += 1
+        return parsed > 0
 
-            if not in_data or not col1:
-                continue
-            if col1 in ("设备", "厂家型号", "数量", "单位", ""):
-                continue
-
-            # 备注列：检查最后几列中的状态关键词
-            status = ""
-            for ci in range(max(10, len(row) - 5), len(row)):
-                v = str(row.iloc[ci]) if pd.notna(row.iloc[ci]) else ""
-                for s in ["新增设备", "原有设备", "搬迁设备", "相关设备"]:
-                    if s in v:
-                        status = s
-                        break
-
-            self._device_room_map[col1.strip()] = {
-                "room": current_room,
-                "status": status,
-                "rack": col0.strip() if col0.strip() else "",
-            }
+    def _room_distribution(self, device_name: str) -> dict[str, float]:
+        """设备 → {机房展示名: 台数}。跨表名差异用归一 + 去序号 + 前缀匹配消化。"""
+        if not device_name:
+            return {}
+        key = _norm_device(device_name)
+        buckets = self._device_rooms.get(key)
+        if buckets is None:
+            base = re.sub(r"[-–—/\\]?\d+$", "", key)
+            if base and base != key:
+                buckets = self._device_rooms.get(base)
+        if buckets is None:
+            # 前缀/子串兜底：清单写「GPU 服务器」，功耗表逐台写「GPU服务器-1…479」
+            # 必须把命中的每一台都累加，否则只会拿到第一台所在的机房。
+            probe = re.sub(r"[-–—/\\]?\d+$", "", key)
+            if len(probe) >= 4:
+                acc: dict[tuple, float] = {}
+                for k, v in self._device_rooms.items():
+                    if k.startswith(probe) or probe in k:
+                        for rk, q in v.items():
+                            acc[rk] = acc.get(rk, 0) + q
+                if acc:
+                    buckets = acc
+        if buckets is None:
+            # 按功能词兜底：清单「云服务器（ECS）」→ 功耗表「…云服务器（ECS）-1」
+            for tok in _device_tokens(device_name):
+                probe2 = _norm_device(tok)
+                acc: dict[tuple, float] = {}
+                for k, v in self._device_rooms.items():
+                    if probe2 in k:
+                        for rk, q in v.items():
+                            acc[rk] = acc.get(rk, 0) + q
+                if acc:
+                    buckets = acc
+                    break
+        if not buckets:
+            return {}
+        out = {}
+        for room_key, qty in buckets.items():
+            out[self._room_display.get(room_key, str(room_key))] = qty
+        return out
 
     def _lookup_device_room(self, device_name: str) -> str:
-        """从功耗表查询设备所在机房"""
+        """从功耗表查询设备所在机房（多机房时取台数最多的那个）
+
+        临时部署（预部署）机房要排除：设备只是先临时装在 A1、最终装在 A3 时，
+        正式机房才是算预算的机房，临时那段单独按「临时安装 + 拆除」处理。
+        """
+        dist = self._room_distribution(device_name)
+        if dist:
+            temp = self._detect_temp_rooms()
+            if temp:
+                formal = {r: q for r, q in dist.items() if _room_key(r) not in temp}
+                if formal:
+                    dist = formal
+            return max(dist.items(), key=lambda kv: kv[1])[0]
+
         if not device_name:
             return ""
-
-        # 1. 精确匹配
+        # 兜底：原始名匹配（保持旧版宽松行为）
         if device_name in self._device_room_map:
             return self._device_room_map[device_name]["room"]
-
-        # 2. 子串匹配：设备名出现在功耗表条目中
-        for name, info in self._device_room_map.items():
-            if device_name in name:
-                return info["room"]
-
-        # 3. 设备名含功耗表中的条目
-        for name, info in self._device_room_map.items():
-            if name in device_name:
-                return info["room"]
-
-        # 4. 去掉末尾序号再试（-1, -2 等）
         base = re.sub(r'[-–—/\\][\d]+.*$', '', device_name).strip()
         if base != device_name:
             for name, info in self._device_room_map.items():
                 if base in name or name in base:
                     return info["room"]
-
         return ""
+
+    def _detect_temp_rooms(self) -> dict:
+        """临时部署机房：sheet 名带「临时部署/预部署」的，括号里的机房 → {(楼栋,楼层,机房号): 展示名}"""
+        if self._temp_rooms is not None:
+            return self._temp_rooms
+        out: dict = {}
+        for sn in self.xls.sheet_names:
+            if not _TEMP_SHEET_RE.search(sn):
+                continue
+            m = re.search(r"[（(]([^）)]{2,40})[）)]", sn)
+            room = m.group(1) if m else self._room_text_from(sn)
+            k = _room_key(room) if room else None
+            if k:
+                out[k] = room
+        self._temp_rooms = out
+        return out
+
+    def get_temp_deployment(self) -> list[dict]:
+        """临时部署设备清单（sheet「临时部署设备（…）」「预部署设备清单」）。
+
+        返回 [{name, model, unit, quantity, remark, category, room, sheet}]。
+        这张表是「先临时装在哪、装多少台」，不代表最终安装机房。
+        """
+        if self._temp_deploy is not None:
+            return self._temp_deploy
+        out: list[dict] = []
+        for sn in self.xls.sheet_names:
+            if not re.search(r"临时部署|预部署设备|过渡部署", sn):
+                continue
+            room = self._room_from_sheet(sn)
+            try:
+                df = self._read_sheet(sn)
+            except Exception:
+                continue
+            if df is None or df.empty:
+                continue
+            header_idx, cols = None, {}
+            for i in range(min(15, len(df))):
+                cells = [str(v).strip() for v in df.iloc[i]]
+                joined = " ".join(cells)
+                if not (re.search(r"设备类型|设备名称", joined) and "数量" in joined):
+                    continue
+                header_idx = i
+                for j, c in enumerate(cells):
+                    if re.search(r"数量", c):
+                        cols.setdefault("qty", j)
+                    elif re.search(r"单位", c):
+                        cols.setdefault("unit", j)
+                    elif re.search(r"备注", c):
+                        cols.setdefault("remark", j)
+                    elif re.search(r"设备类型|设备名称", c):
+                        cols.setdefault("name", j)
+                    elif re.search(r"类别", c):
+                        cols.setdefault("category", j)
+                    elif re.search(r"厂家型号|型号", c):
+                        cols.setdefault("model", j)
+                break
+            if header_idx is None:
+                continue
+
+            def cell(row, role):
+                j = cols.get(role)
+                if j is None or j >= len(row) or not pd.notna(row.iloc[j]):
+                    return ""
+                return str(row.iloc[j]).strip()
+
+            for i in range(header_idx + 1, len(df)):
+                row = df.iloc[i]
+                name = cell(row, "name")
+                qty = self._parse_qty(cell(row, "qty")) if hasattr(self, "_parse_qty") else 0
+                if not name or not qty:
+                    continue
+                out.append({
+                    "name": name, "model": cell(row, "model"),
+                    "unit": cell(row, "unit") or "台", "quantity": qty,
+                    "remark": cell(row, "remark"), "category": cell(row, "category"),
+                    "room": room, "sheet": sn,
+                })
+        self._temp_deploy = out
+        return out
+
+    @staticmethod
+    def _model_tokens(text: str) -> set:
+        """型号关键词：'H3C R4930 G7' → {'r4930'}；用于临时清单与设备清单对上号。"""
+        return {m.lower() for m in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-_./]{3,}", str(text or ""))
+                if re.search(r"\d", m)}
+
+    @staticmethod
+    def _plain_name(text: str) -> str:
+        """设备名归一：去空白/括号/型号后缀，只留可比的部分。
+
+        不能拿「厂家型号」去匹配：设备清单里的「阿里已适配厂家品牌型号」是替代型号，
+        GPU/存储/ECS 全都写着 R4930 G7，按型号匹配会把三类设备混成一批。
+        """
+        t = re.sub(r"[\s（）()【】\[\]\-—_/]+", "", str(text or "")).lower()
+        return re.sub(r"\d+(?=[a-z一-龥]*$)", "", t)
+
+    def _match_temp_item(self, eq: dict, temp: list[dict]) -> dict | None:
+        """设备 → 临时部署清单条目：**只按设备名**（先全等后包含）。
+
+        匹配不到的条目不算「已识别」，由上层列给用户确认 —— 宁可问，不要猜。
+        """
+        name = self._plain_name(eq.get("name", ""))
+        if not name:
+            return None
+        for t in temp:
+            if self._plain_name(t.get("name", "")) == name:
+                return t
+        for t in temp:
+            tn = self._plain_name(t.get("name", ""))
+            if len(tn) >= 4 and (tn in name or name in tn):
+                return t
+        return None
+
+    def _annotate_temp_deployment(self, equipments: list[dict]) -> None:
+        """给设备打上部署阶段：formal / temporary（含临时机房、临时数量）。
+
+        同时对不上的临时清单条目单独记下来（`_temp_unmatched`）—— 这些多半是
+        「本次只做临时部署、正式清单里没有的机种」，必须让用户确认怎么计，
+        不能默认忽略。
+        """
+        temp = self.get_temp_deployment()
+        matched: set[int] = set()
+        for eq in equipments:
+            hit = self._match_temp_item(eq, temp) if temp else None
+            if not hit:
+                eq.setdefault("deploy_phase", "formal")
+                continue
+            matched.add(id(hit))
+            eq["deploy_phase"] = "temporary"
+            eq["room_temp"] = hit["room"]
+            eq["temp_quantity"] = hit["quantity"]
+            if hit.get("remark"):
+                eq["temp_remark"] = hit["remark"]
+        self._temp_unmatched = [t for t in temp if id(t) not in matched]
+
+    def get_temp_unmatched(self) -> list[dict]:
+        """临时部署清单里，设备清单中没有对应条目的项。"""
+        return list(self._temp_unmatched)
 
     @staticmethod
     def _floors_match(a: str, b: str) -> bool:
@@ -483,6 +1144,10 @@ class RackParser:
         # 1. 完全匹配
         if hint in self._known_rooms:
             return self._known_rooms[hint]
+        # 1.5 机房键匹配：'A3栋3楼综合机房01' ↔ 'A3栋3F数据机房01'
+        key = _room_key(hint)
+        if key and key in self._room_display:
+            return self._room_display[key]
         # 2. 已知房间关键词出现在hint中（如 "二层" in "二楼交换机"）
         for kw, room in self._known_rooms.items():
             if kw and len(kw) > 1 and kw in hint:
@@ -527,18 +1192,29 @@ class RackParser:
         return fallback
 
     def get_equipment(self) -> list[dict]:
-        """解析设备清单"""
-        if "设备清单" not in self.xls.sheet_names:
-            print("  [警告] 未找到 '设备清单' sheet")
+        """解析设备清单。
+
+        表头驱动：按列名（序号/设备名称/数量/单位/厂家·供应商/型号·规格型号）定位，
+        不再假定 C 列是单位、D 列是数量 —— 不同厂家图纸的列顺序不同。
+        """
+        sheet = self._find_sheet("equipment")
+        if not sheet:
+            print("  [警告] 未找到设备清单 sheet（设备清单 / 设备清单-1 / 设备清单（新增设备）…）")
             return []
 
-        df = pd.read_excel(self.filepath, sheet_name="设备清单", header=None)
-        hidden_rows = self._get_hidden_rows("设备清单")
+        df = self._read_sheet(sheet)
+        hidden_rows = self._get_hidden_rows(sheet)
+        header_idx, cols = self._detect_equipment_layout(df)
+        if header_idx is None:
+            print(f"  [警告] 「{sheet}」未找到含「设备名称」的表头行，退回旧列位假定")
+            header_idx, cols = -1, {"no": 0, "name": 1, "unit": 2, "qty": 3,
+                                    "vendor": 4, "model": 5}
+
         equipments = []
         current_category = ""
 
         for idx, row in df.iterrows():
-            if idx in hidden_rows:
+            if idx <= header_idx or idx in hidden_rows:
                 continue
             vals = [str(v).strip() for v in row if pd.notna(v)]
             row_text = " ".join(vals)
@@ -551,103 +1227,913 @@ class RackParser:
                 current_category = cat_match.group(2).strip()
                 continue
 
-            col0 = str(row.iloc[0]) if pd.notna(row.iloc[0]) else ""
-            col1 = str(row.iloc[1]) if len(row) > 1 and pd.notna(row.iloc[1]) else ""
-            col2 = str(row.iloc[2]) if len(row) > 2 and pd.notna(row.iloc[2]) else ""
-            col3 = str(row.iloc[3]) if len(row) > 3 and pd.notna(row.iloc[3]) else ""
-            col4 = str(row.iloc[4]).strip() if len(row) > 4 and pd.notna(row.iloc[4]) else ""
-            col5 = str(row.iloc[5]).strip() if len(row) > 5 and pd.notna(row.iloc[5]) else ""
+            def cell(role):
+                j = cols.get(role)
+                if j is None or j >= len(row) or not pd.notna(row.iloc[j]):
+                    return ""
+                return str(row.iloc[j]).strip()
 
-            if re.match(r"^\d+$", col0):
-                # 检查备注列（col6+）是否含机房信息
-                remarks = ""
-                for ci in range(6, min(len(row), 10)):
+            if not re.match(r"^\d+$", cell("no")):
+                continue
+
+            name = cell("name")
+            if not name:
+                continue
+
+            # 备注列：显式「备注」列优先，否则沿用旧的「型号右侧若干列」
+            remarks = ""
+            if "remark" in cols:
+                remarks = cell("remark")
+            else:
+                start = (cols.get("model", 5) or 5) + 1
+                for ci in range(start, min(len(row), start + 4)):
                     if pd.notna(row.iloc[ci]):
                         remarks += str(row.iloc[ci])
-                room = self._infer_room(remarks, device_name=col1) if remarks.strip() else ""
 
-                # spec = 厂家 + 型号（简洁展示），raw_spec = 完整行用于工具匹配
-                spec = f"{col4} {col5}".strip() if col4 or col5 else row_text
+            unit = cell("unit") or "台"
+            qty = self._parse_qty(cell("qty"))
 
-                equipments.append({
-                    "name": col1,
-                    "spec": spec,
-                    "raw_spec": row_text,
-                    "category": current_category,
-                    "unit": col2,
-                    "quantity": self._parse_qty(col3),
-                    "room": room,
-                })
+            # spec = 厂家/供应商 + 型号（简洁展示），raw_spec = 完整行用于工具匹配
+            vendor, model = cell("vendor"), cell("model")
+            spec = f"{vendor} {model}".strip() if (vendor or model) else row_text
 
-        print(f"  [设备清单] {len(equipments)} 项")
-        return equipments
+            room = self._infer_room(
+                remarks, device_name=name,
+                fallback=("通用" if remarks.strip() else ""),
+            )
 
-    def get_materials(self) -> list[dict]:
-        """解析耗材表所有区域，每条耗材带room字段"""
-        if "耗材表" not in self.xls.sheet_names:
-            print("  [警告] 未找到 '耗材表' sheet")
-            return []
-
-        df = pd.read_excel(self.filepath, sheet_name="耗材表", header=None)
-        hidden_rows = self._get_hidden_rows("耗材表")
-        materials = []
-        in_header = True
-        current_room = ""
-
-        for idx, row in df.iterrows():
-            if idx in hidden_rows:
-                continue
-            col0 = str(row.iloc[0]) if pd.notna(row.iloc[0]) else ""
-            col1 = str(row.iloc[1]) if len(row) > 1 and pd.notna(row.iloc[1]) else ""
-            col2 = str(row.iloc[2]) if len(row) > 2 and pd.notna(row.iloc[2]) else ""
-            col3 = str(row.iloc[3]) if len(row) > 3 and pd.notna(row.iloc[3]) else ""
-
-            # 空行跳过
-            if not col0.strip():
-                continue
-
-            # 区域标题行（如"xxx耗材表"）→ 记录机房名
-            if "耗材表" in col0:
-                current_room = _extract_room_name(col0)
-                in_header = True
-                continue
-
-            # 表头行 → 结束表头状态
-            if "序号" in col0 and "类型" in col1:
-                in_header = False
-                continue
-
-            if in_header:
-                continue
-
-            # 跳过小计行（序号=0）
-            if col0 == "0" or not re.match(r"^\d+$", col0):
-                continue
-
-            qty = 0
-            for ci in range(4, min(len(row), 6)):
-                v = row.iloc[ci]
-                if pd.notna(v):
-                    try:
-                        qty = float(v)
-                        if qty > 0:
-                            break
-                    except (ValueError, TypeError):
-                        pass
-
-            if qty <= 0:
-                continue
-
-            materials.append({
-                "type": col1.strip(),
-                "spec": col2.strip(),
-                "unit": col3.strip(),
+            equipments.append({
+                "name": name,
+                "spec": spec,
+                "raw_spec": row_text,
+                "category": current_category,
+                "unit": unit,
                 "quantity": qty,
-                "room": current_room,
+                "room": room,
             })
 
-        print(f"  [耗材表] {len(materials)} 项")
+        equipments = self._split_equipment_by_room(equipments)
+        # 软件/授权/服务：不认设备类型、不计工程量（设备费仍在表四列）
+        self._mark_non_hardware(equipments)
+        # 打部署阶段标记：临时部署（预部署）设备 → deploy_phase=temporary + room_temp
+        self._annotate_temp_deployment(equipments)
+        total_qty = sum(e["quantity"] for e in equipments)
+        rooms = len({e["room"] for e in equipments if e["room"]})
+        no_qty = sum(1 for e in equipments if not e["quantity"])
+        print(f"  [设备清单] {len(equipments)} 项 / {total_qty:.0f} 台 / "
+              f"{rooms} 个机房（表：{sheet}）")
+        temp_items = [e for e in equipments if e.get("deploy_phase") == "temporary"]
+        if temp_items:
+            print(f"  [临时部署] {len(temp_items)} 项设备有临时部署段"
+                  f"（临时机房 {sorted({e.get('room_temp', '') for e in temp_items})}），"
+                  f"正式机房按 {sorted({e.get('room', '') for e in temp_items})} 计")
+        if no_qty:
+            print(f"  [设备清单] ⚠ {no_qty} 项数量为 0，需人工确认")
+        return equipments
+
+    @staticmethod
+    def _mark_non_hardware(equipments: list[dict]) -> None:
+        """软件/授权/运维服务：**不识别设备类型、不计工程量**，但设备费照列。
+
+        用户口径（2026-11-13）：「软件还是算的（设备费），但软件没有工程量，
+        因此也没有定额台班；解析识别设备的时候，它什么设备类型都不算。」
+        → equipment_type / grade 置空、include_in_budget=False；
+          设备仍留在 equipment_confirmed 里，表四设备清单照常出现（设备费）。
+        """
+        for eq in equipments:
+            if _NON_HARDWARE_RE.search(eq.get("name") or ""):
+                eq["equipment_type"] = ""
+                eq["grade"] = ""
+                eq["category"] = "软件/服务"
+                eq["include_in_budget"] = False
+                eq["non_hardware"] = True
+
+    @staticmethod
+    def _detect_equipment_layout(df) -> tuple[int | None, dict]:
+        """在前若干行里找表头，返回 (行号, {角色: 列号})。
+
+        角色：no/name/unit/qty/vendor/model/remark。
+        """
+        for i in range(min(12, len(df))):
+            cells = [re.sub(r"[\s\n]", "", str(v)) if pd.notna(v) else "" for v in df.iloc[i]]
+            if "设备名称" not in "".join(cells):
+                continue
+            cols: dict[str, int] = {}
+            for j, c in enumerate(cells):
+                if not c:
+                    continue
+                if c == "序号" and "no" not in cols:
+                    cols["no"] = j
+                elif "设备名称" in c and "name" not in cols:
+                    cols["name"] = j
+                elif c == "单位" and "unit" not in cols:
+                    cols["unit"] = j
+                elif c == "数量" and "qty" not in cols:
+                    cols["qty"] = j
+                elif c in ("厂家", "供应商", "厂商", "品牌") and "vendor" not in cols:
+                    cols["vendor"] = j
+                elif ("规格型号" in c or c == "型号") and "model" not in cols:
+                    cols["model"] = j
+                elif "备注" in c and "remark" not in cols:
+                    cols["remark"] = j
+            if "name" in cols and ("qty" in cols or "no" in cols):
+                # 型号缺失时，用「规格」兜底（有些图纸只写"规格"）
+                if "model" not in cols:
+                    for j, c in enumerate(cells):
+                        if "规格" in c and j != cols.get("name"):
+                            cols["model"] = j
+                            break
+                return i, cols
+        return None, {}
+
+    def _split_equipment_by_room(self, equipments: list[dict]) -> list[dict]:
+        """把「一个型号跨多个机房」的清单行按功耗表台数拆成多行。
+
+        清单只给总量（如 GPU 服务器 479 台），机房分布只在机架功耗表里 ——
+        按各机房台数比例分摊，保证拆分后总量与清单一致（不重不漏）。
+        """
+        out: list[dict] = []
+        temp_rooms = self._detect_temp_rooms()
+        for eq in equipments:
+            dist = self._room_distribution(eq["name"])
+            # 临时部署机房不参与拆分：拆分是为了落到「正式安装机房」，
+            # 临时段（A1）由 deploy_phase=temporary 单独体现，混进来会把台数算错。
+            if temp_rooms:
+                formal = {r: q for r, q in dist.items() if _room_key(r) not in temp_rooms}
+                if formal:
+                    dist = formal
+            rooms = [r for r, q in dist.items() if r and q > 0]
+            if len(rooms) < 2 or not eq["quantity"]:
+                if len(rooms) == 1 and not eq.get("room"):
+                    eq["room"] = rooms[0]
+                out.append(eq)
+                continue
+
+            total = float(eq["quantity"])
+            weight_sum = sum(dist[r] for r in rooms)
+            raw = {r: total * dist[r] / weight_sum for r in rooms}
+            alloc = {r: int(v) for r, v in raw.items()}
+            rest = int(round(total - sum(alloc.values())))
+            for r in sorted(rooms, key=lambda x: raw[x] - alloc[x], reverse=True)[:max(rest, 0)]:
+                alloc[r] += 1
+
+            for r in rooms:
+                if alloc[r] <= 0:
+                    continue
+                part = dict(eq)
+                part["room"] = r
+                part["quantity"] = alloc[r]
+                out.append(part)
+        return out
+
+    # ── 耗材表：分类 / 选择 / 解析 ─────────────────────────────
+    def material_sheet_candidates(self) -> list[dict]:
+        """列出所有耗材表 sheet 及其类别，供用户勾选「哪些表计入预算」。
+
+        同一份图纸常常同时有「总表（一分二除外）」「各机房分表」「一分二表」，
+        它们之间是汇总/明细关系，全部一起读会重复计列，必须让用户明确选择。
+        返回项：{sheet, kind(total|room|other), odf, room, rows, quantity}
+        """
+        out: list[dict] = []
+        for sn in self._find_sheets("material"):
+            is_total = self._is_total_material_sheet(sn)
+            room_text = "" if is_total else (self._room_text_from(sn) or "")
+            if is_total:
+                kind = "total"
+            elif room_text or "机房" in sn:
+                kind = "room"
+            else:
+                kind = "other"
+            rows = self._sheet_materials(sn)
+            out.append({
+                "sheet": sn,
+                "kind": kind,
+                "odf": bool(_MATERIAL_ODF_RE.search(sn)),
+                "room": room_text,
+                "rows": len(rows),
+                "quantity": round(sum(r["quantity"] for r in rows), 2),
+                # 这张表最终落在哪些机房/机楼（总表跨机房时按机楼拆行，这里列出机楼）
+                "rooms": sorted({r["room"] for r in rows if r.get("room")}),
+                # 数量列为空被跳过的行数（总表常见：标签/扎带只填在某个机房列）
+                "skipped": self._material_skipped.get(sn, 0),
+            })
+        order = {"total": 0, "room": 1, "other": 2}
+        out.sort(key=lambda c: (order[c["kind"]], c["sheet"]))
+        return out
+
+    @staticmethod
+    def resolve_material_sheets(cands: list[dict], selected=None) -> list[str]:
+        """决定用哪几张耗材表：用户选定 > 总表 > 全部。
+
+        · 用户勾选了有效 sheet → 只汇总这些；
+        · 没选（或选的名字已失效）→ 只取「总表」（总表是分表的汇总）；
+        · 连总表都没有 → 把所有耗材表汇总起来。
+        """
+        if not cands:
+            return []
+        names = [c["sheet"] for c in cands]
+        wanted = [str(s).strip() for s in (selected or []) if str(s or "").strip()]
+        chosen = [s for s in names if s in wanted]
+        if chosen:
+            return chosen
+        totals = [c["sheet"] for c in cands if c["kind"] == "total"]
+        return totals or names
+
+    def _sheet_materials(self, sn: str) -> list[dict]:
+        """单张耗材表解析结果（带缓存：分类与汇总两个阶段只解析一次）。"""
+        if sn not in self._material_cache:
+            try:
+                df = self._read_sheet(sn)
+            except Exception:
+                self._material_cache[sn] = []
+            else:
+                self._material_cache[sn] = self._parse_material_sheet(sn, df)
+        return self._material_cache[sn]
+
+    def get_materials(self, selected: list[str] | None = None) -> list[dict]:
+        """解析耗材表并汇总。
+
+        selected 为用户勾选的 sheet 名（前端弹窗传入）；为 None/空时按
+        resolve_material_sheets 的默认规则（总表优先，无总表则全表汇总）。
+        列按表头定位：类型/规格/单位/数量（或总数量/数量1..N）。
+        """
+        cands = self.material_sheet_candidates()
+        if not cands:
+            print("  [警告] 未找到耗材表 sheet（耗材表 / 本期耗材表-机房01 / 本期耗材表总表…）")
+            return []
+
+        targets = self.resolve_material_sheets(cands, selected)
+        materials: list[dict] = []
+        for sn in targets:
+            materials.extend(self._sheet_materials(sn))
+
+        shown = "、".join(targets[:3]) + ("…" if len(targets) > 3 else "")
+        print(f"  [耗材表] {len(materials)} 项（{len(targets)}/{len(cands)} 张表：{shown}）")
         return materials
+
+    def _parse_material_sheet(self, sn: str, df) -> list[dict]:
+        # 总表跨多个机房（标题行会写成「A3栋3F_4F和A1栋4F综合机房12」），
+        # 不能把整张表塞给一个机房；优先按表内的机房数量列拆到「机楼」粒度。
+        is_total = self._is_total_material_sheet(sn)
+        current_room = "" if is_total else self._room_from_sheet(sn, df)
+        header_idx, cols = self._detect_material_header(df)
+        if header_idx is None:
+            print(f"  [耗材表] 跳过「{sn}」：未找到 类型/规格 表头")
+            return []
+
+        header_cells = self._header_cells(df, header_idx)
+        room_cols, pending_cols = self._material_split_columns(df, header_idx, is_total)
+        split_total = self._material_total_column(header_cells)
+
+        # 同一张 sheet 里常并排放/下放着第二、第三张耗材表。作者把留档的旧版
+        # 折叠（隐藏分组）起来时，那些行只是「备用数据」，不能计入工程量
+        # （老装架图：第一张表 理线器 11，折叠的第二张表 理线器 48 → 曾算成 59）。
+        # 判据用「表头那一行是否被折叠」：整段一起折叠时表头也 hidden，
+        # 而普通打印分组只折叠明细，表头仍可见。
+        hidden_rows = self._get_hidden_rows(sn)
+        section_hidden = header_idx in hidden_rows
+
+        out: list[dict] = []
+
+        def add(mtype, spec, unit, qty, room):
+            out.append({
+                "type": mtype,
+                "spec": spec,
+                "unit": unit or "条",
+                "quantity": qty,
+                "room": room,
+                "sheet": sn,
+            })
+
+        # 拆行结果与「总数量」列的交叉校验：差太多说明有列没认出来（或重复计列）
+        check_sum = 0.0
+        check_ref = 0.0
+
+        for idx in range(header_idx + 1, len(df)):
+            row = df.iloc[idx]
+
+            # 第二张及以后的表：从这里重新判断「整段是否被折叠」
+            if self._is_material_header_row(row):
+                section_hidden = idx in hidden_rows
+                if section_hidden:
+                    print(f"  [耗材表] 「{sn}」第 {idx + 1} 行的表被折叠隐藏，整段不计")
+                continue
+            if section_hidden:
+                continue
+
+            def cell(role):
+                j = cols.get(role)
+                if j is None or j >= len(row) or not pd.notna(row.iloc[j]):
+                    return ""
+                return str(row.iloc[j]).strip()
+
+            def at(j):
+                if j >= len(row) or not pd.notna(row.iloc[j]):
+                    return 0.0
+                return self._parse_qty(row.iloc[j])
+
+            if not re.match(r"^\d+$", cell("no")) or cell("no") == "0":
+                # 非数据行/序号=0 的小计行 → 只可能是机房分段标题
+                room = self._room_header_from_row(row)
+                if room:
+                    current_room = room
+                continue
+            mtype, spec, unit = cell("type"), cell("spec"), cell("unit")
+            # 线缆标签/扎带这类耗材没有规格，不能因为 spec 为空就丢掉
+            if not mtype:
+                continue
+
+            # ① 总表按机房列拆行：每条记录只带一个机楼，表三甲就能按机楼分段
+            if room_cols:
+                split = 0.0
+                for j, bld in room_cols.items():
+                    q = at(j)
+                    if q > 0:
+                        add(mtype, spec, unit, q, bld)
+                        split += q
+                for j, bld in pending_cols.items():
+                    q = at(j)
+                    if q > 0:
+                        add(mtype, spec, unit, q, bld)
+                        split += q
+                if split > 0:
+                    if split_total is not None:
+                        check_sum += split
+                        check_ref += at(split_total)
+                    continue
+                # 机房列全空 → 落到下面的整行取值，避免漏数
+
+            qty = 0.0
+            has_value = False
+            for j in cols["qty_cols"]:
+                if j < len(row) and pd.notna(row.iloc[j]):
+                    has_value = has_value or str(row.iloc[j]).strip() != ""
+                    qty += self._parse_qty(row.iloc[j])
+            if qty <= 0:
+                # 主数量列为空 → 退回「数量N / 机房列」里的数（标签/扎带常见）
+                for j in cols.get("alt_qty_cols", []):
+                    if j < len(row) and pd.notna(row.iloc[j]):
+                        has_value = True
+                        alt = self._parse_qty(row.iloc[j])
+                        if alt > 0:
+                            qty += alt
+            if qty <= 0:
+                # 只统计「数量列全空白」的行（多半是漏填）；图纸里 VLOOKUP 拉出来的
+                # 0 是正常现象，不计入告警，否则噪音压过信号。
+                if not has_value:
+                    self._material_skipped[sn] = self._material_skipped.get(sn, 0) + 1
+                continue
+
+            add(mtype, spec, unit, qty, current_room)
+
+        if room_cols and split_total is not None and check_ref > 0:
+            diff = check_sum - check_ref
+            if abs(diff) > max(1.0, check_ref * 0.01):
+                print(f"  [耗材表] 告警：「{sn}」按机房列拆出 {check_sum:g}，"
+                      f"与总数量列 {check_ref:g} 差 {diff:+g}"
+                      "（可能有列未识别，或汇总列被当成机房列）")
+        return out
+
+    # ── 布线表：ODF 识别 / 对测口径判定 ─────────────────────────
+    # 注意：布线表**不能**进来。它一行画一对「自↔至」，两个机架分属不同机房，
+    # 而机房名往往只写在其中一格，另一格只能顺延上一行的机房 → 索引被污染，
+    # 对端机架反查不唯一，跨机房判定反而失效（老装架图实测 16 条掉到 8 条）。
+    # 布线表的机房信息由 analyze_cabling 逐行直接取用。
+    _RACK_SHEET_RE = re.compile(
+        r"机架功耗表|功耗表|机架索引表|机柜索引表|索引表|网管名称|设备分布|"
+        r"机架正视图|机柜正视图|设备清单")
+
+    @staticmethod
+    def _spec_base(spec) -> str:
+        """规格前缀（跨表匹配用）：'LC-SC,2芯,黄色,35m' → 'lc-sc'。"""
+        return _norm_device(spec).split(",")[0].strip()
+
+    @staticmethod
+    def _cell(row, j) -> str:
+        if j is None or j >= len(row) or not pd.notna(row.iloc[j]):
+            return ""
+        return str(row.iloc[j]).strip()
+
+    def _cab_header(self, df) -> tuple[int | None, dict]:
+        """表头驱动定位布线表各列：不同厂家图纸的列顺序、列数完全不同，不能写死列号。
+
+        识别：名称列、规格列、数量列（可能不止一个：自端/对端各一）、距离列、
+        所在机房列（1 列=本端；2 列=本端+对端，可直接判跨机房）、备注列，
+        以及「自 / 至」分组边界 —— ODF 落在哪一组决定往哪边找对端。
+        """
+        for i in range(min(12, len(df))):
+            cells = self._header_cells(df, i)
+            name_j = next((j for j, c in enumerate(cells)
+                           if re.search(r"电缆名称|线缆名称|光缆名称|网线名称|跳线名称", c)
+                           or c in ("名称", "电缆", "线缆")), None)
+            if name_j is None:
+                continue
+            qty_js = [j for j, c in enumerate(cells)
+                      if "数量" in c and not _CAB_QTY_EXCLUDE_RE.search(c)]
+            if not qty_js:
+                continue
+            spec_j = next((j for j, c in enumerate(cells) if re.search(r"规格|型号", c)), None)
+            dist_j = next((j for j, c in enumerate(cells)
+                           if j != spec_j and re.search(r"距离|长度", c)), None)
+            room_js = [j for j, c in enumerate(cells) if "所在机房" in c]
+            if not room_js:
+                room_js = [j for j, c in enumerate(cells)
+                           if c in ("机房", "机房名称", "所属机房")]
+            remark_js = [j for j, c in enumerate(cells) if "备注" in c]
+            groups: dict[str, int] = {}
+            for j, c in enumerate(cells):
+                side = _CAB_SIDE_MARKERS.get(c.strip().lower())
+                if side and side not in groups:
+                    groups[side] = j
+            bounds = sorted(groups.values()) + [
+                j for j, c in enumerate(cells)
+                if re.match(r"^(提供方|实施方|走线方向|走线架号|备注|数量|距离)", c)]
+            bounds = sorted(set(bounds))
+
+            def span(side):
+                """返回 (起, 止) —— 含标记列本身：图纸里「自 / 至」两格常就是机架编号列
+                （合并单元格，下行才是 虚拟编号/设备型号/设备）。"""
+                j0 = groups.get(side)
+                if j0 is None:
+                    return None
+                after = [b for b in bounds if b > j0]
+                return (j0, after[0] if after else len(cells))
+
+            return i, {
+                "name": name_j, "spec": spec_j, "qty": qty_js[0], "dist": dist_j,
+                "rooms": room_js, "remarks": remark_js,
+                "self": span("self"), "peer": span("peer"),
+            }
+        return None, {}
+
+    def _room_canon(self, text) -> str:
+        """任意写法（A2栋智算中心4层综合机房06 / 粤港澳…A2栋四层综合机房06）→ 已知机房展示名。"""
+        if not text:
+            return ""
+        k = _room_key(text)
+        if k and k in self._room_display:
+            return self._room_display[k]
+        return str(text).strip()
+
+    @staticmethod
+    def _rack_tokens(text) -> list[str]:
+        """从任意单元格里抠机架号：'15-01' / 'A2栋…\\n01-08' / 'ODF001'。
+
+        单元格常把机房名和机架号写在同一格（用换行分隔），先按行拆开再抽，
+        否则「…机房02\\n01-08」会被粘成 '0201-08' 这种假号码。
+        """
+        out: set[str] = set()
+        for part in re.split(r"[\n\r]+", str(text or "")):
+            t = re.sub(r"\s", "", part).upper()
+            if not t:
+                continue
+            out |= set(re.findall(r"[A-Z]{0,4}\d{1,3}-\d{1,3}", t))
+            out |= set(re.findall(r"[A-Z]{2,4}\d{2,4}", t))
+            if re.fullmatch(r"[A-Z0-9][A-Z0-9\-_.]{1,13}", t):
+                out.add(t)
+        return sorted(out)
+
+    def _rooms_in_text(self, text) -> list[str]:
+        """文本里点到的本图纸机房：楼栋 + 楼层 + 机房号三者齐全才算，避免误判。
+
+        图纸里同一机房有多种写法（A2栋四层综合机房06 / A2栋智算中心4层综合机房06），
+        不能拿完整展示名做子串匹配，否则前缀不一致就永远匹配不上。
+        """
+        t = _norm_device(text)
+        if not t:
+            return []
+        out: list[str] = []
+        for k, disp in self._room_display.items():
+            nd = _norm_device(disp)
+            if not isinstance(k, tuple) or len(k) != 3:
+                # 非标准键（("raw", "A2栋布线间")）解析不出楼层/机房号，只做完整名匹配
+                if nd and nd in t:
+                    out.append(disp)
+                continue
+            b, f, no = k
+            if nd and nd in t:
+                out.append(disp)
+                continue
+            if not b or _norm_device(f"{b}栋") not in t:
+                continue
+            if f:
+                cn = _CN_FLOOR_INV.get(str(f), "")
+                if not (re.search(rf"{f}(?:f|层|楼)", t)
+                        or (cn and re.search(rf"{cn}(?:层|楼)", t))):
+                    continue
+            if not str(no).isdigit() or not re.search(rf"机房0*{int(no)}", t):
+                continue
+            out.append(disp)
+        return out
+
+    def _rack_rooms(self) -> dict[str, set[str]]:
+        """机架号 → 出现在哪些机房。
+
+        不依赖 sheet 命名：任何表只要有「机房列 + 机架号列」就拿来建索引
+        （网管名称表的「所属机房 / 所属机架」正是权威映射，且能覆盖一张表里的多个机房）；
+        表里没有机房列时，依次用 sheet 名、段标题行的机房名兜底。
+        """
+        if self._rack_room_index is not None:
+            return self._rack_room_index
+        self._discover_rooms_from_content()
+        idx: dict[str, set[str]] = {}
+        for sn in self.xls.sheet_names:
+            if not self._RACK_SHEET_RE.search(sn):
+                continue
+            try:
+                df = self._read_sheet(sn)
+            except Exception:
+                continue
+            sheet_room = self._room_canon(self._room_text_from(sn) or "")
+            hdr, room_j = None, None
+            rack_js: list[int] = []
+            for i in range(min(8, len(df))):
+                cells = self._header_cells(df, i)
+                ks = [j for j, c in enumerate(cells) if re.search(
+                    r"机架号|机架编号|机柜编号|机柜号|所属机架|设备位置", c)]
+                if not ks:
+                    continue
+                hdr, rack_js = i, ks
+                room_j = next((j for j, c in enumerate(cells) if "机房" in c), None)
+                break
+            if hdr is None:
+                continue
+            cur = sheet_room
+            for ri in range(hdr + 1, len(df)):
+                row = df.iloc[ri]
+                if room_j is not None:
+                    v = self._cell(row, room_j)
+                    if v and ("机房" in v or _room_key(v)):
+                        cur = self._room_canon(v)
+                if not cur:  # 合并单元格写的段标题行
+                    hits = self._rooms_in_text(" ".join(
+                        str(x) for x in row if pd.notna(x)))
+                    if hits:
+                        cur = hits[0]
+                if not cur:
+                    continue
+                for j in rack_js:
+                    cell = self._cell(row, j)
+                    # 机架号格子里自带机房名时（布线表 `A2栋二层综合机房02\n01-08`），
+                    # 该机架只属于格子里的这个机房；否则会被记到上一行的机房，
+                    # 造成「同一机架号归属多个机房」→ 对端机架反查失效。
+                    cell_rooms = self._rooms_in_text(cell) if "机房" in cell else []
+                    owner = cell_rooms[0] if cell_rooms else cur
+                    for t in self._rack_tokens(cell):
+                        idx.setdefault(t, set()).add(owner)
+        self._rack_room_index = idx
+        return idx
+
+    def _self_room_from_rack(self, tokens: list[str]) -> str:
+        """本端只有机架号、没写机房名时，用机架索引反查（唯一归属才认）。"""
+        index = self._rack_rooms()
+        for tok in self._rack_tokens(" ".join(tokens)):
+            rooms = index.get(tok) or set()
+            if len(rooms) == 1:
+                return next(iter(rooms))
+        return ""
+
+    @staticmethod
+    def _cab_side_of(odf_cols: set[int], cols: dict) -> str:
+        """ODF 标记落在「自」组还是「至」组（决定往哪组找对端）。"""
+        for side in ("self", "peer"):
+            sp = cols.get(side)
+            if sp and odf_cols and all(sp[0] <= j < sp[1] for j in odf_cols):
+                return side
+        return "unknown"
+
+    @staticmethod
+    def _cab_group_values(row, span, exclude=()) -> list[str]:
+        if not span:
+            return []
+        vals = []
+        for j in range(span[0], min(span[1], len(row))):
+            if j in exclude:
+                continue
+            v = RackParser._cell(row, j)
+            if v and not re.fullmatch(r"[\d.]+", v):
+                vals.append(v)
+        return vals
+
+    def _cab_scope(self, self_room: str, peer_room: str,
+                   peer_tokens: list[str], row_text: str) -> tuple[str, str]:
+        """判定 ODF 光纤的对端是否在本图纸内。
+
+        · ("cross", 机房) 对端在本图纸 → 只测本站端，×0.5
+        · ("out", "")     对端查不到（出局，或图纸只画了本端）→ 整段都要测，×1
+
+        判定顺序：① 表内「至.所在机房」列；② 对端机架号在本图纸里唯一归属另一个机房
+        （机架索引表 / 功耗表 / 网管名称表都认）；③ 行文字点到本图纸的另一个机房。
+
+        注意：不同机房各自都有 ODF001 这种同名架，不能凭「同名架出现在多个机房」
+        就判互联，那样会把所有出局光缆都误判成跨机房。
+        """
+        sk = _room_key(self_room) if self_room else None
+
+        def is_other(room: str) -> bool:
+            return bool(room) and (not sk or _room_key(room) != sk)
+
+        # ① 表内「对端所在机房」列最直接
+        if peer_room:
+            canon = self._room_canon(peer_room)
+            if is_other(canon):
+                return "cross", canon
+        # ② 对端机架号能唯一归属到另一个机房
+        index = self._rack_rooms()
+        for tok in self._rack_tokens(" ".join(peer_tokens)):
+            rooms = index.get(tok) or set()
+            if len(rooms) == 1:  # 唯一归属才敢判；机架号多机房重名时不猜
+                r = next(iter(rooms))
+                if is_other(r):
+                    return "cross", r
+        # ③ 行文字里点到了本图纸的另一个机房（如备注写「至 A1栋4F综合机房12」）
+        for disp in self._rooms_in_text(row_text):
+            if is_other(disp):
+                return "cross", disp
+        return "out", ""
+
+    def analyze_cabling(self) -> list[dict]:
+        """扫描所有布线表，找出接了 ODF 的光纤（ODF 可出现在任意列）。"""
+        if self._cab_cache is not None:
+            return self._cab_cache
+        # 布线表的机房名写在数据格里，先把机房清单补全，否则对端一律认不出来
+        self._discover_rooms_from_content()
+        out: list[dict] = []
+        for sn in self._find_sheets("cabling"):
+            try:
+                df = self._read_sheet(sn)
+            except Exception:
+                continue
+            h, cols = self._cab_header(df)
+            if h is None:
+                print(f"  [布线表] 跳过「{sn}」：未识别到 名称/数量 表头")
+                continue
+            sheet_room = self._room_text_from(sn) or ""
+            for ri in range(h + 1, len(df)):
+                row = df.iloc[ri]
+                if not len(row):
+                    continue
+                odf_hits = [(j, str(row.iloc[j]).strip()) for j in range(len(row))
+                            if pd.notna(row.iloc[j]) and _ODF_RE.search(str(row.iloc[j]))]
+                if not odf_hits:
+                    continue
+                remark = " ".join(str(row.iloc[j]) for j in cols["remarks"]
+                                  if j < len(row) and pd.notna(row.iloc[j]))
+                if _CAB_SKIP_RE.search(remark):
+                    continue  # 备注写明「无需布放 / 已取消」→ 不计工程量
+                name = self._cell(row, cols["name"])
+                if not name or _ODF_RE.search(name):
+                    continue
+                qty = self._parse_qty(self._cell(row, cols["qty"])) or 1.0
+                self_room = sheet_room
+                if cols["rooms"]:
+                    v = self._cell(row, cols["rooms"][0])
+                    if v and (_room_key(v) or "机房" in v):
+                        self_room = self._room_canon(v)
+                odf_cols = {j for j, _ in odf_hits}
+                odf_side = self._cab_side_of(odf_cols, cols)
+                # 对端永远在「至」组；ODF 落在「自」组只说明本端是从 ODF 出去的
+                self_tokens = self._cab_group_values(row, cols["self"], exclude=odf_cols)
+                peer_tokens = self._cab_group_values(row, cols["peer"], exclude=odf_cols)
+                # 同一张布线表里常把两段都画出来（A→B 与 B→A），机房必须逐行判定，
+                # 整表共用一个机房会把「本站从 B 侧出发」的行全判成出局。
+                if not self_room:
+                    hits = self._rooms_in_text(" ".join(self_tokens))
+                    self_room = hits[0] if hits else ""
+                if not self_room:
+                    self_room = self._self_room_from_rack(self_tokens)
+                peer_room = self._cell(row, cols["rooms"][1]) if len(cols["rooms"]) >= 2 else ""
+                if not peer_room:
+                    hits = self._rooms_in_text(" ".join(peer_tokens))
+                    peer_room = hits[0] if hits else ""
+                row_text = " ".join(str(v) for v in row if pd.notna(v))
+                scope, peer = self._cab_scope(self_room, peer_room, peer_tokens, row_text)
+                out.append({
+                    "sheet": sn, "row": ri + 1, "room": self_room,
+                    "name": name, "spec": self._cell(row, cols["spec"]),
+                    "distance": self._cell(row, cols["dist"]), "qty": qty,
+                    "odf_side": odf_side, "peer_room": peer, "scope": scope,
+                    "factor": 0.5 if scope == "cross" else 1.0,
+                    "remark": remark,
+                })
+        self._cab_cache = out
+        return out
+
+    def odf_summary(self) -> dict:
+        """按（类型 + 规格前缀）汇总 ODF 光纤，算出「线路段光端对测」数量。
+
+        对测数量 = Σ(跨机房互联 × 0.5) + Σ(对端出局 × 1) —— 不再机械减半。
+        """
+        if self._odf_cache is not None:
+            return self._odf_cache
+        groups: dict[tuple[str, str], dict] = {}
+        for e in self.analyze_cabling():
+            key = (self._spec_base(e["name"]), self._spec_base(e["spec"]))
+            g = groups.setdefault(key, {
+                "name": e["name"], "spec": self._spec_base(e["spec"]),
+                "rows": 0, "qty_total": 0.0, "qty_cross": 0.0, "qty_out": 0.0,
+                "rooms": set(), "peer_rooms": set(),
+            })
+            g["rows"] += 1
+            g["qty_total"] += e["qty"]
+            g["qty_cross" if e["scope"] == "cross" else "qty_out"] += e["qty"]
+            if e["room"]:
+                g["rooms"].add(e["room"])
+            if e["peer_room"]:
+                g["peer_rooms"].add(e["peer_room"])
+        for g in groups.values():
+            g["test_qty"] = round(g["qty_cross"] * 0.5 + g["qty_out"], 4)
+            g["room"] = next(iter(g["rooms"])) if len(g["rooms"]) == 1 else ""
+        self._odf_cache = groups
+        return groups
+
+    @staticmethod
+    def _header_cells(df, header_idx: int) -> list[str]:
+        return [re.sub(r"[\s\n]", "", str(v)) if pd.notna(v) else ""
+                for v in df.iloc[header_idx]]
+
+    @staticmethod
+    def _title_text(df, n: int = 3) -> str:
+        """表格前几行的标题/说明文字（sheet 名往往不含信息，标题行才写）。"""
+        parts = []
+        for i in range(min(n, len(df))):
+            parts.extend(str(v) for v in df.iloc[i] if pd.notna(v))
+        return " ".join(parts)
+
+    def _is_total_material_sheet(self, sn: str) -> bool:
+        """是否是「总表」：sheet 名或标题行里有 总表/汇总/合计表/总清单。
+
+        标题行只认「总表 / 总清单 / 合计表」这几个强信号 ——「汇总」太宽，
+        分机房表的标题也可能写「…耗材汇总」，靠它判断会把分表误升级成总表。
+        """
+        if _MATERIAL_TOTAL_RE.search(sn):
+            return True
+        try:
+            title = self._title_text(self._read_sheet(sn))
+        except Exception:
+            return False
+        return bool(re.search(r"总表|总清单|合计表", title))
+
+    def _title_building_floors(self, df) -> dict[str, set[str]]:
+        """从标题/说明行里读「哪个机楼有哪些楼层」：{A3: {3,4}, A1: {4}}。
+
+        图纸标题常写成「知识城A3栋3F_4F和知识城A1栋4F综合机房12本期耗材表」，
+        这是总表没写楼栋时唯一可靠的线索 —— 纯靠图纸自身文字，不预设命名规则。
+        """
+        out: dict[str, set[str]] = {}
+        title = self._title_text(df)
+        if not title.strip():
+            return out
+        for seg in re.split(r"[和及与、,，;；/]|以及", title):
+            blds = _BUILDING_RE.findall(seg)
+            if not blds:
+                continue
+            floors = set(re.findall(r"(\d)\s*[Ff楼层]", seg))
+            floors |= {_CN_FLOOR[c] for c in re.findall(r"([一二三四五六七八九])\s*[层楼]", seg)}
+            for b in blds:
+                out.setdefault(b.upper(), set()).update(floors)
+        return out
+
+    def _building_for(self, building: str, floor: str, no: str,
+                      title_map: dict[str, set[str]], title_blds: set[str]) -> str:
+        """(楼栋?, 楼层?, 机房号?) → 机楼名。逐级回退，最后一级拿不准就返回空串。"""
+        if building:
+            return f"{building}栋"
+        # ① 图纸里已知的机房（分表 / 机架功耗表 / 布线表 提供）
+        if floor and no:
+            hits = {k[0] for k in self._room_display
+                    if k[1] == str(int(floor)) and int(k[2]) == int(no)}
+            if len(hits) == 1:
+                return f"{hits.pop()}栋"
+        # ② 标题里「A3栋3F_4F」这类楼层归属
+        if floor:
+            hits = {b for b, fs in title_map.items() if floor in fs}
+            if len(hits) == 1:
+                return f"{hits.pop()}栋"
+        # ③ 整张表只涉及一个机楼
+        if len(title_blds) == 1:
+            return f"{next(iter(title_blds))}栋"
+        return ""
+
+    def _material_split_columns(self, df, header_idx: int, is_total: bool):
+        """总表拆行所需的列：({列号: 机楼}, {列号: 机楼或空})。
+
+        表头里除了机房列，通常还有两类干扰列：
+          · 汇总列（`正式机房部分` `正式和预部分总数量`）—— 与机房列重复，必须跳过；
+          · 待归属列（`预部署部分` `待部署`）—— 是增量但没写机房。
+        待归属列用「图纸里有、但机房列没覆盖到」的机楼兜底：只剩一个才归它，
+        否则 room 留空但**数量照收**（宁可无机房，不能丢数）。
+        """
+        if not is_total:
+            return {}, {}
+        header_cells = self._header_cells(df, header_idx)
+        title_map = self._title_building_floors(df)
+        title_blds = set(title_map)
+
+        room_cols: dict[int, str] = {}
+        pending: list[int] = []
+        for j, c in enumerate(header_cells):
+            if not c or _MATERIAL_SUMMARY_COL_RE.search(c) or _MATERIAL_NON_QTY_RE.search(c):
+                continue
+            key = _material_room_col_key(c)
+            if key:
+                bld = self._building_for(*key, title_map, title_blds)
+                if bld:
+                    room_cols[j] = bld
+                else:
+                    pending.append(j)  # 认得出是机房列，但推不出机楼
+                continue
+            # 列名本身就是机楼（`A3栋` / `A3栋数量`）
+            m = re.fullmatch(r"([A-Za-z]\d{1,2})\s*栋(?:数量|小计|合计)?", c)
+            if m:
+                room_cols[j] = f"{m.group(1).upper()}栋"
+                continue
+            if _MATERIAL_PENDING_COL_RE.search(c):
+                pending.append(j)
+
+        if not room_cols and not pending:
+            return {}, {}
+
+        covered = {b.replace("栋", "") for b in room_cols.values()}
+        known = {k[0] for k in self._room_display}
+        if len(title_blds) == 1:
+            # 表标题只涉及一个机楼 → 待归属列必然也在这个楼里
+            fallback_bld = next(iter(title_blds))
+        else:
+            left = (title_blds - covered) or (known - covered)
+            fallback_bld = next(iter(left)) if len(left) == 1 else ""
+        fallback = f"{fallback_bld}栋" if fallback_bld else ""
+        if pending and not fallback:
+            print("  [耗材表] 提示：有数量列（预部署/待部署等）无法落到单一机楼，"
+                  "该部分机房留空，数量仍计入（可勾分机房表定位）")
+        return room_cols, {j: fallback for j in pending}
+
+    @staticmethod
+    def _material_total_column(header_cells: list[str]) -> int | None:
+        """用于交叉校验的「总数量」列（排除「…部分」这种分块小计）。"""
+        for j, c in enumerate(header_cells):
+            if re.search(r"总数量|总数|总计|总量|合计", c) and "部分" not in c:
+                return j
+        return None
+
+    @staticmethod
+    def _is_material_header_row(row) -> bool:
+        """这一行是不是**又一张**耗材表的表头（序号 + 类型 + 规格/数量）。
+
+        一张 sheet 里可以上下叠好几张耗材表（不同机房、或者留档的旧版），
+        每张都有自己的表头；靠它切段，才能判断某一段是不是被折叠隐藏了。
+        """
+        cells = [re.sub(r"[\s\n]", "", str(v)) for v in row if pd.notna(v)]
+        if not cells:
+            return False
+        txt = "".join(cells)
+        return "序号" in txt and ("类型" in txt or "名称" in txt) and ("数量" in txt or "单位" in txt)
+
+    @staticmethod
+    def _detect_material_header(df) -> tuple[int | None, dict]:
+        """按表头文字定位耗材列：序号/类型/规格/单位/数量(或总数量)。"""
+        for i in range(min(12, len(df))):
+            cells = [re.sub(r"[\s\n]", "", str(v)) if pd.notna(v) else "" for v in df.iloc[i]]
+            if not any("类型" in c for c in cells) or not any("规格" in c for c in cells):
+                continue
+            cols: dict = {}
+            for j, c in enumerate(cells):
+                if c == "序号" and "no" not in cols:
+                    cols["no"] = j
+                elif "类型" in c and "type" not in cols:
+                    cols["type"] = j
+                elif "规格" in c and "spec" not in cols:
+                    cols["spec"] = j
+                elif c == "单位" and "unit" not in cols:
+                    cols["unit"] = j
+
+            total_col = next((j for j, c in enumerate(cells) if "总数量" in c), None)
+            if total_col is not None:
+                cols["qty_cols"] = [total_col]
+            else:
+                cols["qty_cols"] = RackParser._pick_qty_columns(cells)
+            # 备选数量列：主数量列为空时回退。图纸里「线缆标签/设备标签/扎带」这类行
+            # 常只填在「数量1」或某个机房列，「总数量」留空 —— 丢掉会少算整批耗材。
+            cols["alt_qty_cols"] = [
+                j for j, c in enumerate(cells)
+                if j not in cols["qty_cols"]
+                and ("数量" in c or "机房" in c or "预部署" in c or "正式" in c)
+            ]
+
+            if "no" in cols and "type" in cols and cols["qty_cols"]:
+                return i, cols
+        return None, {}
+
+    @staticmethod
+    def _pick_qty_columns(cells: list[str]) -> list[int]:
+        """数量列：总数量 > 总量 > 数量 > 合计；没有合计列时才把 数量1/数量2 相加。"""
+        for want in ("总数量", "总量", "数量", "合计"):
+            for j, c in enumerate(cells):
+                if c == want:
+                    return [j]
+        multi = [j for j, c in enumerate(cells)
+                 if ("数量" in c or "总量" in c) and "总长" not in c]
+        return multi
 
     # ── 已知的设备专用sheet（不在设备清单中的设备）──────────
     # sheet名 → (设备分类, 设备行号)
@@ -867,6 +2353,19 @@ class RackParser:
             return 0
 
 
+def collect_materials(filepath: str, selected: list[str] | None = None,
+                      parser: RackParser | None = None) -> dict:
+    """解析耗材表：返回候选清单 + 实际使用的 sheet + 明细。
+
+    供 agent 工具与「重选耗材表」接口共用，保证两条路径口径一致：
+    {"candidates": [...], "sheets": [...], "materials": [...]}
+    """
+    p = parser or RackParser(filepath, load_power=False)
+    cands = p.material_sheet_candidates()
+    sheets = p.resolve_material_sheets(cands, selected)
+    return {"candidates": cands, "sheets": sheets, "materials": p.get_materials(sheets)}
+
+
 # ═══════════════════════════════════════════════════════════════
 # 第四部分：分类与映射生成器
 # ═══════════════════════════════════════════════════════════════
@@ -894,6 +2393,8 @@ class MappingGenerator:
 
         # 从数据库加载耗材映射规则
         self.material_mappings = db.load_material_mappings()
+        # 布线表里已精确统计过对测的（类型, 规格前缀）——这些行不再按「机械减半」重复计列
+        self.odf_keys: set[tuple[str, str]] = set()
 
     @staticmethod
     def _matches_conditions(conditions_str: str, equipment: dict) -> bool:
@@ -935,6 +2436,12 @@ class MappingGenerator:
             if not eq.get("include_in_budget", True):
                 print(f"    ⏭️ 跳过不计工程量: {eq['name']}")
                 continue
+            # 软件/授权/运维服务不是硬件，套「安装服务器」定额会凭空多算设备台数
+            # （万卡池图纸里「云平台及智算集群软件(含软集、云平台运维运营)」1 项
+            #   被判成 server/high，导致高端服务器多出 1 台）
+            if _NON_HARDWARE_RE.search(eq["name"] or ""):
+                print(f"    ⏭️ 非硬件条目，不计安装工程量: {eq['name']}")
+                continue
 
             # 优先使用用户确认的 equipment_type，没有则自动分类
             eq_type = eq.get("equipment_type")
@@ -945,6 +2452,11 @@ class MappingGenerator:
                     self.unmatched.append(f"设备无法分类: {eq['name']}")
                     continue
                 eq_type, grade = result
+            # 条件（{"grade": "high"} 这类）是从 eq 里读的，分类得到的 grade 必须回填，
+            # 否则临时部署段这种「只给了名称」的条目永远匹配不上工序链（踩过）。
+            eq.setdefault("equipment_type", eq_type)
+            if grade and not eq.get("grade"):
+                eq["grade"] = grade
 
             # 安装和调测独立因子
             install_method = eq.get("install_method", "工程队安装")
@@ -965,6 +2477,13 @@ class MappingGenerator:
                 if self._matches_conditions(candidate["conditions"], eq):
                     chain = candidate["steps"]
                     break
+            if not chain and eq.get("_temp_segment") and self.install_chains.get(eq_type):
+                # 临时部署段：等级没匹配上时退到该类型的首条链（宁可按档位近似算，
+                # 也不能因为清单里没写等级而整段漏掉工程量）
+                cand = self.install_chains[eq_type][0]
+                chain = cand["steps"]
+                print(f"    ℹ️ 临时段按默认档位套定额: {eq['name']} (type={eq_type}, "
+                      f"cond={cand['conditions']})")
             if not chain:
                 self.unmatched.append(f"设备无工序链: {eq['name']} (type={eq_type})")
                 continue
@@ -987,6 +2506,9 @@ class MappingGenerator:
                     # 兼容旧数据（无 step_type 时通过名称判断）
                     suffix = step.get("suffix") or quota["name"]
                     st = "commission" if "调测" in suffix else "install"
+                if st == "commission" and eq.get("_temp_segment"):
+                    # 临时部署段只算「一次安装」，不算调测（调测属于正式投运）
+                    continue
                 if st == "commission":
                     factor = commission_factor
                 else:
@@ -995,6 +2517,7 @@ class MappingGenerator:
                 self.mappings.append({
                     "source_name": eq["name"],
                     "source_category": eq_type,
+                    "_temp_segment": bool(eq.get("_temp_segment")),
                     "quota_no": quota["quota_no"],
                     "quota_name": quota["name"],
                     "_install_factor": factor if factor < 1 else None,
@@ -1017,6 +2540,7 @@ class MappingGenerator:
                     self.unmatched.append(f"拆除设备无法分类: {item['name']}")
                     continue
                 eq_type = result[0]
+                item.setdefault("grade", result[1])   # 拆除链也按 grade 分档
 
             # 优先从拆除链匹配，回退到安装链
             chain = None
@@ -1036,6 +2560,15 @@ class MappingGenerator:
                 continue
 
             for step in chain:
+                # 拆除只拆设备，不涉及调测工序：回退到安装链时要把 commission 步骤剔掉，
+                # 否则会凭空多出「拆除配合调测服务器」这类行（临时段尤其显眼）
+                st = step.get("step_type", "") or ""
+                if not st:
+                    suffix = step.get("suffix") or ""
+                    st = "commission" if "调测" in suffix else "install"
+                if st == "commission":
+                    continue
+
                 quota = self.db.get_by_no(step["quota_no"])
                 if not quota:
                     self.unmatched.append(f"拆除定额编号不存在: {step['quota_no']} (来自 {item['name']})")
@@ -1049,6 +2582,7 @@ class MappingGenerator:
                 self.mappings.append({
                     "source_name": item["name"],
                     "source_category": f"拆除_{eq_type}",
+                    "_temp_segment": bool(item.get("_temp_segment")),
                     "quota_no": quota["quota_no"],
                     "quota_name": f"拆除{quota['name']} (拆除按照*{int(factor*100)}%)",
                     "unit": step["unit"],
@@ -1089,6 +2623,46 @@ class MappingGenerator:
                     return max_section <= threshold if direction == "以下" else max_section > threshold
             return condition.lower() in spec_lower
         return condition.lower() in spec_lower
+
+    @staticmethod
+    def _odf_key(mat: dict) -> tuple[str, str]:
+        """耗材行 → ODF 汇总键（类型前缀, 规格前缀），与 RackParser.odf_summary 对齐。"""
+        return (RackParser._spec_base(mat.get("type", "")),
+                RackParser._spec_base(mat.get("spec", "")))
+
+    def process_odf(self, summary: dict):
+        """把布线表识别出的 ODF 光纤折算成「线路段光端对测」定额。
+
+        与耗材表解耦：对测数量按布线表逐条统计（跨机房互联 ×0.5、对端出局 ×1），
+        不再拿耗材表的整行数量去减半 —— 那种算法在「只有本端有机房」时是错的。
+        """
+        if not summary:
+            return
+        quota = self.db.get_by_no("TSY2-059")
+        if not quota:
+            print("  [ODF] 定额 TSY2-059 不在库中，跳过光端对测")
+            return
+        added, total = 0, 0.0
+        for (_, spec), g in sorted(summary.items()):
+            qty = round(float(g.get("test_qty", 0) or 0), 4)
+            if qty <= 0:
+                continue
+            self.mappings.append({
+                "source_name": f"{g['name']} {spec}（接ODF）".strip(),
+                "source_category": g["name"],
+                "quota_no": quota["quota_no"],
+                "quota_name": quota["name"],
+                "unit": "方向·系统",
+                "quantity": qty,
+                "skilled_days": quota["skilled_labor_days"] or 0,
+                "unskilled_days": quota["unskilled_labor_days"] or 0,
+                "room": g.get("room", "") or "",
+            })
+            added += 1
+            total += qty
+        print(f"  [ODF] 光端对测 {added} 项 / {round(total, 2)} 方向·系统"
+              f"（跨机房 {round(sum(g.get('qty_cross', 0) for g in summary.values()), 2)} 条按 0.5，"
+              f"出局 {round(sum(g.get('qty_out', 0) for g in summary.values()), 2)} 条按 1.0）")
 
     def process_materials(self, materials: list[dict]):
         """用 material_type + spec_condition(型号) + length_condition 匹配耗材→定额"""
@@ -1146,9 +2720,12 @@ class MappingGenerator:
                 used_quotas.add(qn)
                 unit = mm["unit"]
                 qty = mat["quantity"]
-                # ODF 线路端对测仅测本站端，数量减半
+                # ODF 线路端对测：布线表已按「对端是否在本图纸内」精确算过数量，
+                # 这里跳过该行避免重复计列；布线表没有 ODF 明细时才沿用旧口径（减半）。
                 if qn == "TSY2-059":
-                    qty = round(qty / 2, 0)
+                    if self._odf_key(mat) in self.odf_keys:
+                        continue
+                    qty = round(qty * 0.5, 4)
                 if unit == "百米条":
                     length = self.extract_length_from_spec(mat["spec"])
                     if length:
@@ -1227,12 +2804,205 @@ def sync_mapping_rules(db: QuotaDB, mappings: list[dict], user_id: int = 1):
 # ═══════════════════════════════════════════════════════════════
 
 THIN_BORDER = Border(bottom=Side(style="thin"))
+# 表三甲数据区各列的水平对齐（生成时统一套用；模板里部分行自带 wrap_text=True，
+# 长定额名称会折行把行高撑开，看起来「生成的时候换行了」）
+_T3A_ALIGN = {
+    1: "center", 2: "center", 3: "left", 4: "center", 5: "right",
+    6: "right", 7: "right", 8: "right", 9: "right", 10: "center", 11: "left",
+}
+
+# 表三丙数据区：A序号 B定额编号 C项目名称 D单位 E数量 F仪表名称 G台班定额 H单价 I台班合计 J合价
+_T3C_ALIGN = {
+    1: "center", 2: "center", 3: "left", 4: "center", 5: "right",
+    6: "left", 7: "right", 8: "right", 9: "right", 10: "right",
+}
+
+
+def _single_line(text) -> str:
+    """单元格文本压成单行：换行符转空格、连续空白合并。
+
+    定额名称里有分节用的换行（如「线路段光端对测\\n①」），原样写进单元格会强制断行。
+    """
+    return re.sub(r"\s+", " ", str(text or "")).strip()
+
+
+def _apply_row_style(ws, row: int, aligns: dict, wrap: bool = False) -> None:
+    """给一行数据区单元格套统一对齐，并显式关闭自动换行。"""
+    for col, h in aligns.items():
+        cell = ws.cell(row=row, column=col)
+        cell.alignment = Alignment(horizontal=h, vertical="center", wrap_text=wrap)
+
+
+def _fit_text_column(ws, col_letter: str, texts, cap: float = 90.0) -> None:
+    """按文本长度估列宽（中文按 2 个字符宽），只增不减 —— 单行显示不被截断。"""
+    need = 0.0
+    for t in texts:
+        s = _single_line(t)
+        need = max(need, sum(2 if ord(ch) > 127 else 1 for ch in s) + 2)
+    cur = ws.column_dimensions[col_letter].width or 0
+    ws.column_dimensions[col_letter].width = max(cur, min(need, cap))
+
+
 BOLD_FONT = Font(bold=True)
 CENTER_ALIGN = Alignment(horizontal="center", vertical="center")
+LEFT_ALIGN = Alignment(horizontal="left", vertical="center")
+# 数量列统一数字格式：用 General（原样显示）。
+# 不能用模板的会计格式 `#,##0_);[Red](#,##0))` —— 尾部 `_)` 会占一个字符宽度，
+# 右对齐时同一列里模板行与插入行会差一格，看起来就是「数量没对齐」；
+# 也不能用 `#,##0.##` —— Univer 会把整数渲染成「48.」（小数点在、小数位为空）。
+_QTY_FORMAT = "General"
+
+
+def _quota_no_sort_key(quota_no: str) -> tuple:
+    """定额编号的自然排序键：字母段在前、数字段按数值比较。
+
+    TSY1-080 < TSY2-059 < TSY3-031 < TXL7-028（先比册别字母，再比编号数字）。
+    用于自动生成预算表时排序；用户后续手动添加的定额不参与重排。
+    """
+    chunks = re.findall(r"[A-Za-z]+|\d+", quota_no or "")
+    return tuple((1, c.upper()) if c.isalpha() else (0, int(c)) for c in chunks)
+
+
+def _short_room(room: str) -> str:
+    """机房名去掉楼栋前的项目前缀：'粤港澳…A2栋四层综合机房06' → '四层综合机房06'。"""
+    r = (room or "").strip()
+    if not r:
+        return "未指定机房"
+    m = re.search(r"A\d+栋", r)
+    if not m:
+        return r
+    tail = r[m.end():].lstrip(" -—·、,")
+    # 「A1栋」这种只到楼栋的机房名，截完就空了 → 原样返回，别让 K 列以空格开头
+    return tail or r
+
+
+def _fmt_qty(q) -> str:
+    """计算说明里的数量写法：整数不带小数（73），小数保留原精度（34.65）。"""
+    try:
+        return f"{float(q):g}"
+    except (TypeError, ValueError):
+        return str(q)
+
+
+def merge_flat_3a(room_data: dict[str, list[dict]]) -> list[dict]:
+    """把按机房分好的表三甲条目压成一张平表：同一定额跨机房合并、数量相加。
+
+    合并键 = (定额编号, 项目名称, 单位, 技工工日, 普工工日)：
+    拆除版与安装版项目名称不同（「拆除安装…(拆除按照*30%)」vs「安装…」），
+    不会被误并成一条；同编号同名称只是分属不同机房（如 TSY3-031 四层06 10 台 +
+    二层02 1 台）才会合并成 11 台。
+    合并后把各部分的数量构成写进 `calc_note`（计算说明列）用于区分；
+    单机房的条目也写机房名 —— 平表没有机房段落标题了，机房信息只能落在这一列。
+    """
+    merged: dict[tuple, dict] = {}
+    for room, items in room_data.items():
+        for m in items:
+            key = (m["quota_no"], m["quota_name"], m["unit"],
+                   round(m.get("skilled_days") or 0, 6),
+                   round(m.get("unskilled_days") or 0, 6))
+            part = (room or "未指定机房", m["quantity"])
+            if key not in merged:
+                item = dict(m)
+                item["_parts"] = [part]
+                merged[key] = item
+            else:
+                merged[key]["quantity"] += m["quantity"]
+                merged[key]["_parts"].append(part)
+
+    out: list[dict] = []
+    for item in merged.values():
+        parts = item.pop("_parts")
+        item["calc_note"] = " + ".join(f"{_short_room(r)} {_fmt_qty(q)}" for r, q in parts)
+        item["skilled_total"] = round((item["skilled_days"] or 0) * item["quantity"], 4)
+        item["unskilled_total"] = round((item["unskilled_days"] or 0) * item["quantity"], 4)
+        out.append(item)
+    out.sort(key=lambda x: _quota_no_sort_key(x["quota_no"]))
+    return out
+
+
+# 表三甲乙的分段口径（2026-11-13 用户要求）：暂时只分「正式部署」和「临时部署」两类，
+# 不再一机房一段 —— A1 那种临时部署单独成一段，其余（A3 各机房）合在正式段里，
+# 具体机房写在 K 列计算说明（如「3楼数据机房01 67」）。
+SECTION_FORMAL = "正式部署"
+SECTION_TEMP = "临时部署"
+
+
+def _room_section_key(room: str, temp_rooms: set[str] | None = None):
+    """机房排序：正式机房按名字，临时部署机房统一排到最后。
+
+    判定不能只看机房名里有没有「临时」二字 —— 实际机房名是「A1栋4F综合机房12」，
+    名字上看不出临时，要靠该段的行有没有 `_temp_segment` 标记（2026-11-13 踩过）。
+    """
+    r = room or ""
+    is_temp = r in (temp_rooms or set())
+    return (1 if is_temp else 0, r)
+
+
+def _merge_section_rows(room_items: list[tuple[str, list[dict]]]) -> list[dict]:
+    """把同一段内各机房的定额行按定额编号合并，各机房数量写进 K 列计算说明。
+
+    合并键带上「是否拆除」和「厂家直装系数」：拆除定额与安装定额是两条不同行，
+    直装系数不同的同编号定额也不能并（单价口径不同）。
+    """
+    from collections import OrderedDict
+    groups: OrderedDict = OrderedDict()
+    for room, items in room_items:
+        for m in items:
+            is_demo = str(m.get("source_category", "")).startswith("拆除_")
+            key = (m["quota_no"], is_demo, m.get("_install_factor") or 0)
+            note = f"{_short_room(room or '未指定机房')} {_fmt_qty(m['quantity'])}"
+            if key in groups:
+                g = groups[key]
+                g["quantity"] += m["quantity"]
+                g["_notes"].append(note)
+            else:
+                g = dict(m)
+                g["_notes"] = [note]
+                groups[key] = g
+
+    out: list[dict] = []
+    for g in groups.values():
+        g["calc_note"] = "；".join(g.pop("_notes"))
+        out.append(g)
+    out.sort(key=lambda g: (_quota_no_sort_key(g["quota_no"]),
+                            str(g.get("source_category", "")).startswith("拆除_")))
+    return out
+
+
+def build_3a_sections(room_data: dict[str, list[dict]]) -> list[tuple[str, list[dict]]]:
+    """表三甲分段：[(段标题, 该段的定额行), ...]。
+
+    - 有临时部署 → 两段：「正式部署」在前、「临时部署」在后；
+    - 没有临时部署 → 只有一段且**不写段标题**（保持平表观感，老项目不受影响）。
+
+    段内跨机房按定额编号合并（数量相加），机房构成落在 K 列计算说明，
+    避免同一定额在段里出现好几行看起来像重复计列。
+    """
+    temp_rooms = {
+        room for room, items in room_data.items()
+        if any(m.get("_temp_segment") for m in (items or []))
+    }
+    formal = [r for r in sorted(room_data.keys()) if r not in temp_rooms and room_data[r]]
+    temp = [r for r in sorted(temp_rooms) if room_data.get(r)]
+
+    sections: list[tuple[str, list[dict]]] = []
+    if formal:
+        sections.append((SECTION_FORMAL,
+                         _merge_section_rows([(r, room_data[r]) for r in formal])))
+    if temp:
+        sections.append((SECTION_TEMP,
+                         _merge_section_rows([(r, room_data[r]) for r in temp])))
+
+    if not sections:
+        return []
+    if len(sections) == 1:
+        # 只有一类（通常是纯正式部署）：不加段标题
+        return [("", sections[0][1])]
+    return sections
 
 
 def _aggregate_per_room(mappings: list[dict]) -> dict[str, list[dict]]:
-    """按机房分组聚合映射（每机房内按定额编号+拆除标志合并）"""
+    """按机房分组聚合映射（每机房内按定额编号+拆除标志合并，组内按定额编号排序）"""
     from collections import OrderedDict
     room_groups: dict[str, OrderedDict] = {}
     for m in mappings:
@@ -1250,10 +3020,11 @@ def _aggregate_per_room(mappings: list[dict]) -> dict[str, list[dict]]:
             groups[key] = dict(m)
             groups[key]["quantity"] = m["quantity"]
 
-    # 计算合计值
+    # 计算合计值；组内按定额编号自然排序（TSY1 → TSY2 → TSY3 → TXL…，编号小的在前）
     result = {}
     for room, groups in room_groups.items():
         merged = list(groups.values())
+        merged.sort(key=lambda g: _quota_no_sort_key(g["quota_no"]))
         for g in merged:
             g["skilled_total"] = round((g["skilled_days"] or 0) * g["quantity"], 4)
             g["unskilled_total"] = round((g["unskilled_days"] or 0) * g["quantity"], 4)
@@ -1280,7 +3051,8 @@ def _write_room_section_3a(ws, mappings: list[dict], start_row: int, room_name: 
     for m in mappings:
         ws.cell(row=row, column=1, value=seq)
         ws.cell(row=row, column=2, value=m["quota_no"])
-        name_cell = m["quota_name"] + (f" (厂家直装{int(m['_install_factor']*100)}%)" if m.get("_install_factor") else "")
+        name_cell = _single_line(m["quota_name"]) + (f" (厂家直装{int(m['_install_factor']*100)}%)"
+                                       if m.get("_install_factor") else "")
         ws.cell(row=row, column=3, value=name_cell)
         ws.cell(row=row, column=4, value=m["unit"])
         for col in (5, 6, 7):
@@ -1302,56 +3074,73 @@ def _write_room_section_3a(ws, mappings: list[dict], start_row: int, room_name: 
 
 
 def generate_table_3a(mappings: list[dict], project_name: str = ""):
-    """输出表三甲 sheet，返回 workbook"""
+    """输出表三甲 sheet（平表），返回 workbook。
+
+    同一定额跨机房合并成一行（数量相加），各机房的数量构成写进 K 列「计算说明」；
+    平表没有机房段落标题，机房信息只落在计算说明列里。
+    """
     wb = Workbook()
     ws = wb.active
     ws.title = "表三甲"
 
     room_data = _aggregate_per_room(mappings)
+    sections = build_3a_sections(room_data)
+    rows = [m for _, items in sections for m in items]
 
-    ws.merge_cells("A1:I1")
+    ws.merge_cells("A1:K1")
     ws["A1"] = "建筑安装工程量预算表（表三）甲"
     ws["A1"].font = Font(bold=True, size=14)
     ws["A1"].alignment = CENTER_ALIGN
 
-    ws.merge_cells("A2:I2")
+    ws.merge_cells("A2:K2")
     ws["A2"] = f"项目名称: {project_name}"
 
     _set_header_row(ws, 4, ["序号", "定额编号", "项目名称", "单位", "数量",
-                             "技工(工日)", "普工(工日)", "技工合计", "普工合计"])
+                             "技工(工日)", "普工(工日)", "技工合计", "普工合计",
+                             "计算系数", "计算说明"])
 
     row = 5
-    grand_skilled = 0
-    grand_unskilled = 0
-
-    for room, items in room_data.items():
-        if not items:
-            continue
-        ws.cell(row=row, column=1, value=room).font = Font(bold=True, size=11)
-        row += 1
-        row, _, room_skilled, room_unskilled = _write_room_section_3a(ws, items, row, room)
-        grand_skilled += room_skilled
-        grand_unskilled += room_unskilled
+    seq = 0
+    for room, items in sections:
+        # 段标题：C 列写段名（正式部署/临时部署）、加粗，其余列留空。
+        # room 为空表示只有一段、不加标题（老项目平表观感）。
+        if room:
+            title = ws.cell(row=row, column=3, value=room)
+            title.font = BOLD_FONT
+            title.alignment = LEFT_ALIGN
+            row += 1
+        for m in items:
+            seq += 1
+            ws.cell(row=row, column=1, value=seq)
+            ws.cell(row=row, column=2, value=m["quota_no"])
+            name_cell = m["quota_name"] + (f" (厂家直装{int(m['_install_factor']*100)}%)" if m.get("_install_factor") else "")
+            ws.cell(row=row, column=3, value=name_cell)
+            ws.cell(row=row, column=4, value=m["unit"])
+            for col in (5, 6, 7):
+                ws.cell(row=row, column=col).number_format = '0.00'
+            ws.cell(row=row, column=5, value=m["quantity"])
+            ws.cell(row=row, column=6, value=m["skilled_days"])
+            ws.cell(row=row, column=7, value=m["unskilled_days"])
+            for col in (8, 9):
+                ws.cell(row=row, column=col).number_format = '0.00'
+            ws.cell(row=row, column=8, value=f"=F{row}*E{row}")
+            ws.cell(row=row, column=9, value=f"=G{row}*E{row}")
+            ws.cell(row=row, column=11, value=m.get("calc_note", ""))
+            row += 1
 
     ws.cell(row=row, column=1, value="合计").font = BOLD_FONT
-    data_start = 5
-    for room, items in room_data.items():
-        if items:
-            data_start += 1
-            break
-    data_end = row - 1
+    data_start, data_end = 5, row - 1
     ws.cell(row=row, column=8).number_format = '0.00'
-    ws.cell(row=row, column=8).value = f"=SUM(H{data_start}:H{data_end})"
+    ws.cell(row=row, column=8).value = f"=SUM(H{data_start}:H{data_end})" if rows else 0
     ws.cell(row=row, column=9).number_format = '0.00'
-    ws.cell(row=row, column=9).value = f"=SUM(I{data_start}:I{data_end})"
+    ws.cell(row=row, column=9).value = f"=SUM(I{data_start}:I{data_end})" if rows else 0
 
     col_widths = {"A": 8, "B": 14, "C": 40, "D": 10, "E": 10,
-                  "F": 12, "G": 12, "H": 12, "I": 12}
+                  "F": 12, "G": 12, "H": 12, "I": 12, "J": 10, "K": 46}
     for col, w in col_widths.items():
         ws.column_dimensions[col].width = w
 
-    total_items = sum(len(v) for v in room_data.values())
-    print(f"  表三甲: {total_items} 项定额, {len(room_data)} 个机房")
+    print(f"  表三甲: {len(rows)} 项定额 / {len(sections)} 个机房段落（段内按定额合并）")
     return wb
 
 
@@ -1379,7 +3168,9 @@ def generate_table_3c(mappings: list[dict], db: QuotaDB, wb: Workbook, project_n
     for room, items in room_data.items():
         if not items:
             continue
-        ws.cell(row=row, column=1, value=room).font = Font(bold=True, size=11)
+        # 机房为空时给个明确标题，避免预算表出现无标题的段落
+        title_row = row
+        ws.cell(row=title_row, column=1, value=room or "未指定机房").font = Font(bold=True, size=11)
         row += 1
         for m in items:
             quota = db.get_by_no(m["quota_no"])
@@ -1394,9 +3185,9 @@ def generate_table_3c(mappings: list[dict], db: QuotaDB, wb: Workbook, project_n
                 total_price = round(total_qty * machine["unit_price"], 2)
                 grand_cost += total_price
                 ws.cell(row=row, column=1, value=seq)
-                ws.cell(row=row, column=2, value=m["quota_no"])
-                ws.cell(row=row, column=3, value=m["quota_name"])
-                ws.cell(row=row, column=4, value=m["unit"])
+                ws.cell(row=row, column=2, value=_single_line(m["quota_no"]))
+                ws.cell(row=row, column=3, value=_single_line(m["quota_name"]))
+                ws.cell(row=row, column=4, value=_single_line(m["unit"]))
                 for col in (5, 7, 8):
                     ws.cell(row=row, column=col).number_format = '0.00'
                 ws.cell(row=row, column=5, value=m["quantity"])
@@ -1409,6 +3200,10 @@ def generate_table_3c(mappings: list[dict], db: QuotaDB, wb: Workbook, project_n
                 ws.cell(row=row, column=10, value=f"=I{row}*H{row}")
                 row += 1
                 seq += 1
+        # 该机房一条仪表都没有（纯材料定额段落）→ 不留下空标题
+        if row == title_row + 1:
+            ws.cell(row=title_row, column=1, value=None)
+            row = title_row
 
     ws.cell(row=row, column=1, value="总计").font = BOLD_FONT
     ws.cell(row=row, column=1, value="总计").font = BOLD_FONT
@@ -1506,6 +3301,8 @@ def write_table_4_material(wb, materials: list[dict], project_name: str = "",
         # 数据行单价/金额列改用普通两位小数格式，避免模板会计格式把 0 显示成横杠"-"
         for _col in (6, 7, 8, 9):  # F/G/H/I：单价、合计除税、增值税、含税
             ws.cell(row=r, column=_col).number_format = "0.00"
+        ws.cell(row=r, column=5).number_format = _QTY_FORMAT  # E 数量：模板会计格式会差一格
+        ws.cell(row=r, column=5).alignment = Alignment(horizontal="right", vertical="center")
         # G/H/I 不写，保留模板公式
         ws.cell(row=r, column=10, value=m.get("supply_type") or SEG_JIA)  # J 供货类型(SUMIFS 判别列)
         ws.cell(row=r, column=11, value=m.get("remark", ""))       # K 备注
@@ -1521,6 +3318,8 @@ def write_table_4_material(wb, materials: list[dict], project_name: str = "",
         ws.cell(row=r, column=9, value=f"=G{r}+H{r}")
         for _col in (6, 7, 8, 9):
             ws.cell(row=r, column=_col).number_format = "0.00"
+        ws.cell(row=r, column=5).number_format = _QTY_FORMAT  # E 数量
+        ws.cell(row=r, column=5).alignment = Alignment(horizontal="right", vertical="center")
         dyn_cells.update({f"G{r}", f"H{r}", f"I{r}"})
         from openpyxl.styles import Border as _Border, Side as _Side
         _s = _Side(style="thin")
@@ -1849,6 +3648,38 @@ def _add_cached_values(filepath: str):
 # 第七部分：主入口
 # ═══════════════════════════════════════════════════════════════
 
+# ── ODF 汇总的 JSON 序列化（键是 tuple，落库/跨进程传参需转成字符串）──
+_ODF_KEY_SEP = "\u0001"
+
+
+def dump_odf_summary(summary: dict) -> dict:
+    """{(类型, 规格): {...}} → 可 JSON 化的 {"类型\\x01规格": {...}}"""
+    out = {}
+    for (name, spec), g in (summary or {}).items():
+        out[f"{name}{_ODF_KEY_SEP}{spec}"] = {
+            "name": g.get("name", name),
+            "spec": g.get("spec", spec),
+            "rows": g.get("rows", 0),
+            "qty_total": g.get("qty_total", 0),
+            "qty_cross": g.get("qty_cross", 0),
+            "qty_out": g.get("qty_out", 0),
+            "test_qty": g.get("test_qty", 0),
+            "room": g.get("room", "") or "",
+            "rooms": sorted(g.get("rooms", []) or []),
+            "peer_rooms": sorted(g.get("peer_rooms", []) or []),
+        }
+    return out
+
+
+def load_odf_summary(data) -> dict:
+    """dump_odf_summary 的逆操作。"""
+    out = {}
+    for k, v in (data or {}).items():
+        name, _, spec = str(k).partition(_ODF_KEY_SEP)
+        out[(name, spec)] = dict(v)
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description="装架图 → 表三甲/表三丙 自动生成")
     parser.add_argument("--rack", help="装架图 Excel 文件路径（确认模式下可选）")
@@ -1859,6 +3690,10 @@ def main():
     parser.add_argument("--confirmed", help="用户确认的设备信息 JSON 文件路径（覆盖解析结果）")
     parser.add_argument("--materials", help="用户确认的完整耗材清单 JSON 文件路径（取代装架图解析）")
     parser.add_argument("--materials-confirmed", help="(已弃用) 用户确认的耗材ODF状态 JSON 文件路径")
+    parser.add_argument("--odf", help="布线表 ODF 汇总 JSON（不传时由 --rack 现场解析布线表）")
+    parser.add_argument("--temp-policy", choices=["include", "exclude"], default="exclude",
+                        help="临时部署（预部署）设备的计列口径：include=计入（临时机房多一段安装+拆除），"
+                             "exclude=只计正式部署")
     args = parser.parse_args()
 
     # ── 定额库路径 ──
@@ -1904,9 +3739,9 @@ def main():
         demolition_items = []
         # 如果有原文件，读取搬迁前对照信息获取旧机房
         relocation_map: dict[str, str] = {}
-        if args.rack and Path(args.rack).exists():
+        rp = RackParser(args.rack) if (args.rack and Path(args.rack).exists()) else None
+        if rp is not None:
             try:
-                rp = RackParser(args.rack)
                 reloc_data = rp.get_relocation_equipment()
                 for d in reloc_data:
                     name = d["name"].replace("\n", "").strip()
@@ -1949,6 +3784,58 @@ def main():
                     "location": "",
                     "room": old_room or eq.get("room", ""),
                 })
+        # ── 临时部署段：用户确认「计入本次预算」时，按「临时部署设备」清单全量计列 ──
+        #
+        # 口径（用户 2026-11-12 确认）：临时清单里的**每一项**都算一次安装 + 一次拆除，
+        # 不要求和设备清单里的名称对得上。理由是清单本身就是现场据实填报的数量，
+        # 对不上往往意味着「这批只在临时机房装、正式清单里没列」，漏掉就是漏算。
+        # 正式部署另按设备清单走，两段互不影响。
+        temp_policy = (getattr(args, "temp_policy", "") or "exclude").lower()
+        temp_segments: list[dict] = []
+        if temp_policy == "include":
+            temp_items = rp.get_temp_deployment() if rp is not None else []
+            for t in temp_items:
+                room_temp = re.sub(r"\s+", "", str(t.get("room") or ""))
+                qty = t.get("quantity") or 0
+                if not room_temp or not qty:
+                    continue
+                eq_type, grade = _guess_temp_type(t["name"], budget_equipments)
+                if not eq_type:
+                    print(f"    ⚠ 临时清单条目无法识别类型，未计列: {t['name']}")
+                seg = {
+                    "name": t["name"],
+                    "category": t.get("category", ""),
+                    "equipment_type": eq_type,
+                    "grade": grade,
+                    "quantity": float(qty),
+                    "unit": t.get("unit", "台"),
+                    "room": room_temp,             # 临时安装落临时机房 → 表三甲多一段
+                    "purchase_status": "new",      # 临时安装一律按新装计（利旧设备也要装一次）
+                    "install_method": "工程队安装",  # 临时段可用厂家直装时，用户另行指定
+                    "commissioning_method": "",
+                    "_temp_segment": True,
+                }
+                temp_segments.append(seg)
+                # 临时装完要拆走：按安装工日 30% 的拆除链
+                demolition_items.append({
+                    "name": t["name"],
+                    "equipment_type": eq_type,
+                    "grade": grade,
+                    "quantity": float(qty),
+                    "location": "",
+                    "room": room_temp,
+                    "_temp_segment": True,
+                })
+            if temp_segments:
+                budget_equipments = budget_equipments + temp_segments
+                print(f"  [临时部署] 清单 {len(temp_segments)} 项，共 "
+                      f"{sum(s['quantity'] for s in temp_segments):.0f} 台 → "
+                      f"{sorted({s['room'] for s in temp_segments})}")
+                for s_ in temp_segments:
+                    print(f"      {s_['name']} x {s_['quantity']:.0f} {s_['unit']} @ {s_['room']}")
+            else:
+                print("  [临时部署] 未读到临时部署清单，按「不计临时段」处理")
+
         if demolition_items:
             print(f"  [拆除设备] {len(demolition_items)} 种，共 {sum(d['quantity'] for d in demolition_items)} 台")
 
@@ -2068,8 +3955,39 @@ def main():
             except Exception as e:
                 print(f"  [警告] 耗材ODF状态加载失败: {e}")
 
+    # ── ODF：优先用会话里已算好的（前端工具产出），否则现场解析布线表 ──
+    odf_summary: dict = {}
+    if args.odf:
+        odf_path = Path(args.odf)
+        if odf_path.exists():
+            try:
+                odf_summary = load_odf_summary(json.loads(odf_path.read_text()))
+                print(f"  [ODF] 载入布线表 ODF 汇总 {len(odf_summary)} 类")
+            except Exception as e:
+                print(f"  [警告] ODF 汇总加载失败: {e}")
+    # 兜底：--odf 为空时，只要给了 --rack 就现场解析布线表。
+    # 旧写法带 `and not use_confirmed_only`，而 agent 生成预算必然传
+    # --confirmed/--materials（confirmed_only=True），永远走不到这里；
+    # 且该分支下 parser_r 根本没定义 —— 等于完全没有兜底，ODF 汇总为空时
+    # TSY2-059 光端对测整条消失（2026-11-13 会话 42）。
+    if not odf_summary and args.rack:
+        try:
+            odf_parser = RackParser(args.rack, load_power=False)
+            odf_summary = odf_parser.odf_summary()
+            if odf_summary:
+                print(f"  [布线表] 现场识别到 ODF 光纤 "
+                      f"{sum(g.get('rows', 0) for g in odf_summary.values())} 条"
+                      f" / {len(odf_summary)} 类")
+        except Exception as e:
+            print(f"  [警告] 现场解析布线表 ODF 失败: {e}")
+    generator.odf_keys = set(odf_summary)
+
     print(f"\n>> 处理耗材表...")
     generator.process_materials(materials)
+
+    if odf_summary:
+        print(f"\n>> 处理 ODF 光端对测...")
+        generator.process_odf(odf_summary)
 
     generator.print_summary()
 
@@ -2522,6 +4440,10 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict,
                     # 设备数据行单价/金额列统一为两位小数，避免模板会计格式把 0 显示成横杠"-"
                     for _col in (6, 7, 8, 9):
                         ws.cell(row=row, column=_col).number_format = "0.00"
+                    # 数量列也要统一：模板行带的是会计格式 `#,##0_);[Red](#,##0))`，
+                    # 尾部 `_)` 会占一个字符宽度，右对齐时整列比插入行（General）偏左一格
+                    ws.cell(row=row, column=5).number_format = _QTY_FORMAT
+                    ws.cell(row=row, column=5).alignment = Alignment(horizontal="right", vertical="center")
                     ws.cell(row=row, column=7, value=f"=F{row}*E{row}")
                     ws.cell(row=row, column=8, value=f"=G{row}*0.13")
                     ws.cell(row=row, column=9, value=f"=G{row}+H{row}")
@@ -2595,6 +4517,9 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict,
             # 设备数据行单价/金额列统一为普通两位小数格式，避免模板会计格式把 0 显示成横杠"-"
             for _col in (6, 7, 8, 9):  # F/G/H/I：单价、合计除税、增值税、含税
                 ws.cell(row=row, column=_col).number_format = "0.00"
+            # 数量列统一格式 + 右对齐（与模板行一致，避免同一列里一半偏左一半偏右）
+            ws.cell(row=row, column=5).number_format = _QTY_FORMAT
+            ws.cell(row=row, column=5).alignment = Alignment(horizontal="right", vertical="center")
             # G/H/I 公式一律按实际行号重写：插行后模板公式仍指向旧行号，已失效
             ws.cell(row=row, column=7, value=f"=F{row}*E{row}")
             ws.cell(row=row, column=8, value=f"=G{row}*0.13")
@@ -2616,7 +4541,7 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict,
         # 列 → (水平对齐, 是否 wrap)（参照 category 二 数据行 44）
         _col_style = {
             1: ("center", True), 2: ("left", True), 3: ("justify", True),
-            4: ("center", False), 5: ("right", True), 6: ("right", True),
+            4: ("center", False), 5: ("right", False), 6: ("right", True),
             7: ("right", True), 8: ("right", False), 9: ("right", False),
             10: ("left", True), 11: ("left", True), 12: ("left", True),
         }
@@ -2760,6 +4685,7 @@ def write_table_4_equipment_v2(wb, equipment: list[dict], config: dict,
 TABLE_3A_COLS = {
     "B": "quota_no", "C": "quota_name", "D": "unit",
     "E": "quantity", "F": "skilled_days", "G": "unskilled_days",
+    "K": "calc_note",   # 计算说明（跨机房合并后的数量构成）
 }
 
 
@@ -2780,6 +4706,15 @@ def write_table_3a_template(ws, rows: list[dict], coord_out: dict | None = None)
     DATA_CAP = DATA_LAST - DATA_FIRST + 1  # 18
     SUBTOTAL_ROW = 27  # 小计（模板原始行号）；再小计=28、总计=29
 
+    # 先给模板数据行拍一份样式快照（字体/对齐/行高）：插行时要靠它复制。
+    # 不能等插行时再去读 DATA_LAST 那行 —— 分段标题行可能正好落在那里，
+    # 一复制就把「加粗」带给了之后所有插出来的行（2026-11-13 项目名称全加粗就是这么来的）。
+    _tpl_font = {col: copy.copy(ws.cell(row=DATA_LAST, column=col).font)
+                 for col in range(1, 13)}
+    _tpl_align = {col: copy.copy(ws.cell(row=DATA_LAST, column=col).alignment)
+                  for col in range(1, 13)}
+    _tpl_height = ws.row_dimensions[DATA_LAST].height
+
     _clear_cols_for_rows(ws, DATA_FIRST, DATA_LAST)  # 清 A-F/J/K/L（非公式列）
     for r in range(DATA_FIRST, DATA_LAST + 1):       # 再清 G（普工，值列，_clear_cols_for_rows 不覆盖）
         if ws.cell(row=r, column=7).value is not None:
@@ -2791,6 +4726,7 @@ def write_table_3a_template(ws, rows: list[dict], coord_out: dict | None = None)
     dyn_cells: set = set()  # 本函数动态写入的公式坐标（插行后行号已是最终值，移位时跳过）
     data = rows or []
     shift = 0
+    data_seq = 0      # 只有真正的定额行占序号，机房段标题行不占
     for i, r in enumerate(data):
         if i < DATA_CAP:
             row = DATA_FIRST + i + shift
@@ -2801,13 +4737,31 @@ def write_table_3a_template(ws, rows: list[dict], coord_out: dict | None = None)
             shift += 1
             row = insert_at
         data_rows.append(row)
-        ws.cell(row=row, column=1, value=i + 1)                                 # A 序号
-        ws.cell(row=row, column=2, value=r.get("quota_no", ""))                 # B 定额编号
-        ws.cell(row=row, column=3, value=r.get("quota_name", ""))               # C 项目名称
-        ws.cell(row=row, column=4, value=r.get("unit", ""))                     # D 单位
+
+        # 机房段标题行：C 列写机房名、加粗，其余列留空（表三甲按机房分段）
+        if "_section" in r:
+            ws.cell(row=row, column=1, value=None)
+            ws.cell(row=row, column=2, value=None)
+            c = ws.cell(row=row, column=3, value=_single_line(r["_section"]))
+            c.font = copy.copy(BOLD_FONT)
+            c.alignment = copy.copy(LEFT_ALIGN)
+            for col in (4, 5, 6, 7, 11):
+                ws.cell(row=row, column=col, value=None)
+            if coord_out is not None:
+                coord_out[row] = {"record_id": None, "cols": {}}
+            continue
+
+        data_seq += 1
+        ws.cell(row=row, column=1, value=data_seq)                              # A 序号
+        ws.cell(row=row, column=2, value=_single_line(r.get("quota_no", "")))   # B 定额编号
+        ws.cell(row=row, column=3, value=_single_line(r.get("quota_name", "")))  # C 项目名称
+        ws.cell(row=row, column=4, value=_single_line(r.get("unit", "")))       # D 单位
         ws.cell(row=row, column=5, value=r.get("quantity", 0) or 0)             # E 数量
         ws.cell(row=row, column=6, value=r.get("skilled_days", 0) or 0)         # F 技工
         ws.cell(row=row, column=7, value=r.get("unskilled_days", 0) or 0)       # G 普工
+        ws.cell(row=row, column=11, value=_single_line(r.get("calc_note", "")))  # K 计算说明
+        # 统一单行、不自动换行：模板部分行自带 wrap_text=True，长名称会折行撑高行
+        _apply_row_style(ws, row, _T3A_ALIGN)
         # 数值列统一为两位小数格式（模板数据行会计格式，避免 0 显示成横杠"-"）
         ws.cell(row=row, column=5).number_format = "0.00"
         ws.cell(row=row, column=6).number_format = "0.00"
@@ -2823,22 +4777,21 @@ def write_table_3a_template(ws, rows: list[dict], coord_out: dict | None = None)
             ws.cell(row=row, column=8).number_format = "0.00"
             ws.cell(row=row, column=9).number_format = "0.00"
             dyn_cells.update({f"H{row}", f"I{row}"})
-            # openpyxl insert_rows 不复制样式：从模板最后预留行(DATA_LAST)复制
-            # 字体/对齐/行高，补 thin 全边框，与模板数据行一致（避免插行行显示
-            # 默认 11号 + 无对齐，与预留行字体大小/对齐不一致）。
-            import copy as _copy
+            # openpyxl insert_rows 不复制样式：用开头拍好的模板样式快照复制
+            # 字体/对齐/行高，再补 thin 全边框（避免插出来的行是默认 11 号 + 无对齐）。
             from openpyxl.styles import Border as _Border, Side as _Side
             _s = _Side(style="thin")
-            _tmpl_row = DATA_LAST  # 模板最后预留行（插行前固定，插行在其后不影响）
-            ws.row_dimensions[row].height = ws.row_dimensions[_tmpl_row].height
-            for col in range(1, 10):
+            ws.row_dimensions[row].height = _tpl_height
+            for col in range(1, 12):
                 _c = ws.cell(row=row, column=col)
-                _t = ws.cell(row=_tmpl_row, column=col)
                 _c.border = _Border(left=_s, right=_s, top=_s, bottom=_s)
-                if _t.font is not None and _t.font != _c.font:
-                    _c.font = _copy.copy(_t.font)
-                if _t.alignment is not None and _t.alignment != _c.alignment:
-                    _c.alignment = _copy.copy(_t.alignment)
+                _c.font = copy.copy(_tpl_font[col])
+                _c.alignment = copy.copy(_tpl_align[col])
+            # 快照里可能带 wrap_text=True → 统一压回单行
+            _apply_row_style(ws, row, _T3A_ALIGN)
+
+    # 项目名称列按实际最长名称放宽，保证单行显示不被截断（只增不减）
+    _fit_text_column(ws, "C", [r.get("quota_name", "") for r in data])
 
     if insertions:
         # insert_rows 只移动单元格、不改写其他单元格公式；对小计/再小计/总计等模板公式
@@ -2910,13 +4863,15 @@ def write_table_3c_template(ws, rows: list[dict], coord_out: dict | None = None)
             row = insert_at
         data_rows.append(row)
         ws.cell(row=row, column=1, value=i + 1)                                 # A 序号
-        ws.cell(row=row, column=2, value=r.get("quota_no", ""))                 # B 定额编号
-        ws.cell(row=row, column=3, value=r.get("quota_name", ""))               # C 项目名称
-        ws.cell(row=row, column=4, value=r.get("unit", ""))                     # D 单位
+        ws.cell(row=row, column=2, value=_single_line(r.get("quota_no", "")))   # B 定额编号
+        ws.cell(row=row, column=3, value=_single_line(r.get("quota_name", "")))  # C 项目名称
+        ws.cell(row=row, column=4, value=_single_line(r.get("unit", "")))       # D 单位
         ws.cell(row=row, column=5, value=r.get("quantity", 0) or 0)             # E 数量
-        ws.cell(row=row, column=6, value=r.get("machine_name", ""))             # F 仪表名称
+        ws.cell(row=row, column=6, value=_single_line(r.get("machine_name", "")))  # F 仪表名称
         ws.cell(row=row, column=7, value=r.get("machine_qty_per_unit", 0) or 0)  # G 消耗量(台班)
         ws.cell(row=row, column=8, value=r.get("machine_unit_price", 0) or 0)   # H 单价(元)
+        # 统一单行、不自动换行（模板部分行自带 wrap_text=True，长名称会折行撑高行）
+        _apply_row_style(ws, row, _T3C_ALIGN)
         # 数值列统一为两位小数格式（模板数据行会计格式，避免 0 显示成横杠"-"）
         ws.cell(row=row, column=5).number_format = "0.00"
         ws.cell(row=row, column=7).number_format = "0.00"
@@ -2948,6 +4903,9 @@ def write_table_3c_template(ws, rows: list[dict], coord_out: dict | None = None)
                     _c.font = _copy.copy(_t.font)
                 if _t.alignment is not None and _t.alignment != _c.alignment:
                     _c.alignment = _copy.copy(_t.alignment)
+            _apply_row_style(ws, row, _T3C_ALIGN)   # 复制回来的 wrap_text 再压回单行
+
+    _fit_text_column(ws, "C", [r.get("quota_name", "") for r in data])
 
     if insertions:
         sheet_title = ws.title

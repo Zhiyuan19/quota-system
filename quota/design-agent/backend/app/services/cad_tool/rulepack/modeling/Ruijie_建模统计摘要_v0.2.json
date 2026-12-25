@@ -1,0 +1,50 @@
+{
+  "vendor": "锐捷",
+  "source_manuals": 34,
+  "records": 170,
+  "hosts": 56,
+  "boards": 59,
+  "modules": 55,
+  "categories": {
+    "host:机箱（总装机箱）": 12,
+    "host:整机": 44,
+    "board:接口板": 34,
+    "board:MPU": 7,
+    "module:风扇": 28,
+    "board:SFU": 18,
+    "module:电源": 27
+  },
+  "host_forms": {
+    "chassis_multi_slot": 12,
+    "cassette_fixed": 34,
+    "cassette_slot": 10
+  },
+  "hosts_with_pending": [
+    "RG-S6990-64OC2XS",
+    "RG-S6580-48CQ8QC",
+    "RG-S6220-48XS4QXS V1.XX",
+    "RG-S6000C-48GT4XS-E",
+    "RG-S6000-24GT/8SFP",
+    "RG-S6000-48GT/4SFP"
+  ],
+  "components_with_explicit_hosts": 114,
+  "components_inventory_only": 0,
+  "records_with_pending": 7,
+  "business_ports_total_fixed_hosts": 2354,
+  "version": "v0.2",
+  "phase": "机箱/单板适配关系针对性探查与补全（2026-12-25）",
+  "modular_hosts": 22,
+  "modular_hosts_with_boards": 21,
+  "host_board_edges": 151,
+  "host_board_edges_by_form": {
+    "chassis_multi_slot": 134,
+    "cassette_slot": 17
+  },
+  "host_power_fan_edges": 157,
+  "boards_with_port_groups": 33,
+  "boards_with_functional_ports": 7,
+  "boards_pending_port_structure": [
+    "M6220-08FC"
+  ],
+  "boards_port_groups_total": 42
+}

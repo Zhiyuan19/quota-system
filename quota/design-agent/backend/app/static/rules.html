@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>规则库 · 通信工程设计规则可视化</title>
+<style>
+:root{--bg:#f7f6f3;--paper:#fff;--ink:#1f1f1f;--ink2:#4a4a4a;--weak:#8a8a8a;--line:#e7e5e0;--line2:#f0efeb;--red:#c8342b;--amber:#c88a1a;--ok:#2e7d4f;--field:#faf9f7;--mono:"SFMono-Regular",Consolas,Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.55 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+a{color:inherit}
+.top{height:48px;background:var(--paper);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 24px;gap:16px;position:sticky;top:0;z-index:5}
+.top .brand{font-weight:600;font-size:14px}
+.top .sub{color:var(--weak);font-size:12px}
+.top .sp{flex:1}
+.btn{border:1px solid var(--line);background:var(--paper);color:var(--ink2);border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer}
+.btn:hover{border-color:var(--ink2);color:var(--ink)}
+.btn.active{background:var(--ink);color:#fff;border-color:var(--ink)}
+.wrap{max-width:1180px;margin:0 auto;padding:18px 24px 60px}
+.tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.tabs button{border:none;background:none;padding:9px 0;font-size:13px;color:var(--weak);cursor:pointer;border-bottom:2px solid transparent}
+.tabs button.active{color:var(--ink);font-weight:600;border-bottom-color:var(--red)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card .k{color:var(--weak);font-size:11px;margin-bottom:6px}
+.card .v{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.card .d{color:var(--weak);font-size:11px;margin-top:4px}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+.panel h3{margin:0 0 10px;font-size:13px}
+.badge{display:inline-block;border-radius:999px;padding:1px 8px;font-size:11px;border:1px solid var(--line);color:var(--weak)}
+.badge.warn{border-color:#ecd9a8;background:#fdf6e6;color:var(--amber)}
+.badge.ok{border-color:#cbe6d6;background:#eef8f1;color:var(--ok)}
+.badge.off{background:#f1f0ec}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{border-bottom:1px solid var(--line2);padding:7px 8px;text-align:left;vertical-align:top}
+th{color:var(--weak);font-weight:500;font-size:11px}
+tr.click{cursor:pointer}
+tr.click:hover{background:var(--field)}
+.mono{font-family:var(--mono);font-size:11px;word-break:break-all}
+.search{display:flex;gap:8px;margin-bottom:12px}
+.search input,.search select{border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:12px;background:var(--paper);color:var(--ink);min-width:160px}
+.rule{border-left:3px solid var(--line);padding:8px 12px;margin:8px 0;background:var(--field);border-radius:0 8px 8px 0}
+.rule .id{font-family:var(--mono);color:var(--red);font-size:11px}
+.rule .t{font-weight:600;margin:2px 0}
+.rule .b{color:var(--ink2);white-space:pre-wrap;font-size:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer;background:var(--paper)}
+.chip.active{background:var(--ink);color:#fff;border-color:var(--ink)}
+.drawer{position:fixed;right:0;top:0;bottom:0;width:min(520px,92vw);background:var(--paper);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(0,0,0,.08);padding:16px 18px;overflow:auto;display:none;z-index:20}
+.drawer.open{display:block}
+.drawer h2{font-size:14px;margin:0 0 8px}
+.drawer pre{background:var(--field);border:1px solid var(--line2);border-radius:8px;padding:10px;font-size:11px;overflow:auto;white-space:pre-wrap}
+.close{float:right;cursor:pointer;color:var(--weak)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:760px){.grid2{grid-template-columns:1fr}}
+.bar{height:10px;border-radius:5px;background:var(--line2);overflow:hidden;display:flex;margin:6px 0}
+.bar i{display:block;height:100%}
+.muted{color:var(--weak);font-size:12px}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand">规则库</div>
+  <div class="sub" id="verLine">规则资产包 · 加载中…</div>
+  <div class="sp"></div>
+  <a class="btn" href="/" style="text-decoration:none">← 返回设计中心</a>
+</div>
+<div class="wrap">
+  <div class="tabs">
+    <button data-tab="overview" class="active">规则总览</button>
+    <button data-tab="rules">规则条文</button>
+    <button data-tab="templates">数据模板</button>
+    <button data-tab="version">版本与签字</button>
+  </div>
+  <div id="content"></div>
+</div>
+<div class="drawer" id="drawer"><span class="close" onclick="closeDrawer()">✕ 关闭</span><div id="drawerBody"></div></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let TAB = (new URLSearchParams(location.search).get('tab')) || 'overview';
+let RP = {};
+const api = (p) => fetch('/api' + p).then(r => r.json());
+
+function openDrawer(html){ $('#drawerBody').innerHTML = html; $('#drawer').classList.add('open'); }
+function closeDrawer(){ $('#drawer').classList.remove('open'); }
+
+async function boot(){
+  RP.summary = await api('/rulepack/summary');
+  $('#verLine').textContent = `规则包 ${RP.summary.rulepack_version || ''} · ${RP.summary.counts.models} 个型号 · ${RP.summary.counts.optical_modules} 条光模块 · ${RP.summary.counts.forms} 种形态`;
+  document.querySelectorAll('.tabs button').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === TAB);
+    b.onclick = () => { TAB = b.dataset.tab; history.replaceState(null,'','?tab='+TAB); document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('active',x.dataset.tab===TAB)); render(); };
+  });
+  render();
+}
+async function render(){
+  if (TAB === 'overview') return renderOverview();
+  if (TAB === 'rules') return renderRules();
+  if (TAB === 'templates') return renderTemplates();
+  if (TAB === 'version') return renderVersion();
+}
+async function renderOverview(){
+  const s = RP.summary, c = s.counts;
+  const libs = await api('/rulepack/libraries');
+  const pending = s.golden && s.golden.business_signoff_pending;
+  $('#content').innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="k">规则包版本</div><div class="v">${esc(s.rulepack_version)}</div><div class="d">${esc(s.created_at||'')}</div></div>
+      <div class="card"><div class="k">设备形态</div><div class="v">${c.forms}</div><div class="d">端口怎么排</div></div>
+      <div class="card"><div class="k">型号规格</div><div class="v">${c.models}</div><div class="d">端口排多少</div></div>
+      <div class="card"><div class="k">光模块字典</div><div class="v">${c.optical_modules}</div><div class="d">8 个速率系列</div></div>
+      <div class="card"><div class="k">组网规范</div><div class="v">${c.topology_rules}</div><div class="d">未接入流水线（仅参考）</div></div>
+    </div>
+    <div class="panel"><h3>签字状态 <span class="badge ${pending ? 'warn' : 'ok'}">${pending ? '工程放行 · 业务方未签' : '已签'}</span></h3>
+      <div class="muted">${esc(s.signoff && s.signoff.note || s.golden.signoff_scope || '')}</div></div>
+    <div class="panel"><h3>规则资产库（8 库）</h3>
+      <table><thead><tr><th>库</th><th>条目数</th><th>用途</th></tr></thead><tbody>
+      ${libs.libraries.map(l => `<tr><td><b>${esc(l.name)}</b></td><td class="mono">${l.count}</td><td class="muted">${esc(l.note)}</td></tr>`).join('')}
+      </tbody></table></div>
+    <div class="panel"><h3>怎么用这套规则</h3>
+      <div class="muted">在项目工作台点「按规则默认生成（端口/布线/耗材）」：系统按项目 + 设备清单自动生成网络设备的分类型端口表、布线表、耗材（SUMIFS 汇总）；有特殊要求时在对话窗提，用户要求优先于规则默认值。</div></div>`;
+}
+function ruleCard(id, title, body){
+  return `<div class="rule" id="rule-${esc(id)}"><div class="id">${esc(id)}</div><div class="t">${esc(title)}</div><div class="b">${esc(typeof body === 'string' ? body : JSON.stringify(body, null, 2))}</div></div>`;
+}
+function flattenRules(obj){
+  const out = [];
+  if (!obj || typeof obj !== 'object') return out;
+  Object.entries(obj).forEach(([k,v]) => {
+    if (['purpose','representation','dsl_version','rules_source','rule_kinds','classification_note','compile_pipeline','action_enum','constraints','content_status','deferred_to','note'].includes(k)) return;
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') out.push({id:k, title:k, body:String(v)});
+    else if (Array.isArray(v)) out.push({id:k, title:k, body:JSON.stringify(v,null,2)});
+    else if (v && typeof v === 'object') out.push({id:k, title:v.title || v.name || k, body: JSON.stringify(v, null, 2)});
+  });
+  return out;
+}
+async function renderRules(){
+  const d = await api('/rulepack/rules');
+  const pa = flattenRules(d.port_allocation), br = flattenRules(d.business_rules), en = d.enums || {};
+  const haModels = (d.high_availability && d.high_availability.models) || [];
+  $('#content').innerHTML = `
+    <div class="panel"><h3>端口占用规则（R1–R5）</h3>${pa.map(x => ruleCard(x.id, x.title, x.body)).join('') || '<div class="muted">无</div>'}</div>
+    <div class="panel"><h3>线缆选型与业务规则</h3>${br.map(x => ruleCard(x.id, x.title, x.body)).join('') || '<div class="muted">无</div>'}</div>
+    <div class="panel"><h3>连接器矩阵 / 枚举</h3>
+      <div class="grid2">${Object.entries(en).map(([k,v]) => `<div><div class="muted" style="margin-bottom:4px">${esc(k)}</div><div class="rule"><div class="b">${esc(Array.isArray(v) ? v.join('、') : JSON.stringify(v))}</div></div></div>`).join('')}</div></div>
+    <div class="panel"><h3>高可用组网技术库 HA-1..4</h3>${haModels.map(m => ruleCard(m.id || m.name || '', m.name || m.label || '高可用技术', m)).join('') || '<div class="muted">无</div>'}</div>
+    <div class="panel"><h3>组网规范 <span class="badge off">未接入流水线 · 仅参考</span></h3>
+      <div class="muted" style="margin-bottom:8px">${esc(d.topology_status || '')} ${esc(d.topology_note || '')}</div>
+      <pre class="mono" style="max-height:280px;overflow:auto;background:var(--field);padding:10px;border-radius:8px">${esc(JSON.stringify(d.topology_rules, null, 2))}</pre></div>`;
+}
+async function renderTemplates(){
+  const forms = await api('/rulepack/forms');
+  const specs = await api('/rulepack/specs');
+  const mods = await api('/rulepack/modules');
+  const media = await api('/rulepack/media');
+  RP.specs = specs.specs; RP.forms = forms.forms; RP.mods = mods; RP.media = media;
+  $('#content').innerHTML = `
+    <div class="panel"><h3>设备形态库（${forms.forms.length}）<span class="badge">端口怎么排</span></h3>
+      <table><thead><tr><th>形态</th><th>名称</th><th>适用</th><th>编号法</th><th>说明</th></tr></thead><tbody>
+      ${forms.forms.map(f => `<tr><td class="mono">${esc(f.id)}</td><td><b>${esc(f.label)}</b></td><td>${esc(f.applies_to||'')}</td><td class="mono">${esc(f.numbering||'')} ${esc(f.port_no_format||'')}</td><td class="muted">${esc((f.deferred||[]).join('；'))}</td></tr>`).join('')}
+      </tbody></table></div>
+    <div class="panel"><h3>型号规格库（${specs.count}）<span class="badge">端口排多少 · 点击看端口画像</span></h3>
+      <div class="search"><input id="specQ" placeholder="搜索型号 / 系列 / 分类" oninput="filterSpecs()"><select id="specVendor" onchange="filterSpecs()"><option value="">全部厂家</option>${[...new Set(specs.specs.map(s=>s.vendor))].map(v=>`<option>${esc(v)}</option>`).join('')}</select><select id="specForm" onchange="filterSpecs()"><option value="">全部形态</option>${[...new Set(specs.specs.map(s=>s.form))].map(v=>`<option>${esc(v)}</option>`).join('')}</select></div>
+      <div id="specTable"></div></div>
+    <div class="panel"><h3>光模块字典（${mods.count}）</h3>
+      <div class="search"><input id="modQ" placeholder="搜索型号 / 封装 / 连接器" oninput="filterMods()"><select id="modSeries" onchange="filterMods()"><option value="">全部速率系列</option>${Object.keys(mods.by_speed||{}).map(k=>`<option>${esc(k)}</option>`).join('')}</select></div>
+      <div id="modTable"></div></div>
+    <div class="panel"><h3>线缆介质库</h3><pre class="mono" style="max-height:240px;overflow:auto;background:var(--field);padding:10px;border-radius:8px">${esc(JSON.stringify(media, null, 2))}</pre></div>`;
+  filterSpecs(); filterMods();
+}
+function filterSpecs(){
+  const q = ($('#specQ').value||'').toLowerCase(), v = $('#specVendor').value, f = $('#specForm').value;
+  const rows = (RP.specs||[]).filter(s => (!q || (s.vendor+s.model+s.series+s.category).toLowerCase().includes(q)) && (!v || s.vendor===v) && (!f || s.form===f));
+  $('#specTable').innerHTML = `<table><thead><tr><th>厂家</th><th>型号</th><th>形态</th><th>分类</th><th>端口组</th><th>功能口</th><th></th></tr></thead><tbody>
+    ${rows.slice(0,200).map(s => `<tr class="click" onclick="showProfile('${esc(s.model)}')"><td>${esc(s.vendor)}</td><td><b>${esc(s.model)}</b></td><td class="mono">${esc(s.form)}</td><td>${esc(s.category||'')}</td><td class="mono">${(s.groups||[]).map(g => `${g.count}×${g.speed}(${g.port_type})`).join(' + ')}</td><td class="mono">${(s.functional_ports||[]).map(f=>f.name||f.role).join('/')}</td><td><span class="btn">端口画像</span></td></tr>`).join('')}
+    </tbody></table><div class="muted" style="margin-top:6px">共 ${rows.length} 个型号${rows.length>200?'（显示前 200）':''}</div>`;
+}
+async function showProfile(model){
+  openDrawer(`<h2>${esc(model)} · 端口画像</h2><div class="muted">按规则内核型号规格库展开的物理端口（只读预览）</div><div id="profBox" style="margin-top:10px">计算中…</div>`);
+  const p = await api('/rulepack/specs/' + encodeURIComponent(model) + '/port-profile');
+  if (p.error){ $('#profBox').innerHTML = `<div class="badge warn">${esc(p.error)}</div>`; return; }
+  const total = p.physical_ports || 1;
+  const seg = (n,c) => `<i style="width:${(n/total*100).toFixed(1)}%;background:${c}"></i>`;
+  $('#profBox').innerHTML = `
+    <div class="cards" style="grid-template-columns:repeat(2,1fr)">
+      <div class="card"><div class="k">物理端口</div><div class="v">${p.physical_ports}</div></div>
+      <div class="card"><div class="k">已配模块</div><div class="v">${p.with_module}</div></div>
+      <div class="card"><div class="k">模块「空」光口</div><div class="v">${p.empty_module}</div></div>
+      <div class="card"><div class="k">电口固化</div><div class="v">${p.copper}</div></div>
+      <div class="card"><div class="k">功能口</div><div class="v">${p.functional}</div></div>
+      <div class="card"><div class="k">闭合校验</div><div class="v" style="font-size:13px">${p.with_module+p.empty_module+p.copper+p.functional === p.physical_ports ? '✅ 四项之和 = 物理端口' : '⚠ 不闭合'}</div></div>
+    </div>
+    <div class="bar">${seg(p.with_module,'#2e7d4f')}${seg(p.empty_module,'#c8c4bb')}${seg(p.copper,'#c88a1a')}${seg(p.functional,'#5b7fb8')}</div>
+    <div class="muted">绿=已配模块 · 灰=空 · 黄=电口 · 蓝=功能口</div>
+    ${(p.notes||[]).length ? `<pre class="mono" style="margin-top:8px">${esc((p.notes||[]).join('\n'))}</pre>`:''}
+    <table style="margin-top:8px"><thead><tr><th>端口</th><th>角色</th><th>速率</th><th>介质</th><th>模块</th></tr></thead><tbody>
+    ${(p.sample_ports||[]).map(x => `<tr><td class="mono">${esc(x.port)}</td><td class="mono">${esc(x.role)}</td><td>${esc(x.speed||'')}</td><td>${esc(x.media||'')}</td><td>${esc(x.module||'')}</td></tr>`).join('')}
+    </tbody></table><div class="muted">（示例前 30 个端口）</div>`;
+}
+function filterMods(){
+  const q = ($('#modQ').value||'').toLowerCase(), s = $('#modSeries').value;
+  const items = ((RP.mods && RP.mods.modules) || []).filter(m => {
+    const str = JSON.stringify(m).toLowerCase();
+    return (!q || str.includes(q)) && (!s || String(m.speed||m.series||'') === s);
+  });
+  const cols = Object.keys(items[0] || {}).slice(0, 8);
+  $('#modTable').innerHTML = `<table><thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>
+    ${items.slice(0,150).map(m => `<tr>${cols.map(c=>`<td class="mono">${esc(m[c])}</td>`).join('')}</tr>`).join('')}
+    </tbody></table><div class="muted" style="margin-top:6px">命中 ${items.length} 条${items.length>150?'（显示前 150）':''}</div>`;
+}
+async function renderVersion(){
+  const v = await api('/rulepack/version');
+  $('#content').innerHTML = `
+    <div class="panel"><h3>版本绑定（七份基线）</h3>
+      <table><thead><tr><th>绑定项</th><th>版本</th></tr></thead><tbody>
+      ${Object.entries(v.version_binding||{}).map(([k,x])=>`<tr><td class="mono">${esc(k)}</td><td class="mono">${esc(x)}</td></tr>`).join('')}
+      </tbody></table>
+      <div class="muted" style="margin-top:8px">签字状态：${v.business_signoff_pending ? '<span class="badge warn">工程放行 · 业务方待签</span>' : '<span class="badge ok">已签</span>'}</div></div>
+    <div class="panel"><h3>文件指纹（sha256）</h3>
+      <table><thead><tr><th>文件</th><th>大小</th><th>sha256</th></tr></thead><tbody>
+      ${(v.files||[]).map(f=>`<tr><td class="mono">${esc(f.file)}</td><td class="mono">${f.bytes}</td><td class="mono">${esc((f.sha256||'').slice(0,24))}…</td></tr>`).join('')}
+      </tbody></table></div>`;
+}
+boot();
+</script>
+</body>
+</html>

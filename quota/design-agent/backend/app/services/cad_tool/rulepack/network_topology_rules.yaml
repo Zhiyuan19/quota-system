@@ -1,0 +1,723 @@
+# 组网拓扑规则库（可复用）—— 提取自《天翼全栈云4.0建设方案总册 v2.2》
+#
+# 定位：把文档中「设备间连线」的规范性描述归一成机器可读的链路规格表，
+#       供组网解析层做「角色对角色 → 链路数量/速率/形态」的确定性校验。
+#
+# 提取原则：
+#   · 每一条规则必须能溯源到原文（source = 章节号 + PDF 页码），不臆造、不外推；
+#   · 原文给的是范围/可选项的，保留原文口径并标注 optional_range，不收敛成单值；
+#   · 原文没写数量、只写了带宽设计公式的，保留公式原文；
+#   · 与业务方既定口径（PL-1…PL-6 / HA-1…HA-4）不合并、不覆盖，本库只做「规范性事实」登记。
+#
+# 数据性质：规范文档的结构化提取，不是模板样例、不是评测基线。status 未签字。
+
+version: "0.1-topology-lib-v1.0"
+topology_library_version: "0.1-topology-lib-v1.0"
+status: pending_business_signoff
+updated_at: "2026-12-22"
+source: "《天翼全栈云4.0建设方案总册 v2.2》（390 页，2024-12 版）第3章 物理网络设计 / 第4.4节 弹性网络 / 第8章 智能计算建设方案"
+
+fields:
+  id: "规则标识"
+  category: "分类（ARCH 架构 / LINK 角色间链路 / SRV 服务器接入 / MGMT 管理网 / OPT 光模块 / PLAN 规划与模型 / AI 智算网络 / NFV 网元组网）"
+  rule: "规范正文（尽量保留原文措辞）"
+  form: "结构化表达（count 链路条数 / speed 速率 / owner 链路归属 / topology 形态）"
+  level: "硬规则（原文陈述式要求）/ 参考（原文建议或可选）"
+  source: "章节号 + PDF 页码"
+  note: "口径说明或不确定性"
+
+# ============================================================
+# 一、ARCH 架构骨架
+# ============================================================
+architecture:
+  - id: ARCH-1
+    category: ARCH
+    rule: "全栈云4.0 物理网络架构定义综合接入区、高速转发区、业务资源区和带外管理区四个逻辑区。综合接入区负责内外联功能，高速转发区是连接各分区的转发平面，业务资源区是承载业务服务器的统一资源池。"
+    form: {zones: [综合接入区, 高速转发区, 业务资源区, 带外管理区], decoupled: true}
+    level: 硬规则
+    source: "3.2 分区模块化设计 · p11-12"
+    note: "物理拓扑与逻辑拓扑解耦，功能分区通过 overlay（VPC 隔离）实现；安全分区见 4.10、智算分区见 8.2（原文 9.2）"
+
+  - id: ARCH-2
+    category: ARCH
+    rule: "物理网络采用纯 Underlay 三层路由组网，Service-Leaf / Server-leaf 为服务器 Underlay 网关。"
+    form: {underlay: "纯三层路由", gateway: "Service-Leaf / Server-Leaf"}
+    level: 硬规则
+    source: "3.3 物理网络拓扑设计 · p12"
+
+  - id: ARCH-3
+    category: ARCH
+    rule: "三层CLOS 架构——超大规模全量资源池，典型配置单AZ 支持10000 台服务器；Super Spine 为高速互联层，一个AZ 内 Super Spine 采用8 台16 槽框式核心交换机独立组网；一个POD 内 Spine 采用4 台框式核心交换机独立组网（可减为2 台）。"
+    form: {cells_per_az: 10000, superspine_per_az: 8, superspine_slots: 16, spine_per_pod: 4, spine_per_pod_min: 2}
+    level: 硬规则
+    source: "3.3.1 单AZ 内网络架构设计 · p13-14"
+    note: "扩容判据：Spine/SuperSpine 使用端口超过满配 60% 时需扩容（p13）"
+
+  - id: ARCH-4
+    category: ARCH
+    rule: "两层CLOS 架构——中规模资源池，典型配置单AZ 支持5000 台服务器；一个AZ 内的 Spine 采用4 台核心交换机独立组网。"
+    form: {cells_per_az: 5000, spine_per_az: 4}
+    level: 硬规则
+    source: "3.3.1 单AZ 内网络架构设计 · p14"
+    note: "若扩容超过最大承载量，需在使用量达 60% 时改造为三层CLOS（p15）"
+
+  - id: ARCH-5
+    category: ARCH
+    rule: "小规模架构——单AZ 支持500 台服务器；可不设高速转发区交换模块；核心交换机作为 Spine、Border-Leaf、DCI-Leaf 的融合角色；Server-leaf 与 Service-leaf 直接下挂核心交换机；管理区采用接入+核心两层组网。"
+    form: {cells_per_az: 500, superspine: 0, spine: 0, core_fused_roles: [Spine, Border-Leaf, DCI-Leaf]}
+    level: 参考
+    source: "3.3.1.3 小规模架构功能分区设计 · p16-17"
+    note: "原文明确「仅作为扩容参考，不再作为新建资源池推荐方案」"
+
+  - id: ARCH-6
+    category: ARCH
+    rule: "云功能模块单独一个POD，外网接入模块和骨干网接入模块接入到云功能POD 的 spine 上。"
+    form: {cloud_func_pod: 1, attach_to: "云功能POD 的 spine"}
+    level: 硬规则
+    source: "3.3.1.1 三层CLOS 架构功能分区设计 · p14"
+    note: "两层CLOS 架构下「业务资源模块和云功能模块无特殊部署」（3.3.1.2 p15）"
+
+  - id: ARCH-7
+    category: ARCH
+    rule: "管理区：AZ 管理核心作为 AZ 内唯一出口；POD 内采用接入+汇聚+核心组网，POD 管理核心作为 POD 内唯一出口，上联 AZ 管理核心；带外接入交换机上联带外汇聚，带外汇聚上联 POD 管理核心；业务管理接入交换机上联业务管理汇聚，业务管理汇聚上联 POD 管理核心。"
+    form: {mgmt_chain: "接入 → 汇聚 → POD 管理核心 → AZ 管理核心", unique_egress: [POD 管理核心, AZ 管理核心]}
+    level: 硬规则
+    source: "3.3.1.1 · p14 / 3.4.4 · p45-47"
+    note: "两层CLOS 架构无多 POD 情况，不需要配置 POD 管理核心，汇聚直接上联 AZ 管理核心（p47）"
+
+  - id: ARCH-8
+    category: ARCH
+    rule: "高速网络独立于通算网络与智算网络，用于标卡裸金属访问 OceanFS 和 iSCSI 网关存储服务；两层CLOS 架构（Leaf 层 + Spine 层），Leaf 收敛比 1:1；Spine 可根据规模配置 2 台、4 台、8 台；Spine 与 Leaf 之间为全三层网络，通过 EBGP 发布主机路由。"
+    form: {layers: [Leaf, Spine], convergence: "1:1", spine_count: [2, 4, 8]}
+    level: 硬规则
+    source: "3.3.5 高速网络组网 · p22"
+
+  - id: ARCH-9
+    category: ARCH
+    rule: "HPFS-HBlock 融合节点 / HPFS-Lava 融合节点服务器存储内网接入 100G 接入交换机（LAVA-Leaf / HBlock-Leaf）；服务器单台上联 2*100GE 端口；接入交换机通过 2*100GE 端口横联，每两台 Leaf 交换机组成一个内网集群；接入交换机无需 SPINE 交换机。"
+    form: {server_uplink: "2*100GE", leaf_interconnect: "2*100GE", cluster_size: 2, spine: 0}
+    level: 硬规则
+    source: "3.3.6 HPFS-LAVA/HPFS-HBlock 存储网络组网 · p23"
+
+  - id: ARCH-10
+    category: ARCH
+    rule: "单 Region 多AZ 架构网络拓扑俯视图：AZ 间链路基础为 2 个链路，标准为 4 个链路。"
+    form: {az_link_min: 2, az_link_std: 4}
+    level: 参考
+    source: "3.3.2 多AZ 网络架构俯视图 · p17"
+    note: "原文标注「链路类型以实际项目为准」"
+
+  - id: ARCH-11
+    category: ARCH
+    rule: "多AZ 出口设计：DCI 以及 SR 互联均通过波分等设备直连；双TC 部署，对应至少 2 个公网出口；通过 DCI-leaf 互联跨AZ 互通，跨AZ 的 DCI 之间通过 IBGP 传递路由；SR 与本AZ 的 DCI-leaf 口字型组网，SR 与 DCI-Leaf 的链路带宽需匹配 AZ 出口带宽。"
+    form: {sr_dci_leaf: "口字型", tc_egress_min: 2, cross_az_routing: IBGP}
+    level: 硬规则
+    source: "3.3.3 多AZ 出口设计 · p19"
+
+  - id: ARCH-12
+    category: ARCH
+    rule: "跨AZ 的 SR 横连逃生为必须的场景：采用静态对接，或 SR 有多出口（多种运营商单线/双线/三线接入）。若多出口均采用 EBGP 对接且满足省侧路由联动发布/撤销，则跨AZ 的 SR 横连逃生为非必须。"
+    form: {sr_cross_az_escape: "条件必须"}
+    level: 硬规则
+    source: "3.3.3 多AZ 出口设计 · p19"
+
+  - id: ARCH-13
+    category: ARCH
+    rule: "双AZ + 独立仲裁区组网：适用于双AZ 建设并配置独立仲裁区（仲裁区作为简化版 AZ3，无其他业务资源服务器）；仲裁区 DCI 链路不支持作为 AZ1 与 AZ2 之间链路故障场景的逃生路径（可选 10G 链路）。"
+    form: {arbitration_zone: "简化版AZ3", escape_path: false, optional_speed: "10G"}
+    level: 硬规则
+    source: "3.3.4 双AZ+独立仲裁区组网 · p20-21"
+
+  - id: ARCH-14
+    category: ARCH
+    rule: "单AZ 扩容双AZ 时，需要保证新建 AZ 与已建 AZ 架构一致（如原 AZ 为三层CLOS，新建 AZ 必须为三层CLOS）；spine 和 superspine 选型无需与已建 AZ 选型一致。"
+    form: {expansion_arch_consistency: true}
+    level: 硬规则
+    source: "3.6.1.1 网络设备选型标准 · p53"
+
+  - id: ARCH-15
+    category: ARCH
+    rule: "DCI-leaf、spine 以及 superspine 优先选用 100GE 盒式交换机；无法选用 100GE 盒式场景时，参考原框式选型方案；三层CLOS 架构 spine 设备上下行收敛比均按照 1:3 建设。"
+    form: {prefer: "100GE 盒式", three_tier_spine_convergence: "1:3"}
+    level: 硬规则
+    source: "3.6.1.1 网络设备选型标准 · p53"
+
+# ============================================================
+# 二、LINK 角色间链路规格
+# ============================================================
+links:
+  # ---- 高速转发区 ----
+  - id: LINK-1
+    category: LINK
+    rule: "Super Spine：8 台 Super Spine 与所有 POD 的 4 台 Spine Full-mesh 连接。"
+    form: {from: SUPERSPINE, to: SPINE, count: "4", speed: "100GE", topology: "full-mesh", owner: "每台SuperSpine ↔ 每POD 4 台Spine"}
+    level: 硬规则
+    source: "3.4.1 高速转发区 · p23"
+    note: "8×4 全互联，每对 Spine–SuperSpine 之间 1 条（Full-mesh 表述）"
+
+  - id: LINK-2
+    category: LINK
+    rule: "Spine：所有 Leaf 与本POD/AZ 内的 4 台 Spine Full-mesh 连接；收敛比 Spine 层到接入 Leaf 和 Super Spine 的上下行收敛比为 1:1。"
+    form: {from: SPINE, to: LEAF, count: "4", speed: "100GE", topology: "full-mesh", convergence: "1:1"}
+    level: 硬规则
+    source: "3.4.1 高速转发区 · p23"
+    note: "与 3.6.1.2「Leaf 上下行收敛比 1:2.5（4*100GE/40GE 上联 Spine）」并存——前者是 3.4.1 对 CLOS 交换模块的口径，后者是 3.6.1.2 的 Leaf 选型模型口径，两处数值不同，属原文冲突，未收敛"
+
+  - id: LINK-3
+    category: LINK
+    rule: "Spine 之间无横向链路，这个模块是物理网络的数据交换部分，负责承载各个模块之间交互的流量。"
+    form: {spine_to_spine: "无横向链路"}
+    level: 硬规则
+    source: "3.4.1 高速转发区 · p23"
+
+  - id: LINK-4
+    category: LINK
+    rule: "三层CLOS 架构 Spine 层：标准配置为 4 槽及以上框式设备；上行端口均为 100GE；每个板卡 16 个端口用于下联 Leaf，16 个端口用于上联 Super Spine，保证收敛比为 1:1。"
+    form: {per_card_down: 16, per_card_up: 16, speed: "100GE", convergence: "1:1"}
+    level: 硬规则
+    source: "3.6.1.9 框式交换机选型与建设模型 · p56"
+
+  - id: LINK-5
+    category: LINK
+    rule: "两层CLOS 架构下，每个板卡 32 个端口用于下联 Leaf，4 个端口用于上联 B-Leaf 和 DCI-Leaf（上联 DCI-Leaf 的带宽可按需配置）；Spine 层设备标准配比为 4 个 Spine。"
+    form: {per_card_down: 32, per_card_up_bleaf_dci: 4, spine_count: 4}
+    level: 硬规则
+    source: "3.6.1.9 框式交换机选型与建设模型 · p56"
+
+  # ---- 综合接入区 ----
+  - id: LINK-6
+    category: LINK
+    rule: "B-Leaf：2 台 B-Leaf 独立部署；上行：每台 B-Leaf 按带宽需求上联两台 SR 出口路由器和大客户接入交换机；下行：每台 B-leaf 到 Spine 配置 4*100GE 链路，按需扩容；横联：按照 Spine 带宽:B-Leaf 互联带宽 2:1 配置，互联至少配置 2*100GE 或 8*25GE 链路。"
+    form: {bleaf_count: 2, to_spine: "4*100GE", peer_link: "2*100GE 或 8*25GE", ratio: "Spine:B-Leaf = 2:1"}
+    level: 硬规则
+    source: "3.4.2.1 外网接入模块 · p24"
+
+  - id: LINK-7
+    category: LINK
+    rule: "综合接入：大客户接入交换机堆叠部署。单台交换机（包括 10G、25G 和 100G 交换机）采用 4*40GE/4*100GE 双上联至两台 B-Leaf/业务核心，每台 B-leaf/业务核心各 1 个端口。"
+    form: {stack: true, uplink: "4*40GE/4*100GE 双上联至两台B-Leaf", per_peer_port: 1}
+    level: 硬规则
+    source: "3.4.2.1 外网接入模块 · p24"
+    note: "原文作「每台B-leaf/业务核心连个端口」，按上文语境应为「各 1 个端口」——原文疑似笔误，此处按双上联语义登记"
+
+  - id: LINK-8
+    category: LINK
+    rule: "防火墙：平台管理防火墙独立旁挂部署，只做平台集群公网管理业务策略，不承载租户业务流量，与 2 台 B-Leaf 交叉互联。"
+    form: {from: CFW, to: BLEAF, count: "4*10GE（25GE 降速）", topology: "交叉互联", count_peers: 2}
+    level: 硬规则
+    source: "3.4.2.1 外网接入模块 · p24-25 / 3.6.1.3 B-Leaf 模型1 · p53"
+
+  - id: LINK-9
+    category: LINK
+    rule: "可编程交换机（可选）：仅在 AZ1 与 AZ2 部署，每台服务器 4*100GE 接口双上联至 2 台 B-leaf；管理口上联云功能POD 的业务管理接入交换机。"
+    form: {from: "可编程交换机服务器", to: BLEAF, count: "4*100GE 双上联至2台B-Leaf", zones: [AZ1, AZ2]}
+    level: 参考
+    source: "3.4.2.1 外网接入模块 · p25"
+
+  - id: LINK-10
+    category: LINK
+    rule: "骨干网接入模块由两台 DCI-Leaf 组成，通过 10G/40G/100G 链路与其他 AZ 的 DCI-Leaf 节点、骨干网核心节点 Full-Mesh 互联；在非多AZ 资源池建设中，可不设置该模块。"
+    form: {dci_leaf_count: 2, speed: "10G/40G/100G", topology: "full-mesh", optional_single_az: true}
+    level: 硬规则
+    source: "3.4.2.2 骨干网接入模块 · p26"
+
+  - id: LINK-11
+    category: LINK
+    rule: "DCI-Leaf 链路带宽设计：单台 DCI-Leaf 与每个远端AZ 互联带宽 a 按需配置，每台远端 DCI-Leaf 至少配置 1*100GE 链路互联；初始建设可采用口字型组网。单台 DCI-Leaf 下联 Spine 带宽 b=a*2，每台 Spine 至少配置 1*100GE 链路。DCI-Leaf 之间的互联带宽 c=a=b*1/2，至少配置 2*100GE 链路。"
+    form: {remote_min: "1*100GE", to_spine: "b=a*2（每台Spine ≥1*100GE）", peer_link: "c=a（≥2*100GE）"}
+    level: 硬规则
+    source: "3.4.2.2 骨干网接入模块 · p27"
+    note: "原文同时出现「c=a」与「c=b*1/2」两句，按 b=2a 两者一致"
+
+  - id: LINK-12
+    category: LINK
+    rule: "两AZ 的 SR 间链路带宽设计：两AZ 间 SR 进行互联逃生，单台 SR 间互联带宽要高于出口带宽总和，按照总带宽 N*100G 或者 N*10G 规划设计（N>=2）；两AZ 间 SR1 复用 DCI-Leaf1 的物理链路，SR2 复用 DCI-Leaf2 的物理链路，口字形组网。"
+    form: {sr_escape: "N*100G 或 N*10G（N>=2）", reuse: "SR1↔DCI-Leaf1, SR2↔DCI-Leaf2"}
+    level: 硬规则
+    source: "3.4.2.2 骨干网接入模块 · p27-28"
+
+  - id: LINK-13
+    category: LINK
+    rule: "骨干网云PE 链路带宽设计：一对 SR 双上行至两台云PE，使用 2*100G 链路口字型互联（公网骨干网平面）；一对 B-Leaf 双上行至两台云PE，使用 2*100G 链路口字型互联（内网骨干网平面）；一对 AZ 管理核心双上行至两台云PE，使用 2*10G 链路口字型互联（管理骨干网平面）；每台大客户接入交换机的 45 口和 46 口分别上联两个不同云PE，使用 2*10G 链路。"
+    form: {sr_pe: "2*100G", bleaf_pe: "2*100G", azmc_pe: "2*10G", psw_pe: "2*10G（45/46 口）", topology: "口字型"}
+    level: 硬规则
+    source: "3.4.2.2 骨干网接入模块 · p28"
+
+  - id: LINK-14
+    category: LINK
+    rule: "云PE 不具备 100G 端口时，使用 4*10G 替换掉 2*100G 链路；只需要在有出口规划的 AZ 建设云PE（一般为 AZ1 和 AZ2），其他 AZ 无需建设云PE。"
+    form: {downgrade: "100G→4*10G"}
+    level: 硬规则
+    source: "3.4.2.2 骨干网接入模块 · p28"
+
+  # ---- 业务资源区（交换机侧）----
+  - id: LINK-15
+    category: LINK
+    rule: "交换机侧（Server-Leaf）：启用 M-LAG 特性，两台交换机组成一组 M-LAG；每台 M-LAG 交换机 4 个 100GE 端口上联 Spine/核心；2 个 100GE 端口互联作为 M-LAG 的 Peer Link 接口；交换机最后两个低速口（25GE）端口互联作为 M-LAG 的 Keepalive 接口。"
+    form: {mlag_pair: 2, uplink: "4*100GE", peer_link: "2*100GE", keepalive: "2*25GE（最后两个低速口）"}
+    level: 硬规则
+    source: "3.4.3.1.1 25GE/10GE 接入组网 · p30"
+    note: "与既有 PL-1/PL-2 一致（peer-link 取高速组、keepalive 取低速组）"
+
+  - id: LINK-16
+    category: LINK
+    rule: "100GE 接入组网（盒式 Spine 场景）：启用 SM-LAG 特性，两台交换机组成一组 SM-LAG；每台交换机按照收敛比接入 Spine 和服务器，无横联线；100G 宿主机服务器上联 Leaf 角色为业务资源区 Leaf-AM，收敛比 1:3；XSSD 块存储服务器上联 Leaf 角色为 XSSD 存储 Leaf-BB，收敛比 1:3。"
+    form: {sm_lag_pair: 2, interconnect: 0, convergence: "1:3", leaf_roles: [SEVAMLEAF, XSSDBBLEAF]}
+    level: 硬规则
+    source: "3.4.3.1.2 100GE 接入组网 · p35"
+
+  - id: LINK-17
+    category: LINK
+    rule: "100GE 接入组网（横联逃生，框式 Spine 场景，XSSD 存储 Leaf-CB）：启用 SM-LAG 特性，两台交换机组成一组 M-LAG；每台交换机按照收敛比接入 Spine 和服务器，并且使用 2 个 100GE 端口互联；收敛比为 1:3。"
+    form: {sm_lag_pair: 2, interconnect: "2*100GE", convergence: "1:3", leaf_role: XSSDCBLEAF}
+    level: 硬规则
+    source: "3.4.3.1.3 100GE 接入组网（横联逃生）· p36"
+
+  - id: LINK-18
+    category: LINK
+    rule: "云功能模块 Service-Leaf：云功能服务器上联分为内网交换机和外网交换机（小规模场景下云功能模块服务器少于 10 台时内外网交换机可合设）；内网交换机下行连接云功能服务器的内网口，外网交换机连接云功能服务器外网口；交换机启用 M-LAG 特性，两台交换机组成一组 M-LAG；每组交换机上联和互联接口与业务模块交换机相同。"
+    form: {split: [内网, 外网], merge_below: 10, mlag_pair: 2, uplink_same_as: "业务资源区 Server-Leaf"}
+    level: 硬规则
+    source: "3.4.3.2 云功能模块 · p37"
+
+  - id: LINK-19
+    category: LINK
+    rule: "高速网络 Spine：每台高速网络 Spine 交换机独立部署，与 POD 内所有 Leaf 交换机 Full-mesh 链接。"
+    form: {from: HSSPINE, to: HSLEAF, topology: "full-mesh", count: [2, 4, 8]}
+    level: 硬规则
+    source: "3.4.3.3 高速网络模块 · p42"
+
+  - id: LINK-20
+    category: LINK
+    rule: "高速网络 Leaf：启用 M-LAG 特性，两台交换机组成一组 M-LAG；每台 M-LAG 交换机 4 个 100GE 端口上联 Spine/核心，上下行带宽收敛比要求为 1:1；2 个 100GE 端口互联作为 M-LAG 的 Peer Link 接口；交换机最后两个低速口（25GE）端口互联作为 M-LAG 的 Keepalive 接口。"
+    form: {mlag_pair: 2, uplink: "4*100GE", convergence: "1:1", peer_link: "2*100GE", keepalive: "2*25GE"}
+    level: 硬规则
+    source: "3.4.3.3 高速网络模块 · p42"
+
+  - id: LINK-21
+    category: LINK
+    rule: "LAVA-Leaf / HBlock-Leaf：启用 S-MLAG 特性，两台交换机一组，服务器启用 ARP 双发；每组交换机 2 个 100GE 端口互联，其余端口均为下行口连接服务器，无上行口。"
+    form: {sm_lag_pair: 2, interconnect: "2*100GE", uplink: 0, arp_dual_send: true}
+    level: 硬规则
+    source: "3.4.3.4 HPFS-LAVA/HPFS-HBlock 存储网络模块 · p44"
+
+  # ---- 管理区 ----
+  - id: LINK-22
+    category: LINK
+    rule: "业务管理接入：各类服务器通过 2 个千兆接入业务管理接入，业务管理接入交换机为 2 台堆叠部署，每台接入交换机上行 2 个万兆接口至业务管理汇聚交换机，上行千兆接口配置 lacp 链路聚合，trunk 模式。"
+    form: {from: SMSW, to: SMHSW, stack_pair: 2, uplink: "2*10G/台", server_port: "2*GE", lacp: true}
+    level: 硬规则
+    source: "3.4.4.1 业务管理接入 · p46"
+    note: "原文「上行 2 个万兆接口」「上行千兆接口配置 lacp」两处速率表述不一致，按万兆登记、存疑待确认"
+
+  - id: LINK-23
+    category: LINK
+    rule: "带外管理接入：带外管理接入交换机千兆交换机单机部署，每台接入交换机上行 2 个万兆接口至带外管理汇聚交换机；下行千兆接口连服务器 ipmi 管理口和网络设备带外管理口或 console 口。"
+    form: {from: MSW, to: MHSW, standalone: true, uplink: "2*10G/台", downlink: "1*GE（IPMI/BMC/带外管理口）"}
+    level: 硬规则
+    source: "3.4.4.2 带外管理接入 · p46"
+    note: "原文「单机部署」与「每台接入交换机上行 2 个万兆接口」并存，即单机但可双上行"
+
+  - id: LINK-24
+    category: LINK
+    rule: "业务管理汇聚/带外管理汇聚：管理汇聚交换机为万兆交换机堆叠部署，每台汇聚交换机上行 4 个 10G 接口至本 POD 管理核心；两层CLOS 架构上行至 AZ 管理核心；小规模架构下，可以不配置业务管理汇聚和带外管理汇聚。"
+    form: {from: SMHSW, to: PODMCSW, uplink: "4*10G/台", stack: true, two_tier_to: AZMCSW}
+    level: 硬规则
+    source: "3.4.4.3 业务管理汇聚/带外管理汇聚 · p46"
+
+  - id: LINK-25
+    category: LINK
+    rule: "POD 管理核心：各 POD 的管理核心交换机堆叠部署，每台汇聚交换机上行 40G 接口至本 AZ 的管理核心，通过 ospf 骨干区（area0）互通。对于两层CLOS 与小规模架构，不存在多 POD 情况，不需要配置 POD 管理核心。"
+    form: {from: PODMCSW, to: AZMCSW, uplink: "40G/台", ospf: area0}
+    level: 硬规则
+    source: "3.4.4.4 POD 管理核心 · p46-47"
+
+  - id: LINK-26
+    category: LINK
+    rule: "AZ 管理核心堆叠部署，作为 AZ 内管理业务唯一出口上联 CN2 和其他 AZ 管理核心，AZ 管理核心之间通过 ospf 骨干区（area0）互通。"
+    form: {from: AZMCSW, to: "CN2 / 其他AZ 管理核心", unique_egress: true, ospf: area0}
+    level: 硬规则
+    source: "3.4.4.5 AZ 管理核心 · p47"
+
+  - id: LINK-27
+    category: LINK
+    rule: "独立网络带外管理网：非三层CLOS 架构，独立网络交换机带外管理网复用通算带外交换机；三层CLOS 架构，独立网络交换机带外管理网统一接入独立 POD，单独配置带外管理接入、带外管理汇聚（按需）及 POD 管理核心，POD 管理核心作为三层网关下挂 AZ 管理核心；一组 POD 管理核心最大支持约 2000 台独立网络交换机带外接入。"
+    form: {three_tier: "独立POD（接入+汇聚+管理核心）下挂AZ管理核心", max_per_pod: 2000}
+    level: 硬规则
+    source: "3.4.4.6 独立网络带外管理网 · p47"
+
+# ============================================================
+# 三、SRV 服务器侧接入规范（Bond 与端口分配）
+# ============================================================
+server_access:
+  - id: SRV-1
+    category: SRV
+    rule: "业务资源区 Leaf 接入交换机采用双万兆/25GE 去堆叠方式，服务器配置两块网卡万兆/25GE 网卡，共 4 个万兆/25GE 端口通过跨框方式上联 Leaf-1/2 一组交换机。"
+    form: {server_ports: "4*10G/25G", uplink_switches: 2, cross_chassis: true}
+    level: 硬规则
+    source: "3.4.3 业务资源区 · p29"
+
+  - id: SRV-2
+    category: SRV
+    rule: "宿主机服务器/存储服务器/文件管理/海量文件：四个 25G 网口两两做 Bond，内网为 Bond1，外网为 Bond2，均为 mode4；同一个 Bond 的两个网口要求跨 PCI 板卡；同一个 Bond 的两个网口跨框上联至一组 Leaf 交换机，交换机接口尾号要一致；内网 Bond1 连接交换机的前 1-22 口，外网 Bond2 连接交换机的后 23-44 口。"
+    form: {bonds: 2, mode: 4, cross_pci: true, same_tail_port: true, port_split: "Bond1→1-22 口 / Bond2→23-44 口"}
+    level: 硬规则
+    source: "3.4.3.1.1 · p30"
+
+  - id: SRV-3
+    category: SRV
+    rule: "弹性裸金属：智能网卡包含两个 25G 业务网口，跨框上联至一组 MLAG 交换机，p0 和 p1 做 bond mode4 trunk 模式，上联两台交换机接口尾号一致；自研卡还有一个 BMC 接口，连到服务器带外管理接入交换机。"
+    form: {ports: "2*25G", bond_mode: 4, cross_chassis: true, same_tail_port: true, bmc: true}
+    level: 硬规则
+    source: "3.4.3.1.1 · p30"
+    note: "商用卡高级版与弹性裸金属存储网关-商用卡需同 leaf 下独立组网、不与其它服务器混接；自研卡高级版/自研卡存储网关可与其它服务器混接（p30）"
+
+  - id: SRV-4
+    category: SRV
+    rule: "DPU2.5 宿主机服务器：服务器配置一块 4*25GE 智能网卡，上联 2 台 leaf 交换机；4 个 25GE 口组一个 bond，模式为 mode4；智能网卡上 1 个千兆管理口，物理机 2 个板载千兆管理口上联业务管理接入交换机；智能网卡上 1 个带外 BMC 口，物理机 1 个带外 BMC 口上联带外接入交换机。"
+    form: {ports: "4*25G", bond_mode: 4, uplink_switches: 2, mgmt_bmc: true}
+    level: 硬规则
+    source: "3.4.3.1.1 · p33"
+
+  - id: SRV-5
+    category: SRV
+    rule: "文件网关：每台服务器配置 8*25G 业务口；8 个业务网口做两个 Bond（跨 PCI），内网为 Bond1，外网为 Bond2，Bond 均为 mode4；同 bond 的 4 个网口平均分配到一组 leaf 交换机，两台交换机端口尾号对应一致；内网 Bond1 连接交换机的前 1-22 口，外网 Bond2 连接交换机的后 23-44 口。"
+    form: {ports: "8*25G", bonds: 2, mode: 4, per_bond_ports: 4, split: "1-22 / 23-44"}
+    level: 硬规则
+    source: "3.4.3.1.1 · p34"
+
+  - id: SRV-6
+    category: SRV
+    rule: "标卡裸金属：四个 25G 网口做 1 个 bond，bond 模式为 mode1；2 张双口 25G 网卡，同 PCI 的两个网口跨框上联至一组 Leaf 交换机，交换机接口尾号要一致；标卡裸金属无需配置千兆业务管理口；BMC 需要连接的带外管理网。"
+    form: {ports: "4*25G", bonds: 1, bond_mode: 1, cross_chassis: true, same_tail_port: true, mgmt_port: false, bmc: true}
+    level: 硬规则
+    source: "3.4.3.1.1 标卡裸金属 · p35"
+
+  - id: SRV-7
+    category: SRV
+    rule: "100G 宿主机服务器/XSSD 块存储服务器：2 个 100GE 网口分别上联两台 Leaf 交换机，交换机接口尾号要一致；2 个 100GE 网口组成 1 个 Bond，bond 模式为 mode4；2*GE 接口上联一组千兆管理接入；服务器 BMC 上联带外管理接入。"
+    form: {ports: "2*100GE", bond_mode: 4, same_tail_port: true, mgmt: "2*GE", bmc: true}
+    level: 硬规则
+    source: "3.4.3.1.2 / 3.4.3.1.3 · p35-36"
+
+  - id: SRV-8
+    category: SRV
+    rule: "网元服务器-标准部署：配置 2 千兆 + 6*25G；六个网口中四个业务网口做 Bond，内网为 Bond1，2 个网口做 Bond，外网为 Bond2，均为 mode2；Bond1 的两个 PCI 要跨 numa，bond2 的两个网口不跨 PCI；同一个 Bond 的网口跨框上联至一组 Leaf 交换机，交换机接口尾号要一致；内网 Bond1 连接内网交换机，外网 Bond2 连接外网交换机。"
+    form: {ports: "2*GE + 6*25G", bond1: "4*25G mode2", bond2: "2*25G mode2", cross_numa: bond1}
+    level: 硬规则
+    source: "3.4.3.2 云功能模块 · p37-38"
+    note: "网元服务器集群一般为偶数且不跨 leaf，尽量不要出现一组 leaf 下网元服务器为单数（资源池总量为单数时最多一组 leaf 为单数）；轻量化部署为同组 leaf 下一个集群至少两台物理机（p38）"
+
+  - id: SRV-9
+    category: SRV
+    rule: "网元服务器-轻量化部署：配置 2 千兆 + 8*25G；管理口做 bond mode1；计算内和外网网口单挂不做 bond（集成阶段先按 mode6 交付，部署阶段拆 bond）；存储外网口做 bond mode4 跨 PCI；小型化网元服务器必须严格按照顺序两台为一组（1/2 一组，3/4 一组…），两台服务器内/外网需要分别单挂到两台 leaf（即 1/3/5/7… 单挂 leaf1，2/4/6/8… 单挂 leaf2）。"
+    form: {ports: "2*GE + 8*25G", mgmt: "mode1", data: "单挂（集成 mode6）", storage: "mode4 跨PCI", pairing: "1/2 一组交错单挂 leaf1/leaf2"}
+    level: 硬规则
+    source: "3.4.3.2 云功能模块 · p38"
+
+  - id: SRV-10
+    category: SRV
+    rule: "管理服务器：上联一组 Service-Leaf 交换机；4 个 25G 口两两做 Bond（同 Bond 要求跨 PCI 板卡）；Bond1 为内联口跨框上联至一组内网交换机，Bond2 为外联口跨框上联至一组外网交换机，交换机上端口尾号要求一致；Bond1 和 Bond2 为 mode4 模式；如果是 KVM 服务器，bond 均采用 mode1。"
+    form: {ports: "4*25G", bonds: 2, mode: 4, kvm_mode: 1, same_tail_port: true}
+    level: 硬规则
+    source: "3.4.3.2 云功能模块 · p40"
+
+  - id: SRV-11
+    category: SRV
+    rule: "对象网关/广域云网服务器：对象网关节点上联一组 Service-Leaf 交换机；4 个 25G 口两两做 Bond（同 Bond 要求跨 PCI 板卡）；Bond1 内联、Bond2 外联，跨框上联且端口尾号一致；如果是 8*25G 网口配置（4 个 PCI 板卡），则 4 个 25G 口做一个 Bond，Bond 跨 PCI；对象网关 Bond1 和 Bond2 为 mode4；广域云网服务器 Bond1 和 Bond2 为 mode2。"
+    form: {ports: ["4*25G", "8*25G"], bond_mode: {对象网关: 4, 广域云网: 2}, cross_pci: true}
+    level: 硬规则
+    source: "3.4.3.2 云功能模块 · p40-41"
+
+  - id: SRV-12
+    category: SRV
+    rule: "对象存储 TiDB 服务器：服务器共 4 个网卡，每个 PCIE 网卡的第一个口上联到一组 leaf，交换机上端口尾号要求一致；4 个网口组成一个 bond，bond 模式为 mode4；对象存储 TiDB 服务器需要独占一组 leaf 交换机。"
+    form: {ports: 4, per_card_first_port: true, bond_mode: 4, exclusive_leaf: true}
+    level: 硬规则
+    source: "3.4.3.2 云功能模块 · p42"
+
+  - id: SRV-13
+    category: SRV
+    rule: "标卡裸金属-高速：一张网卡两个 25G 网口分别上联至通算网络和高速网络的一组 Leaf 交换机，交换机接口尾号要一致；高速网络和通算网络的 2 个 25G 网口分别组成 bond1 和 bond2，bond 模式为 mode1；标卡裸金属无需配置千兆业务管理口；BMC 需要连接带外管理网；昇腾 GPU 裸金属板载 25GE 网卡上联高速网络，CX5 网卡上联通算网络。"
+    form: {ports: "2*25G", bond_mode: 1, split: "通算 + 高速 双平面", same_tail_port: true}
+    level: 硬规则
+    source: "3.4.3.3 高速网络模块 · p43"
+
+  - id: SRV-14
+    category: SRV
+    rule: "海量文件-高速：通算网络部分参考 3.4.3.1 海量文件服务器；高速网络平面单独增加一块 2*25GE 网卡上联一组 Leaf 交换机，交换机接口尾号要一致；2 个 25G 网口做 bond，模式为 mode4。"
+    form: {extra_ports: "2*25GE", bond_mode: 4, same_tail_port: true}
+    level: 硬规则
+    source: "3.4.3.3 高速网络模块 · p43"
+
+  - id: SRV-15
+    category: SRV
+    rule: "ISCSI 网关-高速：存储网关配置 8*25G 业务口；8 个业务网口做两个 Bond（跨 PCI），高速网络为 Bond1，存储外网为 Bond2，Bond 均为 mode4；同 bond 的 4 个网口平均分配到一组 leaf 交换机，两台交换机端口尾号对应一致；存储外网 bond2 的 4 个网口 2 个连接交换机的前 1-22 口，2 个连接交换机的后 23-44 口；高速网络 bond1 的 4 个网口按顺序依次上联交换机即可。"
+    form: {ports: "8*25G", bonds: 2, mode: 4, split: "1-22 / 23-44"}
+    level: 硬规则
+    source: "3.4.3.3 高速网络模块 · p44"
+
+  - id: SRV-16
+    category: SRV
+    rule: "HPFS-Lava 融合节点 / HPFS-HBlock 融合节点：bond1 同网卡的 2*100GE 端口上联一组 Lava-leaf/HBlock-Leaf，启用 ARP 双发做 mode4；bond2 同网卡的 2*100GE 端口上联一组 ROCE 存储 Leaf，启用 ARP 双发做 mode4，或一张 1*200G IB 网卡上联 IB 存储 Leaf；2*GE 接口上联一组千兆管理接入；服务器 BMC 上联带外管理接入。"
+    form: {bond1: "2*100GE → LAVA/HBlock-Leaf", bond2: "2*100GE → ROCE存储Leaf 或 1*200G IB", mode: 4}
+    level: 硬规则
+    source: "3.4.3.4 HPFS-LAVA/HPFS-HBlock 存储网络模块 · p44"
+
+# ============================================================
+# 四、OPT 光模块配置规范
+# ============================================================
+optical:
+  - id: OPT-1
+    category: OPT
+    rule: "距离内 10G/25G 光模块配置多模光模块；100G 光模块优先使用 SR4 多模模块；超过多模范围，按需使用 CWDM4 2km 模块；特殊情况使用 LR4 10km 模块（CWDM4 与 LR4 使用场景需要在可研中单独说明）；专线接入交换机按照产线提供单模多模比例配置。"
+    form: {10G_25G: 多模, 100G: [SR4多模, CWDM4 2km, LR4 10km]}
+    level: 硬规则
+    source: "3.5.5.1 光模块配置规范 · p52-53"
+
+# ============================================================
+# 五、PLAN 规划与配置模型
+# ============================================================
+planning:
+  - id: PLAN-1
+    category: PLAN
+    rule: "Leaf 选型模型：模型1 10GE 盒式 48*10GE+6*40GE 下行可用 40 口、下挂 20 台服务器、收敛比 1:2.5；模型2 25GE 盒式 48*25GE+6*100GE 下行 40 口、下挂 20 台服务器、1:2.5；模型3 100GE 盒式 32*100GE 下行 15 口、15 台、1:1；模型4 32*100GE 下行 23 口、23 台、1:3；模型5 32*100GE 下行 21 口、21 台、1:3。每组 Leaf 由 2 台交换机组成，标准下挂 20 台服务器（最大 22 台，保留 4 个冗余口）；Leaf 上下行收敛比 1:2.5（4*100GE/40GE 上联 Spine）。"
+    form: {leaf_group: 2, servers_per_group: 20, max_servers_per_group: 22, spare_ports: 4, models: 5}
+    level: 硬规则
+    source: "3.6.1.2 Leaf 选型与建设模型 · p53"
+
+  - id: PLAN-2
+    category: PLAN
+    rule: "B-Leaf 选型模型：模型1 25GE 盒式 2 台、48*25GE+8*100GE、Spine 4*100GE、横联 8*25GE、大客户接入 4*100GE、防火墙 4*10GE（25GE 降速）；模型2 8 槽框式 2 台、10GE/100GE、Spine 4*100GE、横联 2*100GE、大客户接入 4*100GE、防火墙 4*10GE。模型1 不支持扩容、不支持 100GE 上行、不支持可编程交换机接入。"
+    form: {bleaf_group: 2, models: 2}
+    level: 硬规则
+    source: "3.6.1.3 B-Leaf 选型与建设模型 · p53-54"
+
+  - id: PLAN-3
+    category: PLAN
+    rule: "DCI-Leaf 选型模型1：100G 盒式 2 台、32*100GE、Spine 4*100GE、横联 2*100GE、远端 DCI-Leaf 1*100。"
+    form: {dci_leaf_count: 2, ports: "32*100GE"}
+    level: 硬规则
+    source: "3.6.1.4 DCI-Leaf 选型与建设模型 · p54"
+
+  - id: PLAN-4
+    category: PLAN
+    rule: "两层CLOS 架构 Spine 模型：2 台 32*100GE 下挂 12 组 Leaf / 120 台服务器；4 台 32*100GE → 24 组 / 240 台；2 台 128*100GE → 60 组 / 600 台；4 台 128*100GE → 120 组 / 1200 台。2 台 Spine 组网可用性低于 4 台 Spine，模型1/3 不作为推荐配置。"
+    form: {spine_models: 4, recommend: "4 台"}
+    level: 参考
+    source: "3.6.1.5 两层CLOS 架构-Spine 选型与建设模型 · p54"
+
+  - id: PLAN-5
+    category: PLAN
+    rule: "三层CLOS 架构 Spine 模型：4 台 32*100GE 下挂 24 组 Leaf / 240 台服务器（1:3）；4 台 128*100GE 下挂 96 组 / 960 台（1:3）；模型1 与模型3 最多支持 8 台 SuperSpine 组网。"
+    form: {spine_models: 2, convergence: "1:3"}
+    level: 硬规则
+    source: "3.6.1.6 三层CLOS 架构-Spine 选型与建设模型 · p54"
+
+  - id: PLAN-6
+    category: PLAN
+    rule: "三层CLOS 架构全盒式 SuperSpine 模型：4 台 128*100GE 下挂 384 组 Leaf / 3840 台；8 台 → 768 组 / 7680 台；16 台 → 1536 组 / 15360 台；32 台 → 3072 组 / 30720 台。模型3/模型4 不可选择 32*100GE 盒式交换机作为 POD 的 Spine。"
+    form: {superspine_models: 4}
+    level: 硬规则
+    source: "3.6.1.7 三层CLOS 架构-全盒式组网SuperSpine 选型与建设模型 · p55"
+
+  - id: PLAN-7
+    category: PLAN
+    rule: "三层CLOS 架构框盒混合 SuperSpine 模型（仅扩容参考）：16 槽框式 8 台、16*36*100GE、下挂 3456 组 Leaf / 34560 台服务器。"
+    form: {superspine_count: 8, slots: 16}
+    level: 参考
+    source: "3.6.1.8 三层CLOS 架构-框盒混合组网SuperSpine · p55"
+
+  - id: PLAN-8
+    category: PLAN
+    rule: "框式交换机选型与建设模型（仅扩容参考）：小规模架构核心交换机 4 槽框式*2（4*36*100GE/40GE），24 组 Leaf / 480 台 / 1:3；两层CLOS Spine 4/8/16 槽框式*4，分别 64/128/256 组 Leaf、1280/2560/5120 台；三层CLOS Spine 4 槽框式*4（32 组 / 960 台 / 1:3）、Super Spine 16 槽框式*8。"
+    form: {frames_as_expansion_only: true}
+    level: 参考
+    source: "3.6.1.9 框式交换机选型与建设模型 · p55-56"
+
+  - id: PLAN-9
+    category: PLAN
+    rule: "业务交换机配置模型（单AZ）：10000 台 三层CLOS → Leaf 896、Spine 4/pod（4 槽）、SuperSpine 8、B-Leaf/核心 2、大客户接入 2、DCI-Leaf 2、防火墙 2；5000 台 两层CLOS → Leaf 512、Spine 4（16 槽）、B-Leaf 2、大客户接入 2、DCI-Leaf 2、防火墙 2；500 台 小规模 → Leaf 48、B-Leaf/核心 2、大客户接入 2、防火墙 2。DCI-Leaf 为选配，仅多AZ 时必须配置。"
+    form: {capacity_tiers: [10000, 5000, 500], leaf_theory_max: true}
+    level: 硬规则
+    source: "3.6.2.1 业务交换机配置模型 · p56"
+
+  - id: PLAN-10
+    category: PLAN
+    rule: "管理交换机配置模型（单AZ）：10000 台三层CLOS → 带外接入 14POD*20、千兆管理接入 14POD*2*16、业务/带外管理汇聚 14POD*2、POD 管理核心 14POD*2、AZ 管理核心+防火墙 2+2；5000 台两层CLOS → 带外接入 150、千兆管理接入 2*128、汇聚 2*7 / 2*2、AZ 管理核心+防火墙 2+2；500 台小规模 → 带外接入 15、千兆管理接入 2*12、AZ 管理核心+防火墙 2+2。每台管理接入/汇聚按下行 40 接口低速、上行 2 个万兆接口配置。"
+    form: {mgmt_models: 3, port_config: "下行40+上行2*10G"}
+    level: 硬规则
+    source: "3.6.2.2 管理交换机配置模型 · p56-57"
+
+  - id: PLAN-11
+    category: PLAN
+    rule: "高速网络 Leaf 配置模型：模型1 服务器 2*25GE、48*25GE+6*100GE、收敛比 1:1、上行 4*100GE、下行 16*25GE、横联 2*100GE + 2*25GE、一组下挂 16 台；模型2 48*25GE+8*100GE、上行 8*100GE、下行 32*25GE、横联 8*25GE（PeerLink）+2*25GE（Keepalive）、下挂 32 台。"
+    form: {hs_leaf_models: 2, convergence: "1:1"}
+    level: 硬规则
+    source: "3.6.3.1 高速网络Leaf 交换机配置模型 · p57"
+
+  - id: PLAN-12
+    category: PLAN
+    rule: "高速网络 Spine 配置模型：2 台/4 台/8 台规模下按框式 4/8/16 槽（单槽 18 口 100GE）配置，模型1 与模型2 分别对应 25GE 接入的 leaf 规模与服务器规模（如 4 槽 2 台 → 36 leaf / 288 台；16 槽 8 台 → 576 leaf / 4608 台）。"
+    form: {spine_tiers: [2, 4, 8], per_slot: 18}
+    level: 硬规则
+    source: "3.6.3.2 高速网络Spine 交换机配置模型 · p57-58"
+
+  - id: PLAN-13
+    category: PLAN
+    rule: "LAVA-Leaf/HBlock-Leaf 设备配置模型1：服务器网卡 2*100G、接入交换机 32*100GE、下行 28*100GE、横联 2*100GE、上行 0、每组下挂服务器 28 台。"
+    form: {down: 28, peer_link: 2, uplink: 0, servers: 28}
+    level: 硬规则
+    source: "3.6.4 LAVA-Leaf/HBlock-Leaf 设备配置模型 · p58"
+
+  - id: PLAN-14
+    category: PLAN
+    rule: "POD 编号规范：三层CLOS 架构为多POD 组网——云功能模块POD 设备使用固定编号 POD1；业务模块POD 设备从 POD2 编号开始按顺序顺延；B-leaf、DCI-leaf、大客户接入交换机等综合接入区设备以及 Superspine、AZ 管理核心等设备均与云功能模块POD 编号一致；非三层CLOS 架构为单POD 组网，所有设备使用固定编号 POD1。"
+    form: {cloud_func_pod: 1, service_pod_start: 2}
+    level: 硬规则
+    source: "3.7.4.1 通用POD 编号规范 · p71"
+
+  - id: PLAN-15
+    category: PLAN
+    rule: "独立网络 POD 编号规范：仅限交换机设备 POD 编号；采用数字编号+字母标识独立网络POD（如 POD1-RCS）；网络编码：IB 计算 IBC、IB 存储 IBS、ROCE 计算 RCC、ROCE 存储 RCS、高速网络 HS、HBlock HB、独立带外 SAM。"
+    form: {codes: {IBC: IB计算, IBS: IB存储, RCC: ROCE计算, RCS: ROCE存储, HS: 高速网络, HB: HBlock, SAM: 独立带外}}
+    level: 硬规则
+    source: "3.7.4.2 独立网络POD 编号规范 · p72"
+
+  - id: PLAN-16
+    category: PLAN
+    rule: "VLAN 规划（AZ 间 Underlay 复用同一套 VLAN）：2=MLAG 互联；3-4 预留（网络设备互联 vlan）；11-19/21-29/31-39/41-49/51-59=Leaf 内网/公网/DMZ/CN2/DCN 平面互联 vlan；20/30/40/50=公网/DMZ/CN2/DCN 平面互联子接口；100=网络设备带外；101=服务器 IPMI；200=网元外网；211-218/221-224/231-234/241-244=Vnet 网元外网 vlan；301=计算内网；300=存储外网；302=存储内网；303=弹性裸金属存储转发网；309=裸金属部署网；4000=PXE 装机网；4094=堆叠双活检测。"
+    form: {vlan_table: true}
+    level: 硬规则
+    source: "3.7.3 VLAN · p70-71"
+
+  - id: PLAN-17
+    category: PLAN
+    rule: "业务地址规划：业务平面按计算内、存储外、存储内、网元外、BGP 互联规划；按照每个业务每组 Leaf 需 1/4C（/26）来计算；所有 Leaf 上 /26 位网段中，服务器优先配置网段中前 25 个可用 IP，第 26-55 个由研发分配使用，第 56-59 为预留，第 60-61 为 vrrp 实地址，最后一个为网关地址。"
+    form: {per_leaf_group: "/26", gateway: "最后可用地址"}
+    level: 硬规则
+    source: "3.7.2 IP 地址 · p58"
+
+# ============================================================
+# 六、AI 智算网络（第8章）
+# ============================================================
+ai_network:
+  - id: AI-1
+    category: AI
+    rule: "智算物理网络三类：IB 网络——英伟达算力集群使用 InfiniBand 组网，提供最大 3200G 的 RDMA 无损网络，网络收敛比 1:1；ROCE 网络——华为昇腾算力集群采用 ROCE 组网，提供最大 1600G 的 RDMA 无损网络，收敛比 1:1；VPC 网络——25GE 标准以太组网。"
+    form: {IB: "3200G / 1:1", ROCE: "1600G / 1:1", VPC: "25GE"}
+    level: 硬规则
+    source: "8.1.2 物理网络 · p332"
+
+  - id: AI-2
+    category: AI
+    rule: "智算 POD 通算网络：智算资源池新建 POD，用于 HPFS 管理服务器、数据迁移服务、弹性裸金属 GPU 服务器和标卡裸金属 GPU 服务器上联 VPC 通算网络；非三层CLOS 架构，无需新建 Spine，与通算网络共用 Spine/业务核心交换机。IB 网络、ROCE 网络以及高速网络无需单独使用 POD 编号。"
+    form: {share_spine_with: "通算网络", pod_numbering: false}
+    level: 硬规则
+    source: "8.2.1 整体组网架构 · p334-335"
+
+  - id: AI-3
+    category: AI
+    rule: "IB HDR（200G）计算面：每台服务器通过 rail optimized 方式连接到 8 台 Leaf 设备——服务器 1 号口接 leaf1，2 号口接 leaf2，8 号口接 leaf8；leaf 交换机采用 1:1 收敛比，20 口上行、20 口下行；每台 Leaf 依照端口编号顺序依次均衡上行 5 个口到四台 spine；每 8 台 leaf、20 台服务器组成一个 SU，可以 SU 为单位横向扩展。"
+    form: {servers_per_leaf_group: 8, leaf_count: 8, remote_sides: 8, convergence: "1:1", up_per_leaf: 20, down_per_leaf: 20, per_spine: 5, su: "8 leaf + 20 servers"}
+    level: 硬规则
+    source: "8.2.3.2 计算面物理连线规范（HDR）· p337-338"
+
+  - id: AI-4
+    category: AI
+    rule: "IB NDR（400G）计算面：使用 QM9700-NS2F（1U，32 个 OSFP 接口，每个接口可分出两个 400G 接口）；每台服务器 rail optimized 连接到 8 台 Leaf；leaf 采用 1:1 收敛比，16 口（OSFP）上行、16 口下行，每台 leaf 依照端口编号顺序依次上行 4 个口到四台 spine；32 台 GPU 服务器连接到 8 台 NDR 交换机作为一个 SU。"
+    form: {osfp: 32, split: "1×400G→2×400G", up: 16, down: 16, per_spine: 4, su: "8 leaf + 32 servers"}
+    level: 硬规则
+    source: "8.2.3.2 计算面物理连线规范（NDR）· p338"
+
+  - id: AI-5
+    category: AI
+    rule: "IB HDR 存储面：每台服务器通过存储 IB 网卡按顺序依次接入 Leaf 设备（1 号服务器接 leaf1，2 号接 leaf2，以此类推）；Leaf 交换机的前 20 号口下行接服务器，后 20 个口上行接 spine 设备；Leaf 均衡上行到 4 台 spine，每台 leaf 依照端口编号顺序依次上行 5 个口。"
+    form: {sequential: true, down_ports: "前20", up_ports: "后20", per_spine: 5}
+    level: 硬规则
+    source: "8.2.3.3 存储面物理连线规范（HDR）· p339"
+
+  - id: AI-6
+    category: AI
+    rule: "IB NDR 存储面：存储网卡使用 NDR 200G，leaf 交换机可出 64 个 200G，上行为 32 个 400G，收敛比 1:1；1-4 号服务器接入 leaf1，5-8 号接入 leaf2，以此类推；Leaf 前 16 号口（OSFP）下行接服务器，后 16 个口上行接 spine，每台 leaf 依次上行 4 个口到四台 spine。"
+    form: {down_ports: "前16", up_ports: "后16", servers_per_leaf: 4, per_spine: 4}
+    level: 硬规则
+    source: "8.2.3.3 存储面物理连线规范（NDR）· p339-340"
+
+  - id: AI-7
+    category: AI
+    rule: "NDR（400G）IB 组网规范：32 台 GPU 服务器连接到 8 台 NDR 交换机作为一个 SU，leaf 侧收敛比为 1:1；spine 按需部署，2 层架构最多支持 2048 卡，大于 2048 卡建议选择三层组网架构；leaf-spine 之间保证收敛比为 1。"
+    form: {su_gpus: 32, two_tier_max_cards: 2048}
+    level: 硬规则
+    source: "8.2.3.4 NDR（400G 端口）IB 组网规范 · p342"
+
+  - id: AI-8
+    category: AI
+    rule: "三层 IB 架构：每个 LSG 为 4 台 leaf + 4 台 spine（对标两层架构的 leaf）；每个 LSG 提供 4*32=128 个接口，每个 POD 可接 128 台 GPU 服务器；三层架构为多平面部署，每个 LSG 有 4 台 spine 则有 4 个平面；LSG 可以是 4*4、8*8、16*16、32*32，平面最多 32 个；三层架构最多 32 平面 × 32（每平面交换机数）× 64（接口数）= 65536 卡。"
+    form: {lsg: "4 leaf + 4 spine", pods: "按总量/128 向上取整", max_planes: 32, max_cards: 65536}
+    level: 硬规则
+    source: "8.2.3.4 NDR（400G 端口）IB 组网规范 · p343-344"
+    note: "原文「一个su 提供 32*8=256 卡」——SU 的口径在不同段落表述不一致（8 leaf×32 口 vs 32 服务器×8 卡），此处保留原文并标注"
+
+  - id: AI-9
+    category: AI
+    rule: "裸金属 GPU 服务器 IB 连线：标卡裸金属/弹性裸金属的参数面计算 IB 网卡（2 卡、4 卡、8 卡）连接到计算网络 IB 交换机；1 张样本面存储 IB 网卡连接到存储网络 IB 交换机；参数面计算网卡从第一个 PCIe 插槽开始连续使用，样本面存储网卡使用最后一个 PCIe 插槽；BMC、25GE 网卡连线与配置要求参考 3.4.3.1 对应章节。"
+    form: {compute_ib: "2/4/8 卡 → 计算网络IB", storage_ib: "1 张 → 存储网络IB", pcie_order: "计算面从第一个插槽连续，存储面最后一个插槽"}
+    level: 硬规则
+    source: "8.2.3.5 裸金属GPU 服务器组网设计 · p344-345"
+
+# ============================================================
+# 七、网元组网（4.4 弹性网络）
+# ============================================================
+nfv:
+  - id: NFV-1
+    category: NFV
+    rule: "网元组网模型1（大规模）：网元服务器使用 3 个 25G 双口网卡（Mellanox CX5/CX6 或 Intel E810，3 个网卡型号必须一致）；网卡 2 个口做 Bond、mode2；依次命名为管理口 Bond0（eth0,eth1）、计算内网 Bond1（eth2-eth5）、外网口 Bond2（eth6,eth7）；网元间需按三层且 VLAN 隔离规划。"
+    form: {nics: "3×25G双口", bond_mode: 2, names: [Bond0, Bond1, Bond2]}
+    level: 硬规则
+    source: "4.4.11.1 组网要求 · p150"
+
+  - id: NFV-2
+    category: NFV
+    rule: "网元组网模型2（小规模轻量化）：网元服务器使用 4 个 25G 网卡（型号必须一致）；依次命名为管理口 Bond0（ethn0,ethn1）、计算内网（ethn2-ethn5）、外网口（ethn6,ethn8）、存储口 Bond3（ethn7,ethn9）；计算内网与外网口去 Bond，存储网卡 bond mode4；ethn2-ethn5 链接到 leaf1，eth6/eth8 链接到外网 leaf1。"
+    form: {nics: "4×25G", storage_bond: 4}
+    level: 硬规则
+    source: "4.4.12.1 组网要求 · p154"
+
+  - id: NFV-3
+    category: NFV
+    rule: "网元组网模型3：3 个 25G 网卡；计算内网（eth2,eth4）、外网口（eth3,eth5）因特性支持原因必须跨 PCI 接线；存储口 Bond3（eth6,eth7）；计算内网与外网口去 Bond，存储网卡 bond mode4。"
+    form: {nics: "3×25G", cross_pci: "内/外网口跨 PCI"}
+    level: 硬规则
+    source: "4.4.12.1 组网要求 · p155"
+
+  - id: NFV-4
+    category: NFV
+    rule: "网元组网模型4（软硬融合网元）：每台 P4 交换机（VGW-H/IGW-H）使用 4 个 100G 口双上联接入 AZ 内的两台 B-Leaf；若编号从 0 开始，使用 16、17、18、19，若编号从 1 开始使用 17、18、19、20；软硬融合网元 100G 口不做 Bond，不区分内网、外网；网元通过单个管理口连接业务管理交换机，并需接入串口交换机。"
+    form: {p4_uplink: "4*100G → 2×B-Leaf", port_numbers: [16, 17, 18, 19], bond: false}
+    level: 硬规则
+    source: "4.4.13.1 组网要求 · p157-158"
+
+  - id: NFV-5
+    category: NFV
+    rule: "外网 Leaf / 内网 Leaf 通用要求：支持 BGP（v4/v6 邻居）、BGP 报文 QoS、5 元组 hash 算法与一致性 hash、支持 ECMP（路由条目最少 64）；一个 Leaf 下不要将口插满，预留 1/3 的口为后期网元服务器扩容预留；同一类型的网元服务器必须在同一对 Leaf 下；外网 Leaf 需支持 vlan 与 bgp vrf 隔离。"
+    form: {reserve_ports: "1/3", ecmp_min: 64, same_type_same_leaf_pair: true}
+    level: 硬规则
+    source: "4.4.11.2 交换机要求 · p150"
+
+  - id: NFV-6
+    category: NFV
+    rule: "网元部署最小规模：大规模资源池每 AZ 最小 30 台网元服务器（单AZ 不考虑 BMGW 时 13 种网元 26 台 + VGW 集群 2 台 + AGW 集群 2 台）；多AZ 无 TC 区的 AZ 为 11 种网元 22 台 + VGW 2 台 = 24 台；小规模轻量化最小 2 台。网元最小扩容步长为 2 台，不能按照与计算节点 1:10 的比例扩容。"
+    form: {min_large_az: 30, min_no_tc_az: 24, min_small: 2, step: 2}
+    level: 硬规则
+    source: "4.4.10.1 / 4.4.11.4 · p149、p153"
+
+# ============================================================
+# 八、与既有口径的衔接（不合并、不覆盖）
+# ============================================================
+notes:
+  - "本库只登记「文档原文陈述的连线规范」，不替换项目既有的 PL-1…PL-6（选池/数量）与 HA-1…HA-4（高可用技术）口径；冲突时以业务方签字口径为准。"
+  - "LINK-15 的 peer-link 2*100GE + keepalive 2*25GE 与 PL-1/PL-2「peer-link 取最高速率组、keepalive 取最低速率组」一致，可作为 PL 口径的规范依据。"
+  - "3.4.1（Leaf-Spine 收敛比 1:1）与 3.6.1.2（Leaf 上下行收敛比 1:2.5）在原文并存，数值冲突已标注，未擅自收敛。"
+  - "3.6.1.2 的「4*100GE/40GE 上联至 Spine 层」与 LINK-2「4 台 Spine Full-mesh」可互相印证：每台 Leaf 4 个上行口对 4 台 Spine。"
+  - "光模块规范 OPT-1 与项目既有 C3（单模/多模，多模默认 OM3）同向：10G/25G 距离内用多模，100G 优先 SR4 多模，CWDM4/LR4 需可研说明。"

@@ -13,9 +13,15 @@ class LLMProviderInfo(BaseModel):
 
 
 class ProviderModelsOut(BaseModel):
-    """某 provider 的候选模型清单（按需拉取 models.dev）"""
+    """某 provider 的候选模型清单（优先厂商实时接口，回退 models.dev）"""
     models: list[str] = []
-    source: str = ""   # models_dev | ollama_local | ollama_fallback | none
+    source: str = ""   # provider_api | models_dev | ollama_local | ollama_fallback | none
+
+
+class ProviderModelsRequest(BaseModel):
+    """拉取候选模型时带上当前表单的 base_url / 临时 key（可空）"""
+    base_url: str = ""
+    api_key: str = ""
 
 
 class LLMConfigOut(BaseModel):

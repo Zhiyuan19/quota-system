@@ -1,0 +1,110 @@
+# 设备型号规格库 —— 物理端口结构真值（v3.0 建立 / v3.6 端口号三段式 + 功能口按型号实际）
+# 源文件：device_spec_library.yaml（工作区根目录，版本化管理）
+# 性质：型号级硬件结构登记；不是模板样例、不是评测基线、不反推业务数值
+# 口径：物理端口 = 交换机端口（固定/由业务板卡决定）+ 端口模块（选配）；
+#       实配为空不等于没有端口，端口表行数 = 物理端口总数；
+#       Console / MGMT 等固化功能口在 functional_in_table=true 时各占一行；
+#       v3.6（2026-12-21）：端口号统一 X/X/X 从 1 起；功能口按型号实际登记
+#         （S6825-54HF = Console + 管理口 56 口；S5554S-EI-D 仅 Console 55 口；
+#          F5000-M = MGMT 1 + COMBO 3 + Console 1 + 2×8×10GE = 21 口）
+# v3.2「交换机默认都带独立 Console 与 MGMT 口」口径作废，不再强制补管理口。
+
+version: "3.6"
+library_version: "0.5-spec-lib-v3.6"
+form_library_version: "0.1-form-lib-v3.6"
+source_file: "D:/AI/workbuddy/AI辅助设计/device_spec_library.yaml"
+source_sha256: "77c2071283428eca13978c21b6169c091e4715f98a24abb93c9b5ac173b07477"
+status: signed_off
+
+rowwise_expected:
+  - model: 新华三S6825-54HF
+    ports: 56
+    form_id: cassette_fixed
+    segments: "24×25GE + 6×100GE + 24×25GE + Console + 管理口"
+    numbering: global
+    functional_in_table: true
+    functional_ports: 2
+    truth_source: "from_design_sheet（真表末两行即 Console + 管理口）+ v3.6 端口号 X/X/X 从 1 起"
+    cards:
+      - {slot: "seq1", card: "24*25G/SFP+", count: 24, speed: "25GE", port_type: 光口, package: "SFP28", start_no: 1, repeat: 1, roles: []}
+      - {slot: "seq2", card: "6*100G QSFP+", count: 6, speed: "100GE", port_type: 光口, package: "QSFP28", start_no: 25, repeat: 1, roles: []}
+      - {slot: "seq3", card: "24*25G/SFP+", count: 24, speed: "25GE", port_type: 光口, package: "SFP28", start_no: 31, repeat: 1, roles: []}
+      - {slot: "seq0", card: "Console", count: 1, speed: "", port_type: 电口, package: "RJ45", start_no: 0, repeat: 1, roles: ["CONSOLE"], no_port_number: true}
+      - {slot: "seq0", card: "管理口", count: 1, speed: "", port_type: 电口, package: "RJ45", start_no: 0, repeat: 1, roles: ["MGMT"], no_port_number: true}
+  - model: 新华三S5554S-EI-D
+    ports: 55
+    form_id: cassette_fixed
+    segments: "48×GE + 6×10GE + Console"
+    numbering: global
+    functional_in_table: true
+    functional_ports: 1
+    truth_source: "v3.6 功能口按型号实际登记（仅 Console，无管理口）；真表末行只有 Console"
+    cards:
+      - {slot: "seq1", card: "48以太网端口", count: 48, speed: "GE", port_type: 电口, package: "RJ45", start_no: 1, repeat: 1, roles: []}
+      - {slot: "seq2", card: "6*万兆SFP+", count: 6, speed: "10GE", port_type: 光口, package: "SFP+", start_no: 49, repeat: 1, roles: []}
+      - {slot: "seq0", card: "Console", count: 1, speed: "", port_type: 电口, package: "RJ45", start_no: 0, repeat: 1, roles: ["CONSOLE"], no_port_number: true}
+  - model: 新华三F5000-M
+    ports: 21
+    form_id: chassis_card
+    segments: "主控 1 MGMT + 3 COMBO + Console + 8×10GE + 8×10GE"
+    numbering: per_card
+    functional_in_table: true
+    functional_ports: 5
+    truth_source: "from_design_sheet + v3.6 端口号 X/X/X 每槽位从 1 起（MGMT 0/0/1、COMBO 0/0/2-4、Console 无号）"
+    cards:
+      - {slot: "seq0", card: "", count: 1, speed: "", port_type: 电口, package: "RJ45", start_no: 1, repeat: 1, roles: ["MGMT"]}
+      - {slot: "seq0", card: "", count: 3, speed: "", port_type: 电口, package: "RJ45", start_no: 2, repeat: 1, roles: ["COMBO"]}
+      - {slot: "seq0", card: "", count: 1, speed: "", port_type: 电口, package: "RJ45", start_no: 0, repeat: 1, roles: ["CONSOLE"], no_port_number: true}
+      - {slot: "seq1", card: "NSQM1TG8A", count: 8, speed: "10GE", port_type: 光口, package: "SFP+", start_no: 1, repeat: 2, roles: []}
+
+module_column:
+  optical_with_module: "{module_speed}{media}"
+  optical_without_module: "空"
+  copper: "电口"
+  functional: ["Console", "MGMT", "COMBO"]
+
+module_attachment:
+  order: "按清单声明顺序（10GE 段 → 25GE 段 → 100GE 段），段内按端口号升序"
+  compatibility: "同速率；或同封装族且模块速率更低"
+  families: "SFP 系列 / QSFP 系列物理不互通"
+  undeclared: "未声明模块数时端口可接线（module_declared=false），接线后回填并告警"
+
+invariants:
+  - "port table data rows == physical ports of the model (not the number of installed modules)"
+  - "functional ports are registered per model (v3.6): S6825-54HF = Console + MGMT (2), S5554S-EI-D = Console only (1), F5000-M = MGMT + 3 COMBO + Console (5)"
+  - "port numbers are X/X/X three-part, starting from 1 (cassette fixed global 0/0/1..N; chassis/card per-slot {slot}/0/1..n)"
+  - "functional ports (Console / MGMT / COMBO) each occupy exactly one row when functional_in_table=true, placed after business ports, with empty port number"
+  - "a physical port without an installed module still occupies one row; module column reads 空"
+  - "installed module count == rows whose module column is a concrete module description"
+  - "module package family must equal port package family (SFP vs QSFP)"
+  - "ports without an installed module must not take links"
+  - "undeclared module count must raise a warning, never silently assumed 0 or full"
+  - "chassis business cards <= slot capacity (blocking)"
+  - "form-level numbering/capability comes from the form library; the spec library only carries port-group parameters (v3.5)"
+  - "ports: S6825-54HF 56 / S5554S-EI-D 55 / F5000-M 21; port sequence must equal tests/fixtures_port_baseline.json (v3.6)"
+
+# 与真表的已知偏差：真表事实与业务方权威口径不一致时，一律以权威口径为准
+known_divergences:
+  - scope: "端口号分配顺序"
+    truth_in_sheet: "带外交换机管理链路落 25–28 口，服务器 IPMI 落 1–16 口，防火墙落 17/19"
+    our_behaviour: "按 R5 业务端口顺序规则分配，具体口位不保证与真表逐口一致"
+    decided_by: "9.4 端口占用基线 R5"
+    status: "comparable_by_quantity_only（只比条数与类型，不逐口比对）"
+  - scope: "带外管理交换机管理口（S5554S-EI-D）"
+    truth_in_sheet: "末行只有 Console，无独立「管理口」行"
+    our_behaviour: "v3.6 起功能口按型号实际登记，仅 Console 一行（ports 55），不再补管理口；v3.2「恒带 Console + MGMT」口径作废"
+    decided_by: "2026-12-21 业务方新口径（功能口按型号实际、不强制补 MGMT）"
+    status: "authority_over_sheet（v3.6 真值与真表一致，旧补行口径作废）"
+
+signoff:
+  required: true
+  items:
+    - "新华三S6825-54HF 物理 56 口（54 业务 + Console + 管理口）、端口号 0/0/1..54、功能口无号确认"
+    - "新华三S5554S-EI-D 物理 55 口（54 业务 + Console、无管理口）、端口号 0/0/1..54、功能口按型号实际确认"
+    - "新华三F5000-M 物理 21 口（MGMT 0/0/1、COMBO 0/0/2-4、Console 无号、2×8×10GE 1/0/1..8 与 2/0/1..8）确认"
+    - "端口号统一 X/X/X 三段式、从 1 起（盒式跨速率连号 / 框式每槽位一组跨板卡不连号）确认"
+    - "功能口按型号实际登记（不强制补 MGMT）、入表排业务口之后、无号功能口 C 列留空确认"
+    - "无模块物理端口照样占行、模块列写「空」的呈现口径确认"
+    - "带外管理链路两端同为电口（管理口 ↔ 带外交换机电口）的口径确认"
+    - "型号档案退化为「形态引用 + 端口组参数」、编号法/槽位/功能口位置由形态库提供（v3.5）确认"
+    - "各型号引用的形态 id（cassette_fixed / chassis_card + cassette_slot / chassis_multi_slot）与端口展开结果（56/55/21）确认（v3.6）"

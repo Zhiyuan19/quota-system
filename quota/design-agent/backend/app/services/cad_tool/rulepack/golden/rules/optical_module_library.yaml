@@ -1,0 +1,32 @@
+# 光模块信号及参数库真值 —— 数据模板模块第 6 份基线（v3.7 新增，v3.8 扩充）
+#
+# 定位：把外部 xlsx 的型号级参数纳入 golden 基线，使介质 / 连接器 / 传输距离口径变更
+#       可追溯、可回归。真值文件的 source_sha256 指向工作区版本化库 optical_module_library.yaml；
+#       golden/manifest.yaml 登记的是本真值文件自身哈希（与其余五份同制）。
+# 数据性质：这是外部字典的受控快照，非业务规则、非样例数值；不反推任何链路或用量。
+# 状态：工程侧放行 signed_off；签字人 / 日期在 golden/manifest.yaml 待补录。
+
+version: '3.8'
+optical_module_lib_version: 0.1-optical-lib-v3.8
+status: signed_off
+updated_at: '2026-12-22'
+source: versioned_workspace_snapshot
+source_ref: optical_module_library.yaml
+source_sha256: 3dd3d7380d892fa8a319a65b417556d40cfdf45b1544c57a899dd5deefead59e
+count: 153
+by_speed:
+  100GE: 43
+  10GE: 23
+  200GE: 3
+  25GE: 5
+  400GE: 29
+  40GE: 19
+  800GE: 12
+  GE: 19
+signoff:
+  required: true
+  items:
+  - 光模块参数库 153 条型号逐条等于 parsers/modules.py::load_dictionary 对 xlsx 的输出，确认
+  - 连接器字段保留芯数形式（MPO-12 / MPO-16 / MPO-24），未声明芯数的裸 MPO 不臆造，确认
+  - v3.8 新增条目来自华为官方手册（9507 / 9519 / 3819），型号/连接器/介质/距离按手册原文录入，确认
+  - 本库为 xlsx 受控快照、本期运行时仍读 xlsx，切换读库前须逐字段比对通过，确认

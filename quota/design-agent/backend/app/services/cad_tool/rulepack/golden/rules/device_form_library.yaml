@@ -1,0 +1,135 @@
+# 设备形态库 —— 端口构造骨架真值（v3.6 建立，2026-12-21 业务方新口径）
+# 源文件：device_form_library.yaml（工作区根目录，版本化管理）
+# 性质：硬件构造的抽象归类（怎么排），不是模板样例、不是评测基线、不反推业务数值。
+# 职责边界：形态库 = 怎么排；型号档案 = 排多少；模板库 = 表格长什么样；画像 = 运行后统计。
+# 可比条件：form_library_version matches AND spec_library_version matches AND 业务方签字。
+#           版本不一致时相关字段输出 SKIPPED(reason)，不判 FAIL；结构/派生不变量仍照常校验。
+#
+# v3.6 变更（2026-12-21）：
+#   1. 端口号统一 X/X/X 三段式、从 1 起：盒式固定端口单槽位跨速率连号（0/0/1..N）；
+#      框式 / 盒式插卡 / 框式多槽位每业务槽位一组、从 1 起、跨板卡不连号（{slot}/0/1..n）。
+#   2. 功能口按型号实际登记（functional_ports 为空列表，形态不再预设标配）：
+#      S6825-54HF = Console + 管理口（56）；S5554S-EI-D 仅 Console（55）；
+#      F5000-M = 1 MGMT + 3 COMBO + 1 Console（21）。
+#   3. 新增两种形态：cassette_slot（盒式插卡）、chassis_multi_slot（框式多槽位）。
+#   4. 形态数量 2 → 4；等价基线端口序列 56/56/21 → 56/55/21。
+
+version: "3.6"
+library_version: "0.1-form-lib-v3.6"
+form_library_version: "0.1-form-lib-v3.6"
+source_file: "D:/AI/workbuddy/AI辅助设计/device_form_library.yaml"
+source_sha256: "0cc0e8ff3ba5c653b0f28dfbd13ceac4e2033d06a1225b37f365e2124ff67b97"
+status: signed_off
+
+forms:
+  - id: cassette_fixed
+    label: 盒式固定端口
+    applies_to: 盒式交换机（固定端口，无业务板卡插槽）
+    numbering: global
+    port_no_format: "X/X/X"
+    port_no_start: 1
+    continuous_across_speed: true
+    slot: "0"
+    slot_capacity: 1
+    functional_in_table: true
+    functional_position: after_business
+    functional_ports: []                  # v3.6：形态不预设标配，由型号 functional_ports 给出
+    group_expansion: sequential
+    group_defaults: {repeat: 1, port_type: 光口}
+    models: [S6825-54HF, S5554S-EI-D]     # 仅登记新华三已核型号；华为同形态型号见型号规格库
+    invariants:
+      - "整台设备视为 1 个业务槽位（0），端口号从 1 起、跨速率连号（X/X/X = 0/0/N）"
+      - "功能口仅按型号实际登记：ETH 管理接口记 MGMT、USB 不考虑、Console 按实际，不强制补 MGMT"
+      - "功能口无端口号、排在全部业务口之后"
+      - "业务口端口号不因实配模块数变化"
+
+  - id: cassette_slot
+    label: 盒式插卡
+    applies_to: 盒式可插卡交换机（固定功能口 + 可插业务板卡，无固定业务端口）
+    numbering: per_card
+    port_no_format: "X/X/X"
+    port_no_start: 1
+    continuous_across_speed: false
+    slot: "0"
+    slot_capacity: 4
+    functional_in_table: true
+    functional_position: after_business
+    functional_ports: []
+    group_expansion: per_card_repeat
+    group_defaults: {repeat: 1, port_type: 光口}
+    models: []
+    invariants:
+      - "整机无固定业务端口，端口号按所插业务板卡的槽位号分组，每组从 1 起、跨板卡不连号"
+      - "业务槽位数 = 槽位容量，实配板卡不得超过槽位数（超限告警）"
+      - "功能口仅按型号实际登记（Console / ETH 记 MGMT），排在业务口之后"
+
+  - id: chassis_card
+    label: 框式板卡
+    applies_to: 框式设备（主控板 + 可插业务板卡）
+    numbering: per_card
+    port_no_format: "X/X/X"
+    port_no_start: 1
+    continuous_across_speed: false
+    slot: "0"
+    slot_capacity: 4
+    functional_in_table: true
+    functional_position: before_business
+    functional_ports: []                  # 框式功能口属主控板配置、因型号而异，由型号档案给出
+    group_expansion: per_card_repeat
+    group_defaults: {repeat: 1, port_type: 光口, slot_base: 1}
+    models: [F5000-M]
+    invariants:
+      - "业务板卡块数（各组 repeat 之和）≤ 槽位容量（超限阻断）"
+      - "主控板端口无端口号的（Console）模块列写 Console、C 列留空"
+      - "各业务槽位内端口号按型号登记（X/X/X = 槽位/0/N，端口号起号以真表为准）"
+      - "同一对端多端口按板卡序号升序、板卡内端口号升序"
+
+  - id: chassis_multi_slot
+    label: 框式多槽位
+    applies_to: 机箱/机框（多类槽位：业务 LPU + 主控 MPU / 交换 SFU，自身无固定端口）
+    numbering: per_card
+    port_no_format: "X/X/X"
+    port_no_start: 1
+    continuous_across_speed: false
+    slot: "0"
+    slot_capacity: 4
+    functional_in_table: true
+    functional_position: after_business
+    functional_ports: []
+    group_expansion: per_card_repeat
+    group_defaults: {repeat: 1, port_type: 光口}
+    models: []
+    invariants:
+      - "机箱/机框自身无固定端口与功能口（功能口在主控板上，不入整机型号库）"
+      - "业务槽位仅取 business_slots（LPU 等），主控/交换板槽位（MPU/SFU/CMU）不计入端口编号第一位"
+      - "各业务槽位内端口号从 1 起、跨板卡不连号（X/X/X = 槽位/0/N）"
+      - "实配业务板卡不得超过业务槽位数（超限告警）"
+
+# 形态解析顺序与覆盖优先级（代码必须照此实现）
+resolution:
+  order: "型号档案 form → 形态骨架补全 → 型号同名键覆盖 → 卡片展开"
+  fallback: "形态 id 未登记时退回 defaults.form 并在 form_warnings 中告警；不阻断端口展开"
+  functional_ports_override: "型号显式 functional_ports（含 []）以型号为准；形态缺省为空列表"
+  equivalence_baseline: "tests/fixtures_port_baseline.json（56/55/21 逐端口快照，v3.6 口径：X/X/X 从 1 起、功能口按型号实际）"
+
+invariants:
+  - "端口号统一 X/X/X 三段式、从 1 起（盒式固定端口跨速率连号；框式/插卡每业务槽位一组、跨板卡不连号）"
+  - "功能口按型号实际登记，形态不预设「恒 2 个」（Console / MGMT / COMBO 按型号 functional_ports）"
+  - "功能口无端口号（C 列留空）、排在业务口之后（框式主控板在前）"
+  - "业务口端口号不因实配模块数变化"
+  - "业务板卡块数（各组 repeat 之和）≤ slot_capacity（超限告警，框式阻断）"
+  - "型号档案只登记端口组参数，不重复登记编号法/槽位/功能口位置"
+  - "端口表数据行数 == 形态展开的物理端口总数（与实配模块数无关）"
+
+deferred:
+  - "通算盒式高密（48 低速下联 + 4/6/8 高速上联）：端口组分池规则见 9.4 / 规则 5"
+  - "智算盒式高密（128×200GE，前 64 上联、后 64 下联）"
+  - "带外管理交换机全电口形态（48×GE 电口 + 少量上联光口，功能口按型号）"
+
+signoff:
+  required: true
+  items:
+    - "端口号统一 X/X/X 三段式（业务槽位 / 子卡 / 端口号）、从 1 起，盒式单槽位跨速率连号、框式/插卡每槽位一组跨板卡不连号，确认"
+    - "功能口按型号实际登记（USB 不考虑、ETH 管理接口记 MGMT、Console 按实际不强制补），形态不再预设「恒 2 个」，确认"
+    - "新增盒式插卡（cassette_slot）与框式多槽位（chassis_multi_slot）两种形态，确认"
+    - "形态级不变量（功能口按型号、业务板数 ≤ 槽位容量）作为阻断级校验，确认"

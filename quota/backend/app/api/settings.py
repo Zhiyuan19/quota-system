@@ -28,7 +28,7 @@ from app.services.encryption import encrypt_api_key, decrypt_api_key
 from app.agent.models import UserLLMConfig
 from app.agent.llm_config_schemas import (
     LLMProviderInfo, LLMConfigOut, LLMConfigUpdate, LLMTestRequest, LLMTestResponse,
-    ProviderModelsOut,
+    ProviderModelsOut, ProviderModelsRequest,
 )
 from app.agent.models import _utcnow
 from app.services.provider_models import list_provider_models
@@ -120,6 +120,39 @@ async def get_provider_models(provider_id: str) -> ProviderModelsOut:
     # ⚠️ fetch_models_dev() 内部是同步 requests，新进程首次约 2s（spec F10/F13）
     # ⇒ 必须挪出事件循环，否则这 2s 会把整个后端的所有请求一起卡住。
     result = await asyncio.to_thread(list_provider_models, provider_id)
+    return ProviderModelsOut(models=result.models, source=result.source)
+
+
+@router.post("/providers/{provider_id}/models", response_model=ProviderModelsOut)
+async def fetch_provider_models(
+    provider_id: str,
+    req: ProviderModelsRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ProviderModelsOut:
+    """实时拉取候选模型：优先问厂商 `GET {base_url}/models`，失败回退 models.dev。
+
+    需要登录：api_key 为空串时回退到该用户该 provider 的**已存 key**
+    （与 POST /test 同语义 —— 前端不改 Key 时只能传空串），因此这里不能匿名。
+    """
+    if provider_id not in _PROVIDERS_BY_ID:
+        raise HTTPException(404, f"未知的 provider: {provider_id}")
+
+    base_url = (req.base_url or _PROVIDERS_BY_ID[provider_id]["default_base_url"]).strip()
+    api_key = req.api_key
+    if not api_key and provider_id != "ollama":
+        row = (await db.execute(
+            select(UserLLMConfig).where(
+                UserLLMConfig.user_id == user.id,
+                UserLLMConfig.provider == provider_id,
+            )
+        )).scalar_one_or_none()
+        if row and row.api_key_encrypted:
+            api_key = decrypt_api_key(row.api_key_encrypted)
+
+    result = await asyncio.to_thread(
+        list_provider_models, provider_id, base_url=base_url, api_key=api_key,
+    )
     return ProviderModelsOut(models=result.models, source=result.source)
 
 

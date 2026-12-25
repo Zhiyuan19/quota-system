@@ -302,3 +302,147 @@ async def test_endpoint_degrades_to_200_not_500(monkeypatch):
 
     assert resp.status_code == 200, "候选拉不到不该 5xx（spec D8）"
     assert resp.json()["models"] == []
+
+
+# ─────────────────────────────────────────────
+# 厂商实时接口（GET {base_url}/models）
+# ─────────────────────────────────────────────
+
+class _FakeResp:
+    def __init__(self, payload, status_ok=True):
+        self._payload = payload
+        self._status_ok = status_ok
+
+    def raise_for_status(self):
+        if not self._status_ok:
+            raise httpx.HTTPStatusError("401", request=None, response=None)
+
+    def json(self):
+        return self._payload
+
+
+def test_remote_models_hits_vendor_endpoint_with_bearer(monkeypatch):
+    """直连厂商 `/models`：URL 拼接正确、带 Bearer、解析 data[].id。"""
+    seen = {}
+
+    def fake_get(url, **kwargs):
+        seen["url"] = url
+        seen["headers"] = kwargs.get("headers") or {}
+        return _FakeResp({"data": [{"id": "MiniMax-M3.1-Flash"}, {"id": "MiniMax-M3"}]})
+
+    monkeypatch.setattr(pm.httpx, "get", fake_get)
+    result = pm.list_provider_models(
+        "minimax", base_url="https://api.minimaxi.com/v1", api_key="sk-live",
+    )
+
+    assert seen["url"] == "https://api.minimaxi.com/v1/models", seen
+    assert seen["headers"]["Authorization"] == "Bearer sk-live"
+    assert result.source == "provider_api"
+    assert set(result.models) == {"MiniMax-M3.1-Flash", "MiniMax-M3"}
+
+
+def test_remote_models_do_not_double_append_models(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(pm.httpx, "get",
+                        lambda url, **kw: (seen.update(url=url), _FakeResp({"data": [{"id": "x"}]}))[1])
+    pm.list_provider_models("custom", base_url="https://x.example/v1/models", api_key="k")
+    assert seen["url"] == "https://x.example/v1/models"
+
+
+def test_remote_models_filter_non_chat_and_sort_newest_first(monkeypatch):
+    monkeypatch.setattr(pm.httpx, "get", lambda url, **kw: _FakeResp({
+        "data": [
+            {"id": "MiniMax-M2.7"},
+            {"id": "MiniMax-Text-embedding"},
+            {"id": "MiniMax-M3"},
+            {"id": "speech-tts-01"},
+            {"id": "MiniMax-M3-preview"},
+            {"id": "MiniMax-M3"},
+        ],
+    }))
+    got = pm.list_provider_models(
+        "minimax", base_url="https://api.minimaxi.com/v1", api_key="k",
+    ).models
+    assert "MiniMax-Text-embedding" not in got
+    assert "speech-tts-01" not in got
+    assert got[0] == "MiniMax-M3", f"正式版应排最前，实际 {got}"
+    assert got[-1] == "MiniMax-M3-preview", f"preview 应垫底，实际 {got}"
+    assert len(got) == len(set(got)), "重复 id 应去重"
+
+
+def test_remote_failure_falls_back_to_models_dev(monkeypatch):
+    """厂商接口 401/不可达时回退 models.dev，不把候选清单打空。"""
+    monkeypatch.setattr(pm, "_fetch_models_dev",
+                        lambda: {"minimax-cn": {"models": {
+                            "MiniMax-M3": _entry(release_date="2026-08-01"),
+                        }}})
+    monkeypatch.setattr(pm.httpx, "get",
+                        lambda url, **kw: _FakeResp({}, status_ok=False))
+    result = pm.list_provider_models(
+        "minimax", base_url="https://api.minimaxi.com/v1", api_key="bad",
+        today=TODAY,
+    )
+    assert result.models == ["MiniMax-M3"]
+    assert result.source == "models_dev"
+
+
+def test_no_api_key_skips_remote_and_uses_models_dev(monkeypatch):
+    calls = []
+    monkeypatch.setattr(pm.httpx, "get", lambda *a, **kw: calls.append(1))
+    monkeypatch.setattr(pm, "_fetch_models_dev",
+                        lambda: {"zhipuai": {"models": {
+                            "glm-5.3": _entry(release_date="2026-08-01"),
+                        }}})
+    result = pm.list_provider_models("zhipu", base_url="https://open.bigmodel.cn/api/paas/v4",
+                                     today=TODAY)
+    assert result.source == "models_dev"
+    assert calls == [], "没有 key 就不该请求厂商接口"
+
+
+async def test_post_provider_models_uses_stored_key(monkeypatch):
+    """POST 端点：api_key 传空串 ⇒ 回退用该用户该 provider 的已存 key 调厂商接口。"""
+    from app.database import async_session, init_db
+    from app.agent.models import UserLLMConfig
+    from app.models import User
+    from app.services.auth import create_access_token
+    from app.services.encryption import encrypt_api_key
+
+    await init_db()
+    async with async_session() as db:
+        user = User(username="provider-models-live-user", hashed_password="",
+                    display_name="live")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+        db.add(UserLLMConfig(
+            user_id=user.id, provider="minimax",
+            api_key_encrypted=encrypt_api_key("sk-stored-live"),
+            base_url="https://api.minimaxi.com/v1", model="MiniMax-M3",
+            is_active=True,
+        ))
+        await db.commit()
+        token = create_access_token({"sub": str(user.id)})
+
+    seen = {}
+
+    def fake_get(url, **kwargs):
+        seen["url"] = url
+        seen["auth"] = (kwargs.get("headers") or {}).get("Authorization")
+        return _FakeResp({"data": [{"id": "MiniMax-M3.1-Flash"}]})
+
+    monkeypatch.setattr(pm.httpx, "get", fake_get)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/settings/llm/providers/minimax/models",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"base_url": "", "api_key": ""},
+        )
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["models"] == ["MiniMax-M3.1-Flash"]
+    assert body["source"] == "provider_api"
+    assert seen["url"] == "https://api.minimaxi.com/v1/models", seen
+    assert seen["auth"] == "Bearer sk-stored-live", seen

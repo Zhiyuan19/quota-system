@@ -1,0 +1,19 @@
+[Unit]
+Description=Quota 前端 (Vite dev server)
+After=network.target quota-backend.service
+Wants=quota-backend.service
+
+[Service]
+Type=simple
+User=clawhelper
+WorkingDirectory=/home/clawhelper/telechat-latest/quota/frontend
+# 必须用 nvm 的 Node 22：系统 /usr/bin/node 是 v12，Vite 8 起不来
+Environment=PATH=/home/clawhelper/.nvm/versions/node/v22.23.2/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/home/clawhelper/.nvm/versions/node/v22.23.2/bin/node node_modules/vite/bin/vite.js --host 0.0.0.0 --port 5173
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

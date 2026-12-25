@@ -49,8 +49,26 @@ const LoginPage = () => {
       message.success('登录成功');
       navigate('/agent');
     } catch (err) {
-      const detail = err.response?.data?.detail || '登录失败，请检查账号密码';
-      setLoginError(typeof detail === 'string' ? detail : '登录失败，请检查账号密码');
+      let msg = '登录失败，请检查账号密码';
+      if (!err.response) {
+        msg = '无法连接服务器，请检查网络或稍后重试';
+      } else {
+        const detail = err.response.data?.detail;
+        if (typeof detail === 'string' && detail.trim()) {
+          msg = detail;
+        } else if (Array.isArray(detail) && detail[0]?.msg) {
+          msg = detail[0].msg;
+        }
+      }
+      setLoginError(msg);
+      message.error(msg);
+      // 密码错误：保留用户名、清空密码并聚焦，方便直接重输
+      loginFormRef.current?.setFieldsValue({ password: '' });
+      setTimeout(() => {
+        try {
+          loginFormRef.current?.getFieldInstance?.('password')?.focus?.();
+        } catch (e) { /* 聚焦失败不影响提示 */ }
+      }, 50);
     } finally {
       setLoading(false);
     }
@@ -106,6 +124,44 @@ const LoginPage = () => {
       width: '100%',
       background: '#f0f2f5',
     }}>
+      {/* 左侧背景动效：网格平移、拓扑线数据流、雷达环呼吸、光晕漂移 */}
+      <style>{`
+        @keyframes quotaGridMove {
+          from { transform: translate3d(0, 0, 0); }
+          to   { transform: translate3d(-160px, -150px, 0); }
+        }
+        @keyframes quotaDash {
+          from { stroke-dashoffset: 0; }
+          to   { stroke-dashoffset: -260; }
+        }
+        @keyframes quotaRingPulse {
+          0%, 100% { opacity: .35; transform: scale(1); }
+          50%      { opacity: .8;  transform: scale(1.06); }
+        }
+        @keyframes quotaGlowFloat {
+          0%, 100% { transform: translate(0, 0) scale(1); }
+          50%      { transform: translate(28px, -22px) scale(1.08); }
+        }
+        @keyframes quotaWave {
+          0%, 100% { transform: translateY(0); opacity: .5; }
+          50%      { transform: translateY(-4px); opacity: .9; }
+        }
+        .quota-grid { animation: quotaGridMove 26s linear infinite; }
+        .quota-dash {
+          stroke-dasharray: 46 220;
+          animation: quotaDash 7s linear infinite;
+        }
+        .quota-ring {
+          transform-box: fill-box;
+          transform-origin: center;
+          animation: quotaRingPulse 5s ease-in-out infinite;
+        }
+        .quota-glow { animation: quotaGlowFloat 18s ease-in-out infinite; }
+        .quota-wave { animation: quotaWave 6s ease-in-out infinite; }
+        @media (prefers-reduced-motion: reduce) {
+          .quota-grid, .quota-dash, .quota-ring, .quota-glow, .quota-wave { animation: none; }
+        }
+      `}</style>
       {/* 左侧品牌展示区 */}
       <div style={{
         flex: 1,
@@ -138,22 +194,25 @@ const LoginPage = () => {
               </radialGradient>
             </defs>
             <rect width="800" height="900" fill="url(#bg-grad)"/>
-            <circle cx="250" cy="300" r="350" fill="url(#glow)"/>
-            <circle cx="550" cy="600" r="300" fill="url(#glow)"/>
+            <g className="quota-glow">
+              <circle cx="250" cy="300" r="350" fill="url(#glow)"/>
+              <circle cx="550" cy="600" r="300" fill="url(#glow)"/>
+            </g>
 
-            {/* 网格 */}
-            <g stroke="#38bdf8" stroke-opacity="0.06" stroke-width="1">
-              {[0,1,2,3,4,5].map(i => <line key={`h${i}`} x1="0" y1={i*150} x2="800" y2={i*150}/>)}
-              {[0,1,2,3,4,5].map(i => <line key={`v${i}`} x1={i*160} y1="0" x2={i*160} y2="900"/>)}
+            {/* 网格：画得比视口大一圈，平移时不会露边 */}
+            <g className="quota-grid" stroke="#38bdf8" strokeOpacity="0.06" strokeWidth="1">
+              {[-1,0,1,2,3,4,5,6].map(i => <line key={`h${i}`} x1="-200" y1={i*150} x2="1000" y2={i*150}/>)}
+              {[-1,0,1,2,3,4,5,6].map(i => <line key={`v${i}`} x1={i*160} y1="-150" x2={i*160} y2="1050"/>)}
             </g>
 
             {/* 雷达波浪 */}
             <g transform="translate(400,380)" opacity="0.5">
               {[120,90,60,30].map((r,i) => (
-                <circle key={r} cx="0" cy="0" r={r} fill="none" stroke="#38bdf8"
-                  stroke-opacity={0.08+i*0.04} stroke-width={i===3?1.5:1}/>
+                <circle key={r} className="quota-ring" cx="0" cy="0" r={r} fill="none" stroke="#38bdf8"
+                  strokeOpacity={0.08+i*0.04} strokeWidth={i===3?1.5:1}
+                  style={{ animationDelay: `${i * 0.6}s` }}/>
               ))}
-              <g stroke="#38bdf8" stroke-opacity="0.25" stroke-width="2" fill="none">
+              <g className="quota-wave" stroke="#38bdf8" strokeOpacity="0.25" strokeWidth="2" fill="none">
                 <path d="M-70,-70 Q-35,-105 0,-70 Q35,-35 70,-70"/>
                 <path d="M-50,-50 Q-25,-75 0,-50 Q25,-25 50,-50"/>
                 <path d="M-30,-30 Q-15,-45 0,-30 Q15,-15 30,-30"/>
@@ -161,15 +220,26 @@ const LoginPage = () => {
               <circle cx="0" cy="0" r="3" fill="#38bdf8" opacity="0.7"/>
             </g>
 
-            {/* 拓扑连线 */}
-            <g stroke="#38bdf8" stroke-opacity="0.08" stroke-width="1.5" fill="none">
-              <path d="M120,180 Q220,130 320,200"/>
-              <path d="M320,200 Q420,160 520,230"/>
-              <path d="M520,230 Q620,180 720,260"/>
-              <path d="M200,450 Q350,400 500,470"/>
-              <path d="M350,550 Q450,500 550,570"/>
-            </g>
-            <g fill="#38bdf8" opacity="0.1">
+            {/* 拓扑连线：底色淡线 + 上面一条流动的光 */}
+            {[
+              { d: 'M120,180 Q220,130 320,200', dur: 6 },
+              { d: 'M320,200 Q420,160 520,230', dur: 7.5 },
+              { d: 'M520,230 Q620,180 720,260', dur: 6.8 },
+              { d: 'M200,450 Q350,400 500,470', dur: 8.2 },
+              { d: 'M350,550 Q450,500 550,570', dur: 7.1 },
+            ].map((ln, i) => (
+              <g key={`ln${i}`}>
+                <path d={ln.d} stroke="#38bdf8" strokeOpacity="0.1" strokeWidth="1.5" fill="none"/>
+                <path className="quota-dash" d={ln.d} stroke="#7dd3fc" strokeOpacity="0.55"
+                  strokeWidth="1.6" fill="none"
+                  style={{ animationDuration: `${ln.dur}s`, animationDelay: `${i * 0.8}s` }}/>
+                <circle r="2.6" fill="#bae6fd" opacity="0.85">
+                  <animateMotion dur={`${ln.dur}s`} repeatCount="indefinite"
+                    begin={`${i * 0.8}s`} path={ln.d}/>
+                </circle>
+              </g>
+            ))}
+            <g fill="#38bdf8" opacity="0.12">
               {[[120,180],[320,200],[520,230],[720,260],[200,450],[500,470],[350,550],[550,570]]
                 .map(([x,y],i) => <circle key={i} cx={x} cy={y} r="3"/>)}
             </g>
@@ -182,7 +252,7 @@ const LoginPage = () => {
             width: 72, height: 72, borderRadius: 16,
             background: 'rgba(56,189,248,0.15)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            margin: '0 auto 32px',
+            margin: '0 auto 14px',
             border: '1px solid rgba(56,189,248,0.2)',
           }}>
             <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.5">
@@ -192,6 +262,22 @@ const LoginPage = () => {
               <path d="M8 16h8"/>
             </svg>
           </div>
+          <div style={{
+            fontSize: 30,
+            fontWeight: 800,
+            letterSpacing: 5,
+            paddingLeft: 5,           // 抵消字距在右侧留下的空位，保持视觉居中
+            marginBottom: 8,
+            lineHeight: 1.15,
+            fontFamily: 'Inter, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif',
+            // 上亮下蓝的渐变，避免纯色大字显得扁
+            background: 'linear-gradient(180deg, #f0f9ff 0%, #bae6fd 45%, #38bdf8 100%)',
+            WebkitBackgroundClip: 'text',
+            backgroundClip: 'text',
+            WebkitTextFillColor: 'transparent',
+            color: 'transparent',
+            filter: 'drop-shadow(0 2px 12px rgba(56,189,248,0.45))',
+          }}>Quota</div>
           <h1 style={{
             color: '#fff', fontSize: 36, fontWeight: 700,
             margin: '0 0 8px', letterSpacing: 2,

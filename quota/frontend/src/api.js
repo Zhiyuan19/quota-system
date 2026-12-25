@@ -16,10 +16,19 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+// 认证类接口（登录/注册/发码）的 401 是「账号密码错误」这类业务失败，
+// 不能当登录态过期处理——否则会清空表单并整页跳转，用户看不到任何提示。
+const AUTH_ENDPOINTS = ["/auth/login", "/auth/register", "/auth/send-code"];
+
+const isAuthRequest = (config) => {
+  const url = config?.url || "";
+  return AUTH_ENDPOINTS.some((p) => url.includes(p));
+};
+
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !isAuthRequest(error.config)) {
       const token = localStorage.getItem("token");
       localStorage.removeItem("token");
       localStorage.removeItem("user");

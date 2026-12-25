@@ -163,19 +163,25 @@ async def build_budget_workbook(db: AsyncSession, session, *, coord_out: dict | 
     # 表三甲 —— 填模板干净 sheet（保留模板表头/占位行/H/I 公式/小计-总计公式链）
     if construction_rows:
         from app.scripts.generate_budget import write_table_3a_template
-        write_table_3a_template(
-            wb["表三甲"],
-            [
-                {
-                    "quota_no": e.quota_no, "quota_name": e.quota_name,
-                    "unit": e.unit, "quantity": e.quantity,
-                    "skilled_days": e.skilled_days, "unskilled_days": e.unskilled_days,
-                    "_record_id": e.id,   # 只供 coord_map 登记，writer 不写单元格
-                }
-                for e in construction_rows
-            ],
-            coord_out=_coords_for("表三甲"),
-        )
+        # 表三甲分段：暂时只按「正式部署 / 临时部署」两类（2026-11-13 用户要求），
+        # 具体机房在 K 列 calc_note 里。没有临时部署时不插段标题，保持平表观感。
+        rows_3a: list[dict] = []
+        has_temp = any((getattr(e, "deploy_phase", "") or "") == "temporary"
+                       for e in construction_rows)
+        prev_phase = None
+        for e in construction_rows:
+            phase = (getattr(e, "deploy_phase", "") or "formal") if has_temp else ""
+            if phase and phase != prev_phase:
+                rows_3a.append({"_section": "临时部署" if phase == "temporary" else "正式部署"})
+                prev_phase = phase
+            rows_3a.append({
+                "quota_no": e.quota_no, "quota_name": e.quota_name,
+                "unit": e.unit, "quantity": e.quantity,
+                "skilled_days": e.skilled_days, "unskilled_days": e.unskilled_days,
+                "calc_note": getattr(e, "calc_note", "") or "",
+                "_record_id": e.id,   # 只供 coord_map 登记，writer 不写单元格
+            })
+        write_table_3a_template(wb["表三甲"], rows_3a, coord_out=_coords_for("表三甲"))
     elif "表三甲" in wb.sheetnames:
         # 无施工数据：仍调用填充函数清空数据区并清理模板残留，
         # 保留模板表头/占位行/H/I 公式（与表三丙 F29 逃逸教训对称防御）。

@@ -76,6 +76,39 @@ async def init_db():
                     conn.execute(text(
                         "ALTER TABLE agent_sessions ADD COLUMN equipment_budget_config TEXT DEFAULT '{}'"
                     ))
+                # 耗材表选择（P1）：候选清单 + 用户勾选结果
+                if "material_sheets" not in cols:
+                    conn.execute(text(
+                        "ALTER TABLE agent_sessions ADD COLUMN material_sheets TEXT DEFAULT '[]'"
+                    ))
+                if "material_sheet_choice" not in cols:
+                    conn.execute(text(
+                        "ALTER TABLE agent_sessions ADD COLUMN material_sheet_choice TEXT DEFAULT '[]'"
+                    ))
+                # 临时部署计列口径（include/exclude，空=未确认）
+                if "temp_policy" not in cols:
+                    conn.execute(text(
+                        "ALTER TABLE agent_sessions ADD COLUMN temp_policy VARCHAR(16) DEFAULT ''"
+                    ))
+                # 布线表 ODF 汇总（对测数量口径）
+                if "odf_summary" not in cols:
+                    conn.execute(text(
+                        "ALTER TABLE agent_sessions ADD COLUMN odf_summary TEXT DEFAULT '{}'"
+                    ))
+            if "budget_entries" in tables:
+                # 表三甲分段用的机房列（放在 agent_sessions 的 cols 里判断会永远成立 →
+                # 每次启动都 ALTER，第二次就 duplicate column name: room）
+                be_cols = [row[1] for row in conn.execute(
+                    text("PRAGMA table_info(budget_entries)")
+                ).fetchall()]
+                if "room" not in be_cols:
+                    conn.execute(text(
+                        "ALTER TABLE budget_entries ADD COLUMN room VARCHAR(128) DEFAULT ''"
+                    ))
+                if "deploy_phase" not in be_cols:
+                    conn.execute(text(
+                        "ALTER TABLE budget_entries ADD COLUMN deploy_phase VARCHAR(16) DEFAULT ''"
+                    ))
             if "equipment_mappings" in tables:
                 cols = [row[1] for row in conn.execute(
                     text("PRAGMA table_info(equipment_mappings)")
@@ -121,7 +154,8 @@ async def init_db():
                 # 新增 machine_name / machine_qty / machine_price 列（表三丙明细）
                 for col_name, col_type in [("machine_name", "VARCHAR(256)"),
                                             ("machine_qty_per_unit", "FLOAT"),
-                                            ("machine_unit_price", "FLOAT")]:
+                                            ("machine_unit_price", "FLOAT"),
+                                            ("calc_note", "VARCHAR(512)")]:
                     if col_name not in col_names:
                         conn.execute(text(
                             f"ALTER TABLE budget_entries ADD COLUMN {col_name} {col_type} DEFAULT ''"

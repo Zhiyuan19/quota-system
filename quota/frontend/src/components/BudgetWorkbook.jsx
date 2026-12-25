@@ -214,7 +214,7 @@ const applyReadOnlyHints = (univerAPI, snapshot, editable, coordMap) => {
   }
 };
 
-const BudgetWorkbook = ({ sessionId }) => {
+const BudgetWorkbook = ({ sessionId, reloadToken = 0, onDirtyChange }) => {
   const containerRef = useRef(null);
   const univerRef = useRef(null);
   const savingRef = useRef(false);
@@ -358,7 +358,8 @@ const BudgetWorkbook = ({ sessionId }) => {
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [sessionId]);
+    // reloadToken 变化 = 外部要求重新拉一次预览（例如右侧对话改了预算）
+  }, [sessionId, reloadToken]);
 
   /**
    * 行操作计数：把每张表的**当前本地行序**与该表基线行序比对得出（插入 / 删除 / 位移）。
@@ -840,6 +841,16 @@ const BudgetWorkbook = ({ sessionId }) => {
   const cellChangeCount = liveDirty.size - swapAliveKeys.size;
   const dirtyCount = cellChangeCount + swapOpCount
     + rowOpCount.inserted + rowOpCount.deleted + rowOpCount.moved;
+
+  /**
+   * 把「有没有未保存的编辑」告诉外层。
+   *
+   * 右侧对话改了预算时，外层据此决定：没在编辑 → 直接自动刷新；
+   * 正在填格子 → 只亮「预算有更新」标签，等用户自己点，避免把没保存的改动冲掉。
+   */
+  useEffect(() => {
+    onDirtyChange?.(dirtyCount > 0);
+  }, [dirtyCount, onDirtyChange]);
 
   /**
    * 把服务端返回的新快照整体替换到本地状态（保存成功后）。

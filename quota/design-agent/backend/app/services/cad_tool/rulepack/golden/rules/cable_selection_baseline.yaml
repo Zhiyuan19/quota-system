@@ -1,0 +1,196 @@
+# 线缆选型基线 —— 结构真值（I3-b2，v2.6 建立，v2.7 MPO 口径修订，v3.6 芯数一致性，v3.8 字典扩充）
+#
+# 定位：业务方 2026-11-16 第五轮给出的 5 条线缆选型规则（正文见 5.8.1 / 9.5）。
+#       性质为**默认全启用的可配置基线**，允许逐条启停；但关闭须干跑 + 人工确认 + 版本发布，
+#       关闭行显式标注并进复核清单，物理一致性最低告警恒开。
+#       v3.6：C2 增补两端芯数一致（阻断）+ 未声明芯数待确认（告警）；规则实质变更，
+#       状态已按工程侧统一放行置为 signed_off（版本 0.3-core-baseline-v3.6）；签字人 / 日期在 golden/manifest.yaml 登记（待补录）。
+#       v3.8：光模块字典扩充（30 → 153 条，新增 GE系列 / CFP2 / 25GE 单模 / 9507 手册条目），
+#       按 dict_change_policy 重新基线化并升 cable_matrix_version 为 0.4-core-baseline-v3.8；
+#       规则正文 C1–C5 未变，字典 sha256 / sheets / layout 随之更新。
+#
+# v2.7 关键澄清：「暂不考虑 MPO」= MPO 类型固定线缆为 MPO-MPO，不支持 MPO-LC 等混搭，
+#       而非整体停用 MPO。故 MPO-MPO 为生效组合，MPO 系列字典型号参与本期判定；
+#       扇出 / breakout 型混搭本期禁用（不是延后启用）。
+
+version: "3.8"
+cable_matrix_version: "0.4-core-baseline-v3.8"
+status: signed_off
+updated_at: "2026-12-22"
+source: from_business_rules_v2_6_v2_7
+spec_ref: "template_mapping.yaml -> business_rules.cable_selection_baseline"
+
+# ---------------------------------------------------------------------------
+# 规则定义（5 条，对应 5.8.1 的 C1–C5）
+# ---------------------------------------------------------------------------
+rules:
+  - id: C1_connector_module_match
+    name: 连接器类型与两端端口模块匹配
+    statement: >
+      线缆连接器类型必须与两端设备端口模块类型匹配，分光 / 电两类。
+      电连接器 = RJ45（电口互联），光连接器按 C2 分类。
+      两端介质不得混接（一端单模一端多模不成立，属 C1 派生约束）。
+    blocking: true
+    enforced_by: "cad/rules/cable.py::decide（电口分支固定 RJ45；光口组合由 C2 校验），介质一致性由两端介质取值同源保证，故无独立告警码"
+    enabled_by_default: true
+
+  - id: C2_optical_connectors
+    name: 光连接器分类与搭配
+    statement: >
+      LC / MPO 用于设备接口，FC / SC / ST 用于 ODF。两端按接口自由搭配，
+      规格串写法为「本端-对端」（如 LC-LC / LC-FC / LC-SC）。MPO 必须同质配对：
+      一端 MPO 另一端必须 MPO，判定期新增 mpo_homogeneity_check。
+      v3.6 增补：MPO-MPO 两端芯数必须一致（MPO-12↔MPO-12、MPO-16↔MPO-16），
+      不一致阻断该行；字典未声明芯数（裸 MPO）时写「芯数待确认」，不得臆造为 12 芯。
+    blocking: true
+    issue_codes: [C2_MPO_MIXED_PAIR, C2_PAIR_NOT_ACTIVE, C2_CONNECTOR_DEFAULTED,
+                 C2_MPO_CORE_COUNT_MISMATCH, C2_MPO_CORE_COUNT_UNRESOLVED]
+    enabled_by_default: true
+    device_side: [LC, MPO]
+    odf_side: [FC, SC, ST]
+    mpo_pairing_rule: "一端 MPO 则另一端必须 MPO；MPO-12 / MPO-16 属型号级芯数形态，组合仍归 MPO-MPO"
+    mpo_core_count_rule: "两端芯数须相等，取自字典连接器类型字段；不等 → blocking + 阻断该行（C2_MPO_CORE_COUNT_MISMATCH）"
+    mpo_core_count_unresolved: "裸 MPO 无芯数 → qty_cores 留空、规格串写「芯数待确认」+ warning，不按 12 芯兜底（C2_MPO_CORE_COUNT_UNRESOLVED）"
+    active_pairs:
+      - LC-LC
+      - LC-FC
+      - LC-SC
+      - MPO-MPO
+      - RJ45-RJ45
+    forbidden_combinations:
+      - MPO-LC
+      - LC-MPO
+      - MPO-FC
+      - FC-MPO
+      - MPO-SC
+      - SC-MPO
+      - MPO-ST
+      - ST-MPO
+    forbidden_reason: "扇出 / breakout 型混搭本期不支持；一端 MPO 一端非 MPO 物理上需分支线，属独立品类"
+
+  - id: C3_fiber_medium
+    name: 光纤介质与等级
+    statement: >
+      区分单模 / 多模，两端必须一致；多模默认 OM3。OM4 / OM5 延后，本期不参与自动判定，
+      但介质等级字段保留，待字典与业务口径到位后启用。
+    blocking: true
+    issue_codes: [C3_MEDIA_UNRESOLVED]
+    enforced_by: "cad/rules/cable.py::decide（介质与等级由两端模块同源取值，不一致在挂载阶段已排除）；未声明介质走 C3_MEDIA_UNRESOLVED"
+    enabled_by_default: true
+    multimode_default: OM3
+    deferred_grades: [OM4, OM5]
+    spec_string_prefix: "多模规格串以「OM3,」起头（如 OM3,LC-LC,2芯,浅绿,25m）"
+
+  - id: C4_length_tier_and_limit
+    name: 长度分档与介质上限
+    statement: >
+      长度默认 5m 一档：ceil(L/5)×5；上限由介质与介质等级决定，实现口径为
+      L_max = min(两端模块最大传输距离)。超限告警，不静默截断、不自动改介质。
+    blocking: true
+    issue_code: C4_LENGTH_EXCEEDS_MODULE_LIMIT
+    enabled_by_default: true
+    step_m: 5
+    formula: "ceil(L / 5) * 5"
+    limit_formula: "min(module_a.max_distance_m, module_b.max_distance_m)"
+    notes:
+      - "上限取两端较小值属本规则的派生口径，非独立规则"
+      - "功率预算不参与损耗核算（本期延后）"
+
+  - id: C5_dictionary_driven
+    name: 光模块参数字典驱动
+    statement: >
+      C1 / C3 / C4 的取值一律由光模块技术参数字典查得，不硬编码、不猜测。
+      型号未命中字典时输出待确认告警，不落自动结论。
+    blocking: true
+    issue_code: C5_MODULE_NOT_RESOLVED
+    enabled_by_default: true
+
+# ---------------------------------------------------------------------------
+# 光模块技术参数字典绑定
+# ---------------------------------------------------------------------------
+dictionary:
+  file: "D:/AI/engineering/AI设计-模板/光模块技术参数.xlsx"
+  sha256: "f8b25fd7a758020d5abec3854cf171f081dfdf69bdf2314783a36d40ad5c331b"
+  sheets: [800G系列, 400G系列, 200G系列, 100G系列, 40G系列, 25G系列, 10G系列, GE系列]
+  layout: "横向参数字典：首列为参数名，其后每型号一列；单 sheet 可含多子表块（100G 四块：<2KM / ≥2KM / 手册补充 / CFP2；GE 两块：eSFP / SFP），块以「表 N｜…」小标题或「封装」行分界"
+  fields_used: [封装, 型号, 连接器类型, 光纤类型, 传输速率, 最大传输距离]
+  fields_display_only: [波长, 功率预算, 调制（电口）, 调制（光口）, 发射器类型, 接收器类型, 封装技术, 技术协议]
+  connector_values: [LC, "LC/DLC", MPO, MPO-12, MPO-16, MPO-24, RJ45]
+  count: 153
+  by_speed: {800GE: 12, 400GE: 29, 200GE: 3, 100GE: 43, 40GE: 19, 25GE: 5, 10GE: 23, GE: 19}
+  dict_change_policy: "字典变更须重新基线化并升 cable_matrix_version，否则比对输出 SKIPPED"
+
+# ---------------------------------------------------------------------------
+# 启停语义
+# ---------------------------------------------------------------------------
+toggle_policy:
+  default: all_enabled
+  disable_requires: [干跑影响预览, 人工确认, 版本发布]
+  disabled_row_marking: "关闭行显式标注 disabled_by_user 并进复核清单"
+  always_on: "物理一致性最低告警恒开，不可关闭"
+  not_via_nl_dsl: "结构化配置不走 5.3 自然语言 DSL 编译链路"
+
+# ---------------------------------------------------------------------------
+# 阻断级不变量（③ 派生层）
+# ---------------------------------------------------------------------------
+invariants:
+  - "connector_match_check：两端连接器类型与端口模块类型匹配"
+  - "mpo_homogeneity_check：一端 MPO 则另一端必须 MPO"
+  - "mpo_core_count_consistency：MPO-MPO 两端芯数一致；未声明时标待确认、不臆造"
+  - "fiber_medium_consistency：两端介质一致，单多模不混接"
+  - "length_tier_and_limit_check：长度落在 5m 档位且不超两端模块较小上限"
+  - "endpoint_consistency：始末端与链路两端设备端口一一对应"
+  - "merge_key_and_quantity：同规格合并键正确，数量守恒"
+
+# ---------------------------------------------------------------------------
+# 与金标准比对的关系
+# ---------------------------------------------------------------------------
+coverage:
+  covered_fields:
+    - "output.cabling.cable_type"
+    - "output.cabling.cable_spec"
+    - "output.materials.cable_rows"
+    - "derived.connector_match_check"
+    - "derived.fiber_medium_consistency"
+    - "derived.length_tier_and_limit_check"
+  comparable_when:
+    - "cable_matrix_version == 0.4-core-baseline-v3.8"
+    - "mapping_version == 3.0"
+    - "光模块字典 sha256 一致"
+    - "业务方已签字"
+  otherwise: "线缆类字段输出 SKIPPED(reason)，仍校验上述不变量，不判 FAIL"
+  version_history:
+    - { version: "0.1-core-baseline-v2.6", status: superseded, reason: "MPO 被整体停用，与 v2.7 澄清不符" }
+    - { version: "0.2-core-baseline-v2.7", status: superseded, reason: "已并入 v3.6，签字结论随规则变更作废" }
+    - { version: "0.3-core-baseline-v3.6", status: superseded, reason: "已并入 v3.8，字典扩充后签字结论随基线变更作废" }
+    - { version: "0.4-core-baseline-v3.8", status: current, reason: "光模块字典按官方手册扩充 30 → 153 条（新增 GE系列 / CFP2 / 25GE 单模 / MPO-24），规则正文未变" }
+
+deferred:
+  - "MPO 与非 MPO 混搭组合（扇出 / breakout，本期禁用）"
+  - "OM4 / OM5 介质等级"
+  - "功率预算损耗核算"
+  - "网线类别枚举（沿用候选，待业务方确认）"
+
+# ---------------------------------------------------------------------------
+# 边界透明记录（均标人工确认，不自行定稿）
+# ---------------------------------------------------------------------------
+boundary_notes:
+  - "本期只取 OM3 一档，OM4 / OM5 不参与判定"
+  - "上限取两端较小值属 C4 派生，非独立规则；功率预算不参与损耗核算"
+  - "两端单多模不得混接属 C1 派生约束"
+  - "5m 档与真表规格串「10m」的吻合仅作格式印证，不作反推依据"
+  - "网线类别枚举沿用候选，待确认"
+
+signoff:
+  required: true
+  items:
+    - "5 条规则（C1–C5）逐条复核"
+    - "光模块技术参数.xlsx 字段映射与型号启用范围（含 MPO 系列）确认"
+    - "MPO-MPO 生效与 MPO-LC 等混搭禁用口径确认（v2.7 已澄清，仅需确认落地）"
+    - "MPO-MPO 规格串芯数写法确认（v3.6：按字典实际芯数出值，未声明写「芯数待确认」）"
+    - "v3.6 新增：两端芯数不一致阻断该行、裸 MPO 不臆造芯数的口径确认"
+    - "OM3 默认与上限取两端较小值确认"
+    - "5m 档位与规格串格式确认"
+    - "示例数字不作反推依据确认"
+    - "v3.8 新增字典条目（9507 手册 112 条 + 9519 三条 25GE + 3819 三条 CFP2）型号/连接器/介质/距离录入复核"
+    - "按 0.4-core-baseline-v3.8 重新签字"

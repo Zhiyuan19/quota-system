@@ -1,0 +1,24 @@
+{
+  "passed": true,
+  "errors": [],
+  "hosts_total": 136,
+  "models_with_template": 85,
+  "models_without_template": 51,
+  "templates": 55,
+  "saved_definitions": 30,
+  "group_size_distribution": {
+    "1": 39,
+    "2": 9,
+    "3": 3,
+    "4": 2,
+    "5": 1,
+    "6": 1
+  },
+  "merged_templates": 16,
+  "models_in_merged_templates": 46,
+  "candidate_models": 45,
+  "candidate_templates": 30,
+  "candidate_definitions_saved": 15,
+  "naming_rule_count": 15,
+  "naming_models": 136
+}

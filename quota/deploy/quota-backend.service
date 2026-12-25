@@ -1,0 +1,17 @@
+[Unit]
+Description=Quota 后端 (FastAPI / uvicorn)
+After=network.target
+
+[Service]
+Type=simple
+User=clawhelper
+WorkingDirectory=/home/clawhelper/telechat-latest/quota/backend
+# 与 dev.sh 完全一致的启动方式；.env 由 app/config.py 自己从项目根读取
+ExecStart=/home/clawhelper/telechat-latest/quota/backend/.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

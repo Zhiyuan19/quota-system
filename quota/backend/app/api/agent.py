@@ -31,6 +31,23 @@ from app.agent.orchestrator import (
 )
 from app.agent.hermes_adapter import run_agent_turn as hermes_run_agent_turn
 
+
+def _friendly_llm_error(e: Exception) -> str:
+    """把模型服务的原始报错变成用户能看懂的一句话。
+
+    MiniMax 出错时返回的是 `data: {"type":"error",...,"unknown error (1000)"}` 这种
+    JSON 串，直接甩到气泡里既看不懂也不知道该干什么。5xx 已在 hermes_adapter 里
+    退避重试过 3 次，走到这里说明重试也没救回来。
+    """
+    import openai
+
+    if isinstance(e, openai.APIStatusError):
+        tip = "模型服务（MiniMax）临时不可用" if e.status_code >= 500 else f"模型请求被拒绝（{e.status_code}）"
+        return f"{tip}，已自动重试 3 次仍失败，请稍后重试。"
+    if isinstance(e, (openai.APIConnectionError, openai.APITimeoutError)):
+        return "连不上模型服务（网络或代理中断），请检查网络后重试。"
+    return f"{type(e).__name__}: {e}"
+
 router = APIRouter(prefix="/api/agent", tags=["Agent 预算助手"])
 
 logger = logging.getLogger(__name__)
@@ -91,6 +108,10 @@ async def create_session(
         project_id=pid,
     )
     session.file_path = str(file_path)
+    # 上传即进入「解析中」：start_agent_session 默认 questioning 是给「空白对话会话」用的，
+    # 上传图纸时若沿用它，一旦解析流没起来（断网/切页/请求失败），会话就永久停在 questioning
+    # ⇒ 前端按它解锁表格，用户看到「能改表但没有任何结论」。真正状态由解析流程收尾时改写。
+    session.status = "parsing"
     await db.flush()
     await db.commit()
 
@@ -346,6 +367,80 @@ async def confirm_materials(
     return {"ok": True, "count": len(confirmed)}
 
 
+class MaterialSheetChoice(BaseModel):
+    """用户勾选的耗材表 sheet 名；空列表 = 用默认规则（总表优先，无总表则全表汇总）"""
+    sheets: list[str] = []
+
+
+@router.post("/sessions/{session_id}/material-sheets")
+async def set_material_sheets(
+    session_id: int,
+    req: MaterialSheetChoice,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """重选计入预算的耗材表并重新汇总耗材明细。
+
+    同一份图纸常同时存在「总表」「各机房分表」「一分二表」，全部计入会重复计列。
+    这里按用户勾选（未勾选则按默认规则）重新解析耗材表，回写 materials_raw；
+    因为行序变了，旧的 ODF 确认（按索引存）必须清空。
+    """
+    result = await db.execute(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.user_id == user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(404, "会话不存在")
+    if not session.file_path or not Path(session.file_path).exists():
+        raise HTTPException(400, "会话缺少设计图纸文件")
+
+    from app.scripts.generate_budget import collect_materials
+
+    try:
+        bag = collect_materials(session.file_path, req.sheets)
+    except Exception as e:
+        logger.exception("material-sheets parse error")
+        raise HTTPException(500, f"耗材表解析失败: {e}")
+
+    materials_raw = [
+        {
+            "type": m.get("type", ""),
+            "spec": m.get("spec", ""),
+            "quantity": m.get("quantity", 1),
+            "unit": m.get("unit", ""),
+            "room": m.get("room", ""),
+            "sheet": m.get("sheet", ""),
+        }
+        for m in bag["materials"]
+    ]
+
+    from sqlalchemy.orm.attributes import flag_modified
+    session.materials_raw = materials_raw
+    session.material_sheets = bag["candidates"]
+    session.material_sheet_choice = bag["sheets"]
+    session.materials_confirmed = {}  # 行序变了，旧 ODF 确认失效
+    flag_modified(session, "materials_raw")
+    flag_modified(session, "material_sheets")
+    flag_modified(session, "material_sheet_choice")
+    flag_modified(session, "materials_confirmed")
+
+    shown = "、".join(bag["sheets"]) if bag["sheets"] else "（无）"
+    db.add(AgentMessage(
+        session_id=session_id,
+        role="assistant",
+        content=f"✅ 已按你选择的耗材表重新汇总：**{len(materials_raw)} 项**耗材（来源：{shown}）。",
+    ))
+    await db.commit()
+    await db.refresh(session)
+
+    out = _session_to_out(session).model_dump()
+    out.update({"ok": True, "count": len(materials_raw), "sheets": bag["sheets"]})
+    return out
+
+
 @router.get("/sessions/{session_id}/messages")
 async def get_messages(
     session_id: int,
@@ -371,6 +466,10 @@ async def get_messages(
             "role": m.role,
             "content": m.content,
             "tool_name": m.tool_name,
+            # 工具调用的配对信息：前端重新进入会话时要靠它们把卡片还原出来
+            # （流式时 events 只存在内存里，刷新就没了）
+            "tool_call_id": m.tool_call_id,
+            "tool_calls": m.tool_calls,
             "created_at": _to_iso(m.created_at),
         }
         for m in session.messages
@@ -455,7 +554,7 @@ async def chat_stream(
                 )
             except Exception as e:
                 logger.exception("chat_stream error")
-                await queue.put(sse_event("error", message=f"{type(e).__name__}: {e}", code=500))
+                await queue.put(sse_event("error", message=_friendly_llm_error(e), code=500))
             finally:
                 finished.set()
                 await queue.put(None)  # 终止信号
@@ -563,6 +662,11 @@ async def generate_budget(
     with open(materials_json, "w") as f:
         json.dump(materials_merged, f, ensure_ascii=False)
 
+    # 布线表 ODF 汇总（quota_check_odf 已算好）：决定光端对测是 ×0.5 还是 ×1
+    odf_json = output_dir / "odf_summary.json"
+    with open(odf_json, "w", encoding="utf-8") as f:
+        json.dump(session.odf_summary or {}, f, ensure_ascii=False)
+
     # 确定项目名称：优先用已提取的，否则从文件名重新提取
     project_name = session.project_name
     if not project_name and session.file_path:
@@ -577,14 +681,21 @@ async def generate_budget(
         except Exception:
             project_name = ""
 
+    # 临时部署清单只能从原图纸读（sheet「临时部署设备（机房）」），
+    # 所以 --rack 必须传，否则 --temp-policy include 读不到清单、临时段静默消失
+    rack_args = ["--rack", session.file_path] if session.file_path else []
+
     try:
         proc = subprocess.run(
             [sys.executable, "-m", "app.scripts.generate_budget",
              "--output-dir", str(output_dir),
              "--project-name", project_name or f"项目_{session_id}",
              "--confirmed", str(confirmed_json),
-             "--materials", str(materials_json)],
-            capture_output=True, text=True, timeout=120,
+             "--materials", str(materials_json),
+             "--odf", str(odf_json),
+             # 临时部署计列口径：用户确认过才 include，否则只算正式部署
+             "--temp-policy", (session.temp_policy or "exclude"), *rack_args],
+            capture_output=True, text=True, timeout=300,
             cwd=Path(__file__).resolve().parent.parent.parent,
         )
         if proc.returncode != 0:
@@ -746,6 +857,9 @@ def _session_to_out(s: AgentSession) -> AgentSessionOut:
         equipment_confirmed=confirmed,
         materials_raw=s.materials_raw or [],
         materials_confirmed=s.materials_confirmed if isinstance(s.materials_confirmed, dict) else {},
+        material_sheets=s.material_sheets or [],
+        material_sheet_choice=s.material_sheet_choice or [],
+        odf_summary=s.odf_summary if isinstance(s.odf_summary, dict) else {},
     )
     # 把 datetime 转成带 tz 的 ISO 字符串，避免前端 new Date(...) 误解析
     out.created_at = _to_iso(s.created_at)

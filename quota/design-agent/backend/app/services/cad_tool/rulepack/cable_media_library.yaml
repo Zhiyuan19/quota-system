@@ -1,0 +1,30 @@
+# 线缆介质库 —— 跨项目通用数据资产（数据模板模块，v3.7 新增）
+#
+# 定位：把此前硬编码在 rules/cable.py 与 pipeline._resolve_media 的介质口径外置为
+#       版本化 YAML 资产，纳入 golden 基线管理。字段均为既有口径的数据化，非新规则、非臆造。
+# 数据性质：本期运行时仍从代码常量读取（零回归），本库作为受控真值与一致性锚点；
+#           后续切换为读库时需逐字段比对通过后再改，防止静默漂移。
+# 状态：工程侧放行 signed_off；签字人 / 日期在 golden/manifest.yaml 待补录。
+
+cable_media_lib_version: "0.1-media-lib-v3.7"
+version: "3.7"
+status: signed_off
+updated_at: "2026-11-18"
+source: "externalized_from_code_constants"
+connector:
+  active_pairs: [LC-LC, LC-FC, LC-SC, MPO-MPO, RJ45-RJ45]
+  forbidden_prefix: MPO
+  mpo_homogeneous_only: true
+  mpo_core_pattern: 'MPO-(\d+)'
+  electrical_connector: RJ45
+media:
+  grades: [单模, 多模]
+  multimode_default_grade: OM3
+  fiber_color: {单模: 黄色, 多模: 天蓝色}
+  # _resolve_media 的兜底口径（端口介质未声明时）：仅用于标「待确认」，不臆造业务事实
+  speed_fallback: {25GE: 多模, 40GE: 多模, _default: 单模}
+length:
+  step_m: 5
+  # v3.4 起本期不测算长度：length_m=None 落表「待确认」，不取档位、不判上限
+  measure_this_phase: false
+signoff_required_for_change: true

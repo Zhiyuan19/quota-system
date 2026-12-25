@@ -1,19 +1,25 @@
 fastapi==0.136.0
 uvicorn==0.44.0
 sqlalchemy==2.0.49
-openpyxl
-xlrd
-pandas
+openpyxl==3.1.5
+xlrd==2.0.2
+pandas==3.0.3
 python-jose==3.5.0
 # passlib 已停维护且与 bcrypt>=5.0 不兼容(注册/登录崩溃),改为直接用 bcrypt
-bcrypt>=4.1
-aiosmtplib
-cryptography
-python-multipart
+bcrypt==4.3.0
+aiosmtplib==5.1.2
+cryptography==48.0.0
+python-multipart==0.0.28
 # 懒加载使用，预算导出时导入
-aiofiles
+aiofiles==25.1.0
 
-openai>=1.0.0
-alembic
-pydantic[email]
-aiosqlite
+# ⚠️ openai 必须钉 2.x：3.x 起把 HTTP 客户端依赖从 httpx 换成了 httpx2，
+# 而本项目代码（app/services/provider_models.py 等）明确 `import httpx`，
+# 不钉版本会导致镜像启动直接 ModuleNotFoundError: No module named 'httpx'。
+openai==2.36.0
+# 代码里直接 import httpx（hermes 各处懒加载 + provider_models），显式声明，别依赖传递依赖
+httpx==0.28.1
+
+alembic==1.18.4
+pydantic[email]==2.13.4
+aiosqlite==0.22.1

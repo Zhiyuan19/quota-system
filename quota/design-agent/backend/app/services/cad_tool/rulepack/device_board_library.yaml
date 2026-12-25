@@ -1,0 +1,1447 @@
+version: 0.2-board-lib-2026-12-25
+status: pending_business_signoff
+updated_at: '2026-12-25'
+source: Ruijie交换机硬件建模交付_v0.2（34 本官方硬件安装手册）
+note: 锐捷单板 59 块（LPU 34 / MPU 7 / SFU 18）；其中 33 块 LPU 含 port_groups，M6220-08FC 双模待确认；机箱↔单板适配边
+  151 条见 modeling/Ruijie_交换机硬件中间模型_v0.2.json
+vendor: 锐捷
+count: 59
+manual_boards:
+- model: M18000X-12QXS12CQ-CB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000X-12QXS12CQ-CB
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  - RG-N18006-X
+  port_groups:
+  - count: 12
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 12
+    port_no_start: 1
+    port_no_end: 12
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  - count: 12
+    speed: 40GE
+    package: QSFP+
+    port_type: 光口
+    direction: board
+    port_range:
+    - 13
+    - 24
+    port_no_start: 13
+    port_no_end: 24
+    speed_modes:
+    - 40GE
+    package_variants:
+    - QSFP+
+    raw: 40G QSFP+
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18000X-18CQ-CB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000X-18CQ-CB
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  - RG-N18006-X
+  port_groups:
+  - count: 18
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 18
+    port_no_start: 1
+    port_no_end: 18
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18000X-18QXS18CQ-CB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000X-18QXS18CQ-CB
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  - RG-N18006-X
+  port_groups:
+  - count: 18
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 18
+    port_no_start: 1
+    port_no_end: 18
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  - count: 18
+    speed: 40GE
+    package: QSFP+
+    port_type: 光口
+    direction: board
+    port_range:
+    - 19
+    - 36
+    port_no_start: 19
+    port_no_end: 36
+    speed_modes:
+    - 40GE
+    package_variants:
+    - QSFP+
+    raw: 40G QSFP+
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18000X-32CQ-DB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000X-32CQ-DB
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  port_groups:
+  - count: 32
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 32
+    port_no_start: 1
+    port_no_end: 32
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18000X-36CQ-CB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000X-36CQ-CB
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  - RG-N18006-X
+  port_groups:
+  - count: 36
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 36
+    port_no_start: 1
+    port_no_end: 36
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18000X-36QXS-CB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000X-36QXS-CB
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  - RG-N18006-X
+  port_groups:
+  - count: 36
+    speed: 40GE
+    package: QSFP+
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 36
+    port_no_start: 1
+    port_no_end: 36
+    speed_modes:
+    - 40GE
+    package_variants:
+    - QSFP+
+    raw: 40G QSFP+
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18000X-48CQ-CE
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000X-48CQ-CE
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  - RG-N18006-X
+  port_groups:
+  - count: 48
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 48
+    port_no_start: 1
+    port_no_end: 48
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18000X-48DC-CE
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000X-48DC-CE
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  port_groups:
+  - count: 48
+    speed: 200GE
+    package: QSFP56
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 48
+    port_no_start: 1
+    port_no_end: 48
+    speed_modes:
+    - 200GE
+    package_variants:
+    - QSFP56
+    raw: 200G QSFP56
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18000X-48XS-CB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000X-48XS-CB
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  - RG-N18006-X
+  port_groups:
+  - count: 48
+    speed: 10GE
+    package: SFP+
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 48
+    port_no_start: 1
+    port_no_end: 48
+    speed_modes:
+    - 10GE
+    package_variants:
+    - SFP+
+    raw: 10G SFP+
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18000X-48XS2CQ-CB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000X-48XS2CQ-CB
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  - RG-N18006-X
+  port_groups:
+  - count: 48
+    speed: 10GE
+    package: SFP+
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 48
+    port_no_start: 1
+    port_no_end: 48
+    speed_modes:
+    - 10GE
+    package_variants:
+    - SFP+
+    raw: 10G SFP+
+  - count: 2
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 49
+    - 50
+    port_no_start: 49
+    port_no_end: 50
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18000X-48XT2CQ-CB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000X-48XT2CQ-CB
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  - RG-N18006-X
+  port_groups:
+  - count: 48
+    speed: 10GE
+    package: RJ45
+    port_type: 电口
+    direction: board
+    port_range:
+    - 1
+    - 48
+    port_no_start: 1
+    port_no_end: 48
+    speed_modes:
+    - 10GE
+    package_variants:
+    - RJ45
+    raw: 10G BASE-T
+  - count: 2
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 49
+    - 50
+    port_no_start: 49
+    port_no_end: 50
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18000X-6QXS6CQ-CB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000X-6QXS6CQ-CB
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  - RG-N18006-X
+  port_groups:
+  - count: 6
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 6
+    port_no_start: 1
+    port_no_end: 6
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  - count: 6
+    speed: 40GE
+    package: QSFP+
+    port_type: 光口
+    direction: board
+    port_range:
+    - 7
+    - 12
+    port_no_start: 7
+    port_no_end: 12
+    speed_modes:
+    - 40GE
+    package_variants:
+    - QSFP+
+    raw: 40G QSFP+
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18000XH-18CQ-DB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000XH-18CQ-DB
+  part_numbers: []
+  hosts:
+  - RG-N18006-XH
+  - RG-N18010-XH
+  - RG-N18010-XH-AH
+  - RG-N18010-XH-DC
+  - RG-N18010-XH-AC
+  - RG-N18018-XH
+  - RG-N18018-XH-AH
+  - RG-N18018-XH-DC
+  - RG-N18018-XH-AC
+  port_groups:
+  - count: 18
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 18
+    port_no_start: 1
+    port_no_end: 18
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18000XH-36CQ-DB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000XH-36CQ-DB
+  part_numbers: []
+  hosts:
+  - RG-N18006-XH
+  - RG-N18010-XH
+  - RG-N18010-XH-AH
+  - RG-N18010-XH-DC
+  - RG-N18010-XH-AC
+  - RG-N18018-XH
+  - RG-N18018-XH-AH
+  - RG-N18018-XH-DC
+  - RG-N18018-XH-AC
+  port_groups:
+  - count: 36
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 36
+    port_no_start: 1
+    port_no_end: 36
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18000XH-36QC-CES
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000XH-36QC-CES
+  part_numbers: []
+  hosts:
+  - RG-N18010-XH
+  - RG-N18018-XH
+  port_groups:
+  - count: 36
+    speed: 400GE
+    package: QSFP-DD
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 36
+    port_no_start: 1
+    port_no_end: 36
+    speed_modes:
+    - 400GE
+    package_variants:
+    - QSFP-DD
+    raw: 400G QSFP-DD
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18000XH-36QC-DB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000XH-36QC-DB
+  part_numbers: []
+  hosts:
+  - RG-N18010-XH
+  port_groups:
+  - count: 36
+    speed: 400GE
+    package: QSFP-DD
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 36
+    port_no_start: 1
+    port_no_end: 36
+    speed_modes:
+    - 400GE
+    package_variants:
+    - QSFP-DD
+    raw: 400G QSFP-DD
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18000XH-36QXS-DB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000XH-36QXS-DB
+  part_numbers: []
+  hosts:
+  - RG-N18006-XH
+  - RG-N18010-XH
+  - RG-N18010-XH-AH
+  - RG-N18010-XH-DC
+  - RG-N18010-XH-AC
+  - RG-N18018-XH
+  - RG-N18018-XH-AH
+  - RG-N18018-XH-DC
+  - RG-N18018-XH-AC
+  port_groups:
+  - count: 36
+    speed: 40GE
+    package: QSFP+
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 36
+    port_no_start: 1
+    port_no_end: 36
+    speed_modes:
+    - 40GE
+    package_variants:
+    - QSFP+
+    raw: 40G QSFP+
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18000XH-48CQ-CES
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000XH-48CQ-CES
+  part_numbers: []
+  hosts:
+  - RG-N18010-XH
+  - RG-N18018-XH
+  port_groups:
+  - count: 48
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 48
+    port_no_start: 1
+    port_no_end: 48
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18000XH-48VS4CQ-DB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000XH-48VS4CQ-DB
+  part_numbers: []
+  hosts:
+  - RG-N18006-XH
+  - RG-N18010-XH
+  - RG-N18010-XH-AH
+  - RG-N18010-XH-DC
+  - RG-N18010-XH-AC
+  - RG-N18018-XH
+  - RG-N18018-XH-AH
+  - RG-N18018-XH-DC
+  - RG-N18018-XH-AC
+  port_groups:
+  - count: 48
+    speed: 25GE
+    package: SFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 48
+    port_no_start: 1
+    port_no_end: 48
+    speed_modes:
+    - 25GE
+    package_variants:
+    - SFP28
+    raw: 25G SFP28
+  - count: 4
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 49
+    - 52
+    port_no_start: 49
+    port_no_end: 52
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18000XH-48XS-DB
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M18000XH-48XS-DB
+  part_numbers: []
+  hosts:
+  - RG-N18006-XH
+  - RG-N18010-XH
+  - RG-N18010-XH-AH
+  - RG-N18010-XH-DC
+  - RG-N18010-XH-AC
+  - RG-N18018-XH
+  - RG-N18018-XH-AH
+  - RG-N18018-XH-DC
+  - RG-N18018-XH-AC
+  port_groups:
+  - count: 48
+    speed: 10GE
+    package: SFP+
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 48
+    port_no_start: 1
+    port_no_end: 48
+    speed_modes:
+    - 10GE
+    package_variants:
+    - SFP+
+    raw: 10G SFP+
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M6000-02XS
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6000-02XS
+  part_numbers: []
+  hosts:
+  - RG-S6000-24GT/8SFP
+  - RG-S6000-48GT/4SFP
+  port_groups:
+  - count: 2
+    speed: 10GE
+    package: SFP+
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 2
+    port_no_start: 1
+    port_no_end: 2
+    speed_modes:
+    - 10GE
+    package_variants:
+    - SFP+
+    raw: 万兆 SFP Plus 口
+  functional_ports: []
+  manual: Ruijie_89386
+- model: M6010-04XS
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6010-04XS
+  part_numbers: []
+  hosts:
+  - RG-S6010-48GT4XS
+  port_groups:
+  - count: 4
+    speed: 10GE
+    package: SFP+
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 4
+    port_no_start: 1
+    port_no_end: 4
+    speed_modes:
+    - 10GE
+    - GE
+    package_variants:
+    - SFP+
+    raw: 万兆 SFP+端口
+  functional_ports: []
+  manual: Ruijie_89387
+- model: M6220-02QXS
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6220-02QXS
+  part_numbers: []
+  hosts:
+  - RG-S6220-24XS
+  port_groups:
+  - count: 2
+    speed: 40GE
+    package: QSFP+
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 2
+    port_no_start: 1
+    port_no_end: 2
+    speed_modes:
+    - 40GE
+    package_variants:
+    - QSFP+
+    raw: 40G QSFP+端口
+  functional_ports: []
+  manual: Ruijie_89384
+- model: M6220-08FC
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6220-08FC
+  part_numbers: []
+  hosts:
+  - RG-S6220-24XS
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89384
+- model: M6220-08XT
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6220-08XT
+  part_numbers: []
+  hosts:
+  - RG-S6220-24XS
+  port_groups:
+  - count: 8
+    speed: 10GE
+    package: RJ45
+    port_type: 电口
+    direction: board
+    port_range:
+    - 1
+    - 8
+    port_no_start: 1
+    port_no_end: 8
+    speed_modes:
+    - 10GE
+    - GE
+    package_variants:
+    - RJ45
+    raw: 10GBASE-T RJ45端口
+  functional_ports: []
+  manual: Ruijie_89384
+- model: M6220-12XS
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6220-12XS
+  part_numbers: []
+  hosts:
+  - RG-S6220-24XS
+  port_groups:
+  - count: 12
+    speed: 10GE
+    package: SFP+
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 12
+    port_no_start: 1
+    port_no_end: 12
+    speed_modes:
+    - 10GE
+    - GE
+    package_variants:
+    - SFP+
+    raw: 万兆 SFP+端口
+  functional_ports: []
+  manual: Ruijie_89384
+- model: M6500-08CQ
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6500-08CQ
+  part_numbers: []
+  hosts:
+  - RG-S6510-4C
+  port_groups:
+  - count: 16
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 16
+    port_no_start: 1
+    port_no_end: 16
+    speed_modes:
+    - 100GE
+    - 40GE
+    - 25GE
+    - 10GE
+    package_variants:
+    - QSFP28
+    raw: 10G/25G/40G/100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89796
+- model: M6500-24VS2CQ
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6500-24VS2CQ
+  part_numbers: []
+  hosts:
+  - RG-S6510-4C
+  port_groups:
+  - count: 16
+    speed: 25GE
+    package: SFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 16
+    port_no_start: 1
+    port_no_end: 16
+    speed_modes:
+    - 25GE
+    - 10GE
+    package_variants:
+    - SFP28
+    raw: 10G/25G SFP28
+  - count: 2
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 17
+    - 18
+    port_no_start: 17
+    port_no_end: 18
+    speed_modes:
+    - 100GE
+    - 40GE
+    - 25GE
+    - 10GE
+    package_variants:
+    - QSFP28
+    raw: 10G/25G/40G/100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89796
+- model: M6900-08QC
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6900-08QC
+  part_numbers: []
+  hosts:
+  - RG-S6920-4C
+  port_groups:
+  - count: 8
+    speed: 400GE
+    package: QSFP-DD
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 8
+    port_no_start: 1
+    port_no_end: 8
+    speed_modes:
+    - 400GE
+    package_variants:
+    - QSFP-DD
+    raw: 400G QSFP-DD
+  functional_ports: []
+  manual: Ruijie_89806
+- model: M6900-08QC(V2.0)
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6900-08QC(V2.0)
+  part_numbers: []
+  hosts:
+  - RG-S6921-4C
+  port_groups:
+  - count: 8
+    speed: 400GE
+    package: QSFP-DD
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 8
+    port_no_start: 1
+    port_no_end: 8
+    speed_modes:
+    - 400GE
+    package_variants:
+    - QSFP-DD
+    raw: 400G QSFP-DD
+  functional_ports: []
+  manual: Ruijie_930721
+- model: M6900-16CQ4QC
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6900-16CQ4QC
+  part_numbers: []
+  hosts:
+  - RG-S6920-4C
+  port_groups:
+  - count: 4
+    speed: 400GE
+    package: QSFP-DD
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 4
+    port_no_start: 1
+    port_no_end: 4
+    speed_modes:
+    - 400GE
+    package_variants:
+    - QSFP-DD
+    raw: 400G QSFP-DD
+  - count: 16
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 5
+    - 20
+    port_no_start: 5
+    port_no_end: 20
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_89806
+- model: M6900-32CQ
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6900-32CQ
+  part_numbers: []
+  hosts:
+  - RG-S6921-4C
+  - RG-S6920-4C
+  - RG-S6910-3C
+  port_groups:
+  - count: 32
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 32
+    port_no_start: 1
+    port_no_end: 32
+    speed_modes:
+    - 100GE
+    - 40GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_930721
+- model: M6900-36CQ18DC-CES
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6900-36CQ18DC-CES
+  part_numbers: []
+  hosts:
+  - RG-S6930-2C
+  port_groups:
+  - count: 18
+    speed: 200GE
+    package: QSFP56
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 18
+    port_no_start: 1
+    port_no_end: 18
+    speed_modes:
+    - 200GE
+    package_variants:
+    - QSFP56
+    raw: 200G QSFP56
+  - count: 36
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 19
+    - 54
+    port_no_start: 19
+    port_no_end: 54
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_91859
+- model: M6900-72CQ-CES
+  vendor: 锐捷
+  category: 接口板
+  slot_role: LPU
+  short_name: M6900-72CQ-CES
+  part_numbers: []
+  hosts:
+  - RG-S6930-2C
+  port_groups:
+  - count: 72
+    speed: 100GE
+    package: QSFP28
+    port_type: 光口
+    direction: board
+    port_range:
+    - 1
+    - 72
+    port_no_start: 1
+    port_no_end: 72
+    speed_modes:
+    - 100GE
+    package_variants:
+    - QSFP28
+    raw: 100G QSFP28
+  functional_ports: []
+  manual: Ruijie_91859
+- model: M18000X-CM II
+  vendor: 锐捷
+  category: MPU
+  slot_role: MPU
+  short_name: M18000X-CM II
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  port_groups: []
+  functional_ports:
+  - role: MGMT
+    name: MGMT
+    count: 1
+    connector: RJ45
+  - role: CONSOLE
+    name: CONSOLE
+    count: 1
+    connector: RJ45
+  manual: Ruijie_89788
+- model: M18000X-CM II-C
+  vendor: 锐捷
+  category: MPU
+  slot_role: MPU
+  short_name: M18000X-CM II-C
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  port_groups: []
+  functional_ports:
+  - role: MGMT
+    name: MGMT
+    count: 1
+    connector: RJ45
+  - role: CONSOLE
+    name: CONSOLE
+    count: 1
+    connector: RJ45
+  manual: Ruijie_89788
+- model: M18000X-CM III
+  vendor: 锐捷
+  category: MPU
+  slot_role: MPU
+  short_name: M18000X-CM III
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  port_groups: []
+  functional_ports:
+  - role: MGMT
+    name: MGMT
+    count: 1
+    connector: RJ45
+  - role: CONSOLE
+    name: CONSOLE
+    count: 1
+    connector: RJ45
+  manual: Ruijie_89788
+- model: M18000X-CM X
+  vendor: 锐捷
+  category: MPU
+  slot_role: MPU
+  short_name: M18000X-CM X
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  - RG-N18010-X
+  port_groups: []
+  functional_ports:
+  - role: MGMT
+    name: MGMT
+    count: 1
+    connector: RJ45
+  - role: CONSOLE
+    name: CONSOLE
+    count: 1
+    connector: RJ45
+  manual: Ruijie_89788
+- model: M18000XH-CM
+  vendor: 锐捷
+  category: MPU
+  slot_role: MPU
+  short_name: M18000XH-CM
+  part_numbers: []
+  hosts:
+  - RG-N18010-XH
+  - RG-N18018-XH
+  port_groups: []
+  functional_ports:
+  - role: MGMT
+    name: MGMT
+    count: 1
+    connector: RJ45
+  - role: CONSOLE
+    name: CONSOLE
+    count: 1
+    connector: RJ45
+  manual: Ruijie_89829
+- model: M18000XH-CM II
+  vendor: 锐捷
+  category: MPU
+  slot_role: MPU
+  short_name: M18000XH-CM II
+  part_numbers: []
+  hosts:
+  - RG-N18006-XH
+  - RG-N18010-XH
+  - RG-N18010-XH-AH
+  - RG-N18010-XH-DC
+  - RG-N18010-XH-AC
+  - RG-N18018-XH
+  - RG-N18018-XH-AH
+  - RG-N18018-XH-DC
+  - RG-N18018-XH-AC
+  port_groups: []
+  functional_ports:
+  - role: MGMT
+    name: MGMT
+    count: 1
+    connector: RJ45
+  - role: CONSOLE
+    name: CONSOLE
+    count: 1
+    connector: RJ45
+  manual: Ruijie_89829
+- model: M18006X-CM II
+  vendor: 锐捷
+  category: MPU
+  slot_role: MPU
+  short_name: M18006X-CM II
+  part_numbers: []
+  hosts:
+  - RG-N18006-X
+  port_groups: []
+  functional_ports:
+  - role: MGMT
+    name: MGMT
+    count: 1
+    connector: RJ45
+  - role: CONSOLE
+    name: CONSOLE
+    count: 1
+    connector: RJ45
+  manual: Ruijie_89788
+- model: M18006X-FE-C I
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18006X-FE-C I
+  part_numbers: []
+  hosts:
+  - RG-N18006-X
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18006X-FE-E I
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18006X-FE-E I
+  part_numbers: []
+  hosts:
+  - RG-N18006-X
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18006XH-FE-D I
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18006XH-FE-D I
+  part_numbers: []
+  hosts:
+  - RG-N18006-XH
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18010X-FE-C I
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18010X-FE-C I
+  part_numbers: []
+  hosts:
+  - RG-N18010-X
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18010X-FE-C II
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18010X-FE-C II
+  part_numbers: []
+  hosts:
+  - RG-N18010-X
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18010X-FE-D I
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18010X-FE-D I
+  part_numbers: []
+  hosts:
+  - RG-N18010-X
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18010X-FE-E II
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18010X-FE-E II
+  part_numbers: []
+  hosts:
+  - RG-N18010-X
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18010XH-FE-D I
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18010XH-FE-D I
+  part_numbers: []
+  hosts:
+  - RG-N18010-XH
+  - RG-N18010-XH-AH
+  - RG-N18010-XH-DC
+  - RG-N18010-XH-AC
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18010XH-FE-D II
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18010XH-FE-D II
+  part_numbers: []
+  hosts:
+  - RG-N18010-XH
+  - RG-N18010-XH-AH
+  - RG-N18010-XH-DC
+  - RG-N18010-XH-AC
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18010XH-FE-D III
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18010XH-FE-D III
+  part_numbers: []
+  hosts:
+  - RG-N18010-XH
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18010XH-FE-E II
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18010XH-FE-E II
+  part_numbers: []
+  hosts:
+  - RG-N18010-XH
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18018X-FE-C II
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18018X-FE-C II
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18018X-FE-C V
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18018X-FE-C V
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18018X-FE-D II
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18018X-FE-D II
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18018X-FE-E IV
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18018X-FE-E IV
+  part_numbers: []
+  hosts:
+  - RG-N18018-X
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89788
+- model: M18018XH-FE-D I
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18018XH-FE-D I
+  part_numbers: []
+  hosts:
+  - RG-N18018-XH
+  - RG-N18018-XH-AH
+  - RG-N18018-XH-DC
+  - RG-N18018-XH-AC
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18018XH-FE-D II
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18018XH-FE-D II
+  part_numbers: []
+  hosts:
+  - RG-N18018-XH
+  - RG-N18018-XH-AH
+  - RG-N18018-XH-DC
+  - RG-N18018-XH-AC
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89829
+- model: M18018XH-FE-E IV
+  vendor: 锐捷
+  category: SFU
+  slot_role: SFU
+  short_name: M18018XH-FE-E IV
+  part_numbers: []
+  hosts:
+  - RG-N18018-XH
+  port_groups: []
+  functional_ports: []
+  manual: Ruijie_89829

@@ -14,6 +14,7 @@ const NOTES = [
   'API Key 会被加密存储在本地，不会上传到任何第三方服务',
   '未配置时，系统会回退到环境变量中的默认模型',
   '配置仅对当前登录账号生效，不影响其他用户',
+  '模型候选会优先从厂商接口实时拉取，不可达时回退到社区模型库',
 ];
 
 const SettingsPage = () => {
@@ -26,6 +27,10 @@ const SettingsPage = () => {
   const [form] = Form.useForm();
   const [modelOptions, setModelOptions] = useState([]);
   const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsSource, setModelsSource] = useState('');
+  // 刚聚焦还没打字时不过滤：否则输入框里已填的 "MiniMax-M3.1-Flash" 会把下拉
+  // 过滤得只剩它自己（用户以为列表没更新）。用户真正敲字（onSearch）后才开始过滤。
+  const [modelFiltering, setModelFiltering] = useState(false);
   // 候选缓存：providerId → options[] —— 必须**存结果**，不能只记"拉过"。
   // ⚠️ 只记"拉过"会出真 bug：每次切 provider 都会清空 modelOptions，而命中
   // "拉过"标记就直接 return ⇒ 切回来时那家的候选永远填不回去（已实测复现：
@@ -73,52 +78,76 @@ const SettingsPage = () => {
   }, [form]);
 
   /**
-   * 还原某 provider 的候选（命中缓存时）。返回是否命中。
-   *
-   * 命中时必须**把候选写回 state** —— 这是上面那个 bug 的修复点：
-   * 只标记"拉过"而不还原，会让切走的 provider 再切回来时永久没有候选。
-   */
-  const showCachedOptions = useCallback((providerId) => {
-    const cached = optionsCacheRef.current.get(providerId);
-    if (!cached) return false;
-    setModelOptions(cached);
-    return true;
-  }, []);
-
-  /**
    * 懒加载某 provider 的候选模型。
    *
+   * 把当前表单的 base_url / api_key 一起提交：后端优先直连厂商的
+   * `GET /models`（实时反映该站点当前可用的模型），失败再回退 models.dev。
+   * key 未改动时传空串，由后端回退取该 provider 的已存 key。
    * 拉不到就退化成空候选 —— 用户仍可手输模型名（设计 D8/G4）。
    * 失败与空结果都**不进缓存**，所以下次聚焦会重试。
    */
-  const loadModelOptions = useCallback(async (providerId) => {
+  const loadModelOptions = useCallback(async (providerId, { force = false } = {}) => {
     if (!providerId) return;
-    if (showCachedOptions(providerId)) return;
+    const baseUrl = String(form.getFieldValue('base_url') || '').trim();
+    const rawKey = form.getFieldValue('api_key') || '';
+    const unchanged = Boolean(activeConfig?.api_key_set)
+      && Boolean(rawKey)
+      && rawKey === activeConfig.api_key_masked;
+    const apiKey = unchanged ? '' : rawKey;
+    // 缓存键带上 base_url：用户把地址改成自建/代理端点后不能继续复用旧清单
+    const cacheKey = `${providerId}|${baseUrl}|${apiKey ? 'k' : 'saved'}`;
+
+    if (!force) {
+      const cached = optionsCacheRef.current.get(cacheKey);
+      if (cached) {
+        // 兼容热更新前遗留的旧缓存形态（直接存数组）
+        const cachedOptions = Array.isArray(cached) ? cached : (cached.options || []);
+        setModelOptions(cachedOptions);
+        setModelsSource(Array.isArray(cached) ? '' : (cached.source || ''));
+        return;
+      }
+    }
 
     const seq = ++reqSeqRef.current;
     setModelsLoading(true);
+    setModelsSource('');
     try {
-      const res = await api.get(`/settings/llm/providers/${providerId}/models`);
+      const res = await api.post(`/settings/llm/providers/${providerId}/models`, {
+        base_url: baseUrl,
+        api_key: apiKey,
+      });
       const list = Array.isArray(res.data?.models) ? res.data.models : [];
       const options = list.map((m) => ({ value: m, label: m }));
 
-      // 只有"真拿到候选"才入缓存。注意 D8 的降级形态是 200 + 空列表 + source='none'，
+      // 只有"真拿到候选"才入缓存。降级形态是 200 + 空列表 + source='none'，
       // 它不是成功 —— 缓存了会让用户整个页面会话都拿不到候选、也没有重试机会。
       const source = res.data?.source;
-      const isReal = (source === 'models_dev' || source === 'ollama_local') && list.length > 0;
-      if (isReal) optionsCacheRef.current.set(providerId, options);
+      const isReal = (
+        source === 'provider_api' || source === 'models_dev' || source === 'ollama_local'
+      ) && list.length > 0;
+      if (isReal) optionsCacheRef.current.set(cacheKey, { options, source });
 
       // 过期响应（用户已切走、或又发了新请求）：丢弃，绝不覆盖当前候选
       if (seq !== reqSeqRef.current) return;
       setModelOptions(options);
+      setModelsSource(isReal ? source : '');
     } catch {
       if (seq !== reqSeqRef.current) return;
       setModelOptions([]);          // 失败只清空，绝不弹错（G4）
+      setModelsSource('');
     } finally {
       // ⚠️ 必须带守卫：无条件置 false 会让"后发请求"的 loading 被旧请求提前关掉
       if (seq === reqSeqRef.current) setModelsLoading(false);
     }
-  }, [showCachedOptions]);
+  }, [form, activeConfig]);
+
+  // 当前表单选中的 provider（含首次加载回填、右栏/下拉切换）一确定就自动拉候选，
+  // 无需用户先点一下「模型」输入框。
+  useEffect(() => {
+    if (loading) return;
+    if (!selectedProviderId) return;
+    loadModelOptions(selectedProviderId);
+  }, [loading, selectedProviderId, loadModelOptions]);
 
   /**
    * 选定提供商：左栏下拉与右栏列表共用同一条路径。
@@ -132,13 +161,13 @@ const SettingsPage = () => {
     if (!prov) return;
     setTestResult(null);
     setModelOptions([]);
-    loadModelOptions(providerId);
+    setModelsSource('');
     form.setFieldsValue({
       provider: providerId,
       base_url: prov.default_base_url || '',
       model: prov.default_model || '',
     });
-  }, [providers, form, loadModelOptions]);
+  }, [providers, form]);
 
   /**
    * key 未改动：字段值就是后端回给我们的掩码，且确实存过 key。
@@ -169,7 +198,12 @@ const SettingsPage = () => {
     setTestResult(null);
     try {
       const res = await api.post('/settings/llm/test', buildPayload(values));
-      setTestResult(res.data || null);
+      const result = res.data || null;
+      setTestResult(result);
+      // 连接成功后立刻用厂商接口刷新一次候选（绕过缓存），模型列表与厂商实时对齐
+      if (result?.ok) {
+        loadModelOptions(values.provider, { force: true });
+      }
     } catch (e) {
       message.error('测试失败：' + (e.message || ''));
     } finally {
@@ -246,7 +280,13 @@ const SettingsPage = () => {
               form={form}
               layout="vertical"
               requiredMark="optional"
-              onValuesChange={() => setTestResult(null)}
+              onValuesChange={(changed) => {
+                setTestResult(null);
+                // Key / Base URL 变了，之前缓存的候选（可能来自旧 key 或旧端点）作废
+                if ('api_key' in changed || 'base_url' in changed) {
+                  optionsCacheRef.current.clear();
+                }
+              }}
             >
               <Form.Item
                 name="provider"
@@ -300,15 +340,31 @@ const SettingsPage = () => {
                   >
                     <AutoComplete
                       options={modelOptions}
-                      onFocus={() => loadModelOptions(form.getFieldValue('provider'))}
+                      onFocus={() => {
+                        setModelFiltering(false);
+                        loadModelOptions(form.getFieldValue('provider'));
+                      }}
+                      onSearch={() => setModelFiltering(true)}
+                      onBlur={() => setModelFiltering(false)}
                       filterOption={(input, option) => (
-                        String(option?.value || '')
+                        !modelFiltering
+                        || String(option?.value || '')
                           .toLowerCase()
                           .includes(String(input).toLowerCase())
                       )}
                       notFoundContent={
                         modelsLoading ? <Spin size="small" /> : '未获取到候选，可直接输入模型名'
                       }
+                      popupRender={(menu) => (
+                        <>
+                          {menu}
+                          {modelsSource === 'provider_api' && modelOptions.length > 0 ? (
+                            <div className="settings-page__model-hint">
+                              已从厂商接口实时同步 {modelOptions.length} 个模型
+                            </div>
+                          ) : null}
+                        </>
+                      )}
                     >
                       <Input placeholder="gpt-6-astra" />
                     </AutoComplete>

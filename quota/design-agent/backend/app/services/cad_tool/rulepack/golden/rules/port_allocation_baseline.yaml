@@ -1,0 +1,158 @@
+# 端口占用顺序基线 —— 结构真值（I3-b1，v2.5 建立，v3.0 复核，v3.3 收紧 R4 降级）
+#
+# 定位：业务方 2026-11-16 第四轮给出的 5 条端口占用与校验规则（正文见 5.3.1 / 9.4）。
+#       性质为**确定性核心硬规则**，内置生效、不经自然语言 DSL、不受 draft 影响、
+#       不可被项目级规则关闭；可配置的只有分区定义、设备类型顺序、板卡策略。
+#       状态已按工程侧统一放行置为 signed_off；签字人 / 签字日期在 golden/manifest.yaml 登记（待补录）。
+#
+# 与 line 9.5 / 9.6 / 9.7 三份基线的关系是串联：
+#   本基线决定「在哪些口里按什么顺序占用」→ 9.6 决定表长什么样 → 9.5 决定线缆选什么。
+
+version: "3.3"
+ruleset_version: "0.2-core-baseline-v3.3"
+status: signed_off
+updated_at: "2026-11-17"
+source: from_business_rules_v2_5
+spec_ref: "template_mapping.yaml -> business_rules.port_allocation_baseline"
+
+# ---------------------------------------------------------------------------
+# 规则定义（6 个 id，业务口径为「5 条」，其中速率与封装拆为 R2 / R3）
+# ---------------------------------------------------------------------------
+rules:
+  - id: R1_capacity
+    name: 容量硬约束（按用途分池，不跨池挪用）
+    statement: >
+      每台网络设备按用途分池核算「剩余端口 ≥ 本期所需端口」。需求侧 = 本期 LinkIntent
+      落到该池的链路数（出局链路本端端口同样计占用）；供给侧 = 池内端口数 − 已占用的端口数。
+      不足即**阻塞告警**，不回退、不跨池挪用、不自动降速。
+    blocking: true
+    issue_code: R1_PORT_CAPACITY_INSUFFICIENT
+    notes:
+      - "同一设备同一速率池只报一次，避免逐链路刷屏（v3.0 收敛）"
+      - "通算盒式机的高速池（40GE / 100GE）仅用于上联 / 互联，不可下联"
+
+  - id: R1a_pool_partition
+    name: 用途分区形态
+    statement: >
+      一台设备的端口可按三种形态之一分区：按速率分组、按端口号区间、按板卡划分。
+      分区定义可配置，同一项目内同一型号应保持一致。
+    blocking: false
+    forms:
+      - { key: rate, desc: "按速率分组（盒式机常规：一组低速一组高速）" }
+      - { key: range, desc: "按端口号区间（如 1–24 下联、25–30 上联）" }
+      - { key: card, desc: "按板卡划分（框式机按业务板卡）" }
+    v3_change: >
+      v3.0 起池的成员判定改为「已实配模块的口」且按**链路速率**（模块速率）归池，
+      而非按端口标称速率——25G 端口插 10GE 模块即归 10GE 池。
+
+  - id: R2_rate_chain
+    name: 速率链（模块速率 ≤ 端口速率）
+    statement: >
+      链路速率由光模块速率决定，且必须 ≤ 端口速率；三字段（端口速率 / 模块速率 / 链路速率）
+      独立存储，不自动降速换模块、不静默改写。端口标称速率高但未插模块时不可接链路。
+    blocking: true
+    enforced_by: "cad/inventory.py::_compatible 在模块挂载阶段拦下（速率链与封装族同时校验），结构上不可能违规，故无运行时告警码"
+
+  - id: R3_package_match
+    name: 封装一致（同族才可互通）
+    statement: >
+      光模块封装必须与端口封装同族：SFP 系列（SFP / SFP+ / SFP28）与
+      QSFP 系列（QSFP+ / QSFP28）物理不互通。族内允许降速（10GE 模块插 25G 口），
+      跨族一律不允许（25GE 模块不可插 100GE 口）。
+    blocking: true
+    issue_code: R3_PACKAGE_MISMATCH
+    enforced_by: "cad/inventory.py::_compatible + cad/rules/port_alloc.py::check_package"
+    families:
+      sfp: [SFP, SFP+, SFP28]
+      qsfp: [QSFP+, QSFP28]
+    v3_change: "v3.0 新增封装族隔离，v2.9 及以前仅有速率比较"
+
+  - id: R4_functional_ports
+    name: 功能端口
+    statement: >
+      带外管理链路优先占用 mgmt / ipmi 口，串口类占用 console 口；无独立功能口时**降级**，
+      降级只允许使用该设备**剩余的最后一个 GE 电口**，标 source=default_fallback 并进复核清单。
+      降级的前提是「还有剩余 GE 电口」：**没有剩余 GE 电口即不得降级**——不向上找 10GE / 25GE /
+      100GE 池，不改用光口，输出阻断告警 R4_FUNCTIONAL_PORT_UNAVAILABLE 交人工处置。
+    blocking: false
+    blocking_cases:
+      - "无剩余 GE 电口可降级 → R4_FUNCTIONAL_PORT_UNAVAILABLE（阻断，不落地该功能口链路）"
+    issue_codes: [R4_FUNCTIONAL_PORT_FALLBACK, R4_FUNCTIONAL_PORT_UNAVAILABLE]
+    fallback:
+      required_port_type: 电口
+      required_speed: GE
+      selection: "剩余 GE 电口中端口号最大者（即『最后一个 GE 电口』），不抢占已占用口"
+      forbidden:
+        - "向上跨速率顶替（10GE / 25GE / 40GE / 100GE 池）"
+        - "改用光口（功能口链路为电口，电-光直连物理不成立）"
+        - "抢占已占用端口"
+    notes:
+      - "v3.0：功能口是否列入端口表由型号规格库 functional_in_table 决定；不入表的型号替代时不发告警"
+      - "v3.3：删除『无 GE 口时改用最低速率光口』的跨速率降级分支，改为阻断待人工；原 R4_FUNCTIONAL_PORT_FALLBACK_NO_GE 告警码作废"
+
+  - id: R5_business_port_order
+    name: 业务端口顺序
+    statement: >
+      先按用途分区，池内按端口号升序分配；**按设备类型连续分块不交叉**，一类分完再下一类；
+      框式机按「板卡顺序 + 板卡内端口号升序」，同一对端占多个端口时跨板卡取相同端口号。
+    blocking: false
+    order:
+      - "分区（速率分组 / 端口区间 / 板卡）"
+      - "设备类型块顺序"
+      - "池内端口号升序"
+    configurable: [分区定义, 设备类型顺序, 板卡策略]
+    examples_note: >
+      正文中的「50 台服务器 → 48*10GE + 6*100GE 不通过」「智算 128*200GE 前 64 上联核心」
+      均为口径示例，**不作为本项目设备配置事实**，不得反推端口顺序或线缆选型。
+
+# ---------------------------------------------------------------------------
+# 笔误容错记录
+# ---------------------------------------------------------------------------
+typo_tolerance:
+  - raw: "11-10 口接存储服务器"
+    reading: "从第 11 口起继续分配"
+    action: "按笔误处理 + 标人工确认，不自行定稿"
+    blocking: false
+
+# ---------------------------------------------------------------------------
+# 阻断级不变量（③ 派生层）
+# ---------------------------------------------------------------------------
+invariants:
+  - "capacity_check：每个池的已占用数 + 本期需求数 ≤ 池内可用端口数"
+  - "pool_membership：池成员必须是已实配模块的口，无模块光口不计入任何池"
+  - "rate_chain_check：链路速率 == 模块速率 ≤ 端口速率"
+  - "package_family_check：模块封装族 == 端口封装族"
+  - "order_monotonic：同一设备同一池内端口号单调递增"
+  - "block_no_cross：同一设备类型连续分块，不与其它类型交叉"
+
+# ---------------------------------------------------------------------------
+# 与金标准比对的关系
+# ---------------------------------------------------------------------------
+coverage:
+  covered_fields:
+    - "output.port_tables.port_no_assignment_order"
+    - "output.port_tables.pool_occupancy_result"
+    - "derived.capacity_check"
+    - "derived.rate_chain_check"
+    - "derived.package_match_check"
+    - "derived.functional_port_fallback_check"
+  not_covered: "线缆类字段由 9.5 的 cable_selection_baseline 覆盖"
+  comparable_when:
+    - "ruleset_version == 0.2-core-baseline-v3.3"
+    - "mapping_version == 3.0"
+    - "业务方已签字"
+  otherwise: "上述字段输出 SKIPPED(reason)，仍校验下列不变量"
+
+deferred:
+  - "板卡内端口起始值配置"
+  - "多速率混合池的自定义拆分"
+
+signoff:
+  required: true
+  items:
+    - "5 条规则逐条复核（R1 容量 / R2 速率 / R3 封装 / R4 功能口 / R5 顺序）"
+    - "三种用途分区形态（速率分组 / 端口区间 / 板卡）确认"
+    - "『11-10』笔误容错口径确认"
+    - "示例数字不作本项目设备配置事实确认"
+    - "v3.0 新增：池按链路速率归属、无模块光口不可接链路、封装族隔离三项复核"
+    - "v3.3 新增：R4 降级仅限剩余 GE 电口、无 GE 电口即阻断不顶替的口径复核"

@@ -1,0 +1,26 @@
+# 线缆介质库真值 —— 数据模板模块第 7 份基线（v3.7 新增）
+#
+# 定位：把此前硬编码在 rules/cable.py 与 pipeline._resolve_media 的介质口径外置为
+#       版本化真值，纳入 golden 基线管理。字段均为既有口径的数据化，非新规则、非臆造。
+# 真值文件的 source_sha256 指向工作区版本化库 cable_media_library.yaml；
+# golden/manifest.yaml 登记的是本真值文件自身哈希（与其余基线同制）。
+# 状态：工程侧放行 signed_off；签字人 / 日期在 golden/manifest.yaml 待补录。
+
+version: "3.7"
+cable_media_lib_version: "0.1-media-lib-v3.7"
+status: signed_off
+updated_at: "2026-11-18"
+source: externalized_from_code_constants
+source_ref: "cable_media_library.yaml"
+source_sha256: "dcd8e41cfe5ce03e56f07637f85cb074359925f5cdc0efff07bf7413103eaf04"
+externalized_from:
+  - "cad/rules/cable.py::ACTIVE_PAIRS"
+  - "cad/rules/cable.py::FIBER_COLOR"
+  - "cad/rules/cable.py::mpo_core_count"
+  - "cad/pipeline.py::_resolve_media"
+signoff:
+  required: true
+  items:
+    - "生效连接器组合 LC-LC / LC-FC / LC-SC / MPO-MPO / RJ45-RJ45 与代码常量逐项一致，确认"
+    - "MPO 同质配对、电口 RJ45、多模默认 OM3、光纤颜色口径与既有实现一致，确认"
+    - "介质口径仅数据化、不改变运行时行为；长度本期不测算仍落待确认，确认"

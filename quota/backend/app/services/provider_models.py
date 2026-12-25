@@ -41,6 +41,11 @@ NAME_PREFIX: dict[str, str] = {
 MAX_MODELS = 8
 WINDOW_DAYS = 365
 
+# 厂商实时接口（GET {base_url}/models）一次可能返回几十上百条
+# （含 embedding/tts/视觉等），过滤后仍偏多 ⇒ 单独设一个比 models.dev 宽的上限。
+MAX_REMOTE_MODELS = 60
+REMOTE_TIMEOUT = 6.0
+
 OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434/v1"
 OLLAMA_FALLBACK_MODELS = ["qwen3.5", "gemma4", "gpt-oss:20b"]
 
@@ -60,7 +65,8 @@ class ProviderModels:
     """清单结果。source 让前端与测试能区分"真候选"与"降级"。"""
 
     models: list[str] = field(default_factory=list)
-    source: str = "none"   # models_dev | ollama_local | ollama_fallback | none
+    # provider_api | models_dev | ollama_local | ollama_fallback | none
+    source: str = "none"
 
 
 def _fetch_models_dev() -> dict[str, Any]:
@@ -131,21 +137,106 @@ def _pick_models(
     return [model_id for _, model_id in hits[:MAX_MODELS]]           # C8
 
 
+def _models_url(base_url: str) -> str:
+    """把 OpenAI 兼容 base_url 推导成厂商的模型清单端点。
+
+    'https://api.minimaxi.com/v1' → 'https://api.minimaxi.com/v1/models'
+    用户已经把完整 /models 填进 base_url 时原样返回，避免拼出 /models/models。
+    """
+    base = base_url.strip().rstrip("/")
+    if base.endswith("/models"):
+        return base
+    return base + "/models"
+
+
+def _list_remote_models(base_url: str, api_key: str = "") -> ProviderModels:
+    """直接问厂商自己的 `GET /models` —— 实时反映该账号/站点当前可用的模型。
+
+    失败（无网络、401、非 OpenAI 兼容响应）一律返回空清单，
+    由调用方决定是否回退到 models.dev。
+    """
+    if not base_url:
+        return ProviderModels()
+    url = _models_url(base_url)
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    try:
+        resp = httpx.get(url, headers=headers, timeout=REMOTE_TIMEOUT)
+        resp.raise_for_status()
+        payload = resp.json()
+    except Exception as e:      # noqa: BLE001 — 实时接口不可达是常态，交给下一级回退
+        logger.warning("provider models endpoint unavailable (%s): %s", url, e)
+        return ProviderModels()
+
+    # OpenAI 兼容形态是 {"object":"list","data":[{"id":"..."}]}；
+    # 少数厂商直接返回列表或 {"models": [...]}，一并兼容。
+    raw = None
+    if isinstance(payload, dict):
+        raw = payload.get("data")
+        if raw is None:
+            raw = payload.get("models")
+    elif isinstance(payload, list):
+        raw = payload
+    if not isinstance(raw, list):
+        return ProviderModels()
+
+    ids: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if isinstance(item, dict):
+            mid = item.get("id") or item.get("name")
+        else:
+            mid = item
+        if not isinstance(mid, str):
+            continue
+        mid = mid.strip()
+        if not mid or mid in seen:
+            continue
+        if _EXCLUDE_RE.search(mid):        # 同 C4：滤掉 embedding/tts/视觉等非对话模型
+            continue
+        seen.add(mid)
+        ids.append(mid)
+    if not ids:
+        return ProviderModels()
+
+    # 厂商返回顺序不保证（有的按创建时间正序），统一把新版本/正式版排前面：
+    # 名称倒序近似版本号倒序（M3.1 > M3 > M2.7），preview 垫底。
+    stable = sorted(
+        [m for m in ids if "preview" not in m.lower()], key=str.lower, reverse=True,
+    )
+    preview = sorted(
+        [m for m in ids if "preview" in m.lower()], key=str.lower, reverse=True,
+    )
+    return ProviderModels((stable + preview)[:MAX_REMOTE_MODELS], "provider_api")
+
+
 def list_provider_models(
     provider_id: str, base_url: str = "", today: date | None = None,
+    api_key: str = "",
 ) -> ProviderModels:
-    """取该 provider 的候选模型清单（主力口径：最近 1 年 + 上限 8）。
+    """取该 provider 的候选模型清单。
+
+    优先级：
+    1. 传了 base_url + api_key（或 ollama）→ 直接问厂商 `GET /models`（实时）
+    2. 否则（或实时失败）→ models.dev 社区库（按主力口径筛：最近 1 年 + 上限 8）
 
     任何失败都降级为空清单（spec D8）：候选是"锦上添花"，
     拿不到不该让用户看到报错，更不该阻塞保存。
 
     Args:
         provider_id: 本项目 provider id（openai / deepseek / ... / custom）
-        base_url: 仅 ollama 有意义；空则用 OLLAMA_DEFAULT_BASE_URL
+        base_url: 厂商 OpenAI 兼容地址；ollama 下也用于推导 /api/tags
         today: 注入用（测试固定时间），空则取当天
+        api_key: 用户本次输入或后端回退出的已存 key；为空则不请求厂商接口
     """
     if provider_id == "ollama":
         return _list_ollama_local_models(base_url)
+
+    if base_url and api_key:
+        live = _list_remote_models(base_url, api_key)
+        if live.models:
+            return live
 
     mdev_key = PROVIDER_TO_MODELS_DEV_KEY.get(provider_id)
     if not mdev_key:

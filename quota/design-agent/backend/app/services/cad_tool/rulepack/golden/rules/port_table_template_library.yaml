@@ -1,0 +1,134 @@
+# 端口表模板库 —— 样式骨架真值（v2.9 / I3-b3 建立，v3.0 行模型修订）
+# 由 cad/template_lib.py 从业务方提供的「网络设备默认模板表格.xlsx」自动抽取
+# 性质：业务方明确给出的默认端口表样式骨架，非模板样例、非评测基线、不反推真表数值
+# 其中 48 / 8 / 36 等数量为示例值，实际端口数量一律以设备清单「配置」列为准
+
+version: "3.0"
+library_version: "0.3-template-lib-v3.0"
+source_file: "D:/AI/engineering/AI设计-模板/网络设备默认模板表格.xlsx"
+source_sha256: "52190425eb044f5729a7f5a25e20d872de8e9455b23510cd47d37200c3dc917c"
+status: signed_off
+note: "v3.0 修订：本库只负责样式骨架与板卡呈现；端口行数改由 device_spec_library.yaml（0.1-spec-lib-v3.0）给出"
+
+matching:
+  order: [model_template, default_template, config_only]
+  model_key: "厂家 + 型号（去空格、去 H3C/HUAWEI 前缀）"
+  score: "|配置低速口数 − 模板低速口数| / 模板低速口数 + |配置高速口数 − 模板高速口数| / 模板高速口数"
+  port_type_penalty: "低速形态完全不符（电口 vs 光口）额外 +2.0"
+  tie_break: template_name
+
+row_model:
+  rule: "一行一个物理端口；端口行数 = 型号物理端口总数（v3.0 修订，不再按实配模块数）"
+  superseded: "v2.9 的「实配业务端口数 + 功能口数」口径作废——实配为空不等于没有端口"
+  empty_module_rows: "未插光模块的物理端口照样占一行，模块列写「空」"
+  functional_rows: "功能口是否入表由型号规格库 functional_in_table 决定；入表的功能口占行"
+  no_placeholder_rows: "模板占位行按物理端口收敛，不保留无端口号的空行（功能口无端口号属正常）"
+  no_capacity_padding: "不补足物理卡容量；物理端口总数由型号规格库给出（见 9.7 / device_spec_library.yaml）"
+  row_count_source: "spec_library_version（本库不持有行数期望值，端口总数变化只需升 spec_library_version）"
+  functional_rows_note: "功能口行数随型号规格库 functional_in_table 与功能口卡片数量走，本库不另行声明"
+  block_gap_rows: 2
+  block_gap_note: "块间 2 行为设备块分隔版式，不属于数据行"
+  surplus_blocks: "模板块数 > 实际设备数时，多余块不输出"
+
+card_naming:
+  rule: "板卡名中的数量 = 该板卡覆盖的端口行数（端口号 1-24 → 24*速率）"
+  merge_rule: "槽位/板卡列按连续段合并，合并区长度与端口区间一致"
+  cassette: "盒式 0 槽位下按速率分虚拟业务板卡（不可插拔）；常规一组低速一组高速；Console/MGMT 各自独立板卡"
+  chassis: "框式按业务槽位物理板卡，板卡序号即槽位号且 ≤ 业务槽位数"
+
+note_column:
+  rule: "留空备用"
+  forbidden: ["上联", "互联", "预留", "空端口", "功能端口"]
+
+templates:
+  - id: NET-DEF-48个10GE+8个100GE
+    name: 48个10GE+8个100GE
+    form: cassette
+    slot_capacity: 0
+    low_pool:
+      count: 48
+      speeds: {"10GE": 48}
+      port_types: ["光口"]
+    high_pool:
+      count: 8
+      speeds: {"100GE": 8}
+      port_types: ["光口"]
+    functional_ports: ["console", "mgmt"]
+    columns: {"槽位": "A", "板卡": "B", "端口号": "C", "端口模块": "D", "对端设备": "E", "对端设备位置": "F", "对端设备型号": "G", "对端端口": "H", "备注": "I"}
+    cards:
+      - {slot: "0", card: "48*10GE\nSFP+", kind: business, speed: "10GE", port_type: "光口", count: 48}
+      - {slot: "0", card: "8*100GE QSFP28", kind: business, speed: "100GE", port_type: "光口", count: 8}
+      - {slot: "", card: "Console", kind: functional, speed: "", port_type: "", count: 1}
+      - {slot: "", card: "管理口", kind: functional, speed: "", port_type: "", count: 1}
+  - id: NET-DEF-48个GE+6个10GE
+    name: 48个GE+6个10GE
+    form: cassette
+    slot_capacity: 0
+    low_pool:
+      count: 54
+      speeds: {"GE": 48, "10GE": 6}
+      port_types: ["光口", "电口"]
+    high_pool: null
+    functional_ports: ["console", "mgmt"]
+    columns: {"槽位": "A", "板卡名称": "B", "端口号": "C", "端口模块类型": "D", "对端设备": "E", "对端设备位置": "F", "对端设备端口号": "H", "备注": "I"}
+    cards:
+      - {slot: "0", card: "48*GE 10/100/1000BASE-T", kind: business, speed: "GE", port_type: "电口", count: 48}
+      - {slot: "0", card: "6*10GE SFP+", kind: business, speed: "10GE", port_type: "光口", count: 6}
+      - {slot: "", card: "Console", kind: functional, speed: "", port_type: "", count: 1}
+      - {slot: "", card: "管理口", kind: functional, speed: "", port_type: "", count: 1}
+  - id: NET-DEF-8槽框式交换机
+    name: 8槽框式交换机
+    form: chassis
+    slot_capacity: 8
+    low_pool:
+      count: 48
+      speeds: {"10GE": 48}
+      port_types: ["光口"]
+    high_pool:
+      count: 36
+      speeds: {"100GE": 36}
+      port_types: ["光口"]
+    functional_ports: ["console", "mgmt"]
+    columns: {"槽位": "A", "板卡名称": "B", "端口号": "C", "端口模块": "D", "对端设备": "E", "所在机房": "F", "对端设备位置": "G", "对端设备型号": "H", "对端端口": "I", "备注": "J"}
+    cards:
+      - {slot: "", card: "主控板\nLSXM2SUPT2", kind: control, speed: "", port_type: "", count: 4}
+      - {slot: "1", card: "36*100GE QSFP28", kind: business, speed: "100GE", port_type: "光口", count: 36}
+      - {slot: "2", card: "48*10GE SFP+", kind: business, speed: "10GE", port_type: "光口", count: 48}
+      - {slot: "3", card: "空", kind: empty, speed: "", port_type: "", count: 0}
+      - {slot: "4", card: "空", kind: empty, speed: "", port_type: "", count: 0}
+      - {slot: "5", card: "空", kind: empty, speed: "", port_type: "", count: 0}
+      - {slot: "6", card: "空", kind: empty, speed: "", port_type: "", count: 0}
+      - {slot: "7", card: "空", kind: empty, speed: "", port_type: "", count: 0}
+      - {slot: "8", card: "空", kind: empty, speed: "", port_type: "", count: 0}
+
+invariants:
+  - "port table columns must equal design-sheet headers (rows may change, columns must not)"
+  - "port rows = config business ports + template functional ports (never template placeholder rows)"
+  - "every data row must carry a port number; no port number means no row"
+  - "card label count must equal the number of port rows it spans"
+  - "note column must stay empty (status is carried by peer columns, not note)"
+  - "same vendor+model device types must share one template_id"
+  - "chassis business cards <= slot capacity (blocking)"
+  - "terminal device peer port must be marked 待确认 (not blocking)"
+
+layout_assertion:
+  strict: [sheet_exists, headers, col_widths, state, merges_header]
+  tolerant: [merges_data]
+  note: "数据区按实际端口重排属预期行为，记 data_area_changes，不判版式保真失败"
+
+deferred:
+  - "template visual editing (templates maintained in Excel; page is read-only)"
+  - "multi-control-board functional ports for chassis"
+  - "per-card port numbering start value configuration"
+  - "physical card capacity padding (list all physical ports incl. unused)"
+
+signoff:
+  required: true
+  items:
+    - "三套默认模板的板卡划分、功能口位置、列结构确认"
+    - "同型号不同配置复用同一模板、端口数量随配置改写（48+8 → 48+6）口径确认"
+    - "框式板卡数 ≤ 业务槽位数、单块上限 48 口、主控板只列一套功能口确认"
+    - "服务器等终端设备对端端口号标「待确认」为常态确认"
+    - "一行一个端口、无端口号不留行、块间 2 行分隔的版式确认"
+    - "板卡名数量与端口行数严格对应、槽位/板卡列按段合并的呈现确认"
+    - "备注列留空备用、状态不写入备注的确认"

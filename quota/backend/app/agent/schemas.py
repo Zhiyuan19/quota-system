@@ -18,6 +18,12 @@ class AgentSessionOut(BaseModel):
     equipment_confirmed: list
     materials_raw: list = []
     materials_confirmed: dict = {}
+    # 耗材表候选（{sheet, kind, odf, room, rows, quantity}）与用户勾选结果。
+    # material_sheet_choice 为空 = 未选，前端应弹窗让用户确认计入预算的耗材表。
+    material_sheets: list = []
+    material_sheet_choice: list = []
+    # 布线表 ODF 汇总：{“类型\x01规格”: {rows, qty_cross, qty_out, test_qty, rooms, peer_rooms}}
+    odf_summary: dict = {}
     # ISO 字符串（带 +00:00），由 _session_to_out 用 _to_iso() 注入。
     # 用 str 而不是 datetime，是因为 wire 上 ISO 字符串更稳、前端 new Date() 也需要。
     created_at: Optional[str] = None
